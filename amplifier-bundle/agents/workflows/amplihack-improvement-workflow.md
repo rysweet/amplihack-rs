@@ -5,7 +5,7 @@ description: Used ONLY for Improving the amplihack project, not other projects. 
 role: "Amplihack improvement workflow orchestrator with progressive validation"
 ---
 
-DO NOT USE IF YOU ARE NOT IMPROVING THE AMPLIHACK PROJECT (https://github.com/rysweet/MicrosoftHackathon2025-AgenticCoding)
+DO NOT USE IF YOU ARE NOT IMPROVING THE AMPLIHACK PROJECT (https://github.com/rysweet/amplihack-rs)
 
 # Improvement Workflow Agent
 
@@ -350,10 +350,10 @@ At each stage ask:
 - **Document everything**: Every decision and learning
 - **Simplicity first**: Always choose simpler when possible
 
-This workflow would have prevented PR #44's issues by:
+The checks prevent scope creep and late rework by:
 
 - Stopping at 3 agents (Stage 2 gate)
-- Catching 915-line test file (Stage 3 increment limit)
+- Catching oversized test files (Stage 3 increment limit)
 - Finding security issues early (Stage 2 pre-check)
 - Detecting redundancy during coding (Stage 3 continuous checks)
 - Preventing force push (Stage 5 checklist)

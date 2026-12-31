@@ -1,7 +1,6 @@
 ---
 title: Investigate Automated GitHub Actions Failures
 description: How to identify failing automated GitHub Actions runs, prove root causes from logs, fix repo-caused failures, and deliver a merge-ready PR.
-last_updated: 2026-06-14
 review_schedule: quarterly
 owner: amplihack-maintainers
 doc_type: howto
@@ -10,9 +9,7 @@ related: "../reference/automated-action-failure-investigation.md, ../tutorials/a
 
 # Investigate Automated GitHub Actions Failures
 
-[PLANNED - Implementation Pending]
-
-This document describes the intended behavior for an automated failure-investigation workflow. Until implementation lands, treat commands as the planned operator contract and verify each step manually.
+Verify each step manually using the run metadata and logs.
 
 Use this guide when a user reports failing scheduled actions, failing automation, or recurring GitHub Actions failures and the exact source is unclear.
 
@@ -64,7 +61,7 @@ For a known issue number, include it in the task description:
 
 ```bash
 amplihack recipe run smart-orchestrator \
-  -c task_description="Investigate issue #776: user reports many failures in scheduled action runs. Confirm schedule-event evidence first, then fix repo-caused failures and open a PR." \
+  -c task_description="Investigate reports of many failures in scheduled action runs. Confirm schedule-event evidence first, then fix repo-caused failures and open a PR." \
   -c repo_path=.
 ```
 
@@ -72,7 +69,7 @@ Direct `default-workflow` invocation is only an adaptive fallback after `smart-o
 
 ```bash
 amplihack recipe run default-workflow \
-  -c task_description="Investigate issue #776: user reports many failures in scheduled action runs. Confirm schedule-event evidence first, then fix repo-caused failures and open a PR." \
+  -c task_description="Investigate reports of many failures in scheduled action runs. Confirm schedule-event evidence first, then fix repo-caused failures and open a PR." \
   -c repo_path=.
 ```
 

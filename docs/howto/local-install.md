@@ -17,7 +17,7 @@ Use `amplihack install --local <PATH>` when you want to install from a local che
 ### 1. Obtain a local checkout
 
 ```sh
-# Clone the repository (amplihack-rs bundles framework assets since #254)
+# Clone the repository with its bundled framework assets
 git clone https://github.com/rysweet/amplihack-rs ~/src/amplihack-rs
 
 # Or copy from another machine

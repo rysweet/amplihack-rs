@@ -1,8 +1,6 @@
 ---
 title: Keep Tests from Prompting for Git Credentials
 type: howto
-updated: 2026-10-30
-related: issue #1764, issue #1278, issue #1606
 ---
 
 # Keep Tests from Prompting for Git Credentials
@@ -10,9 +8,8 @@ related: issue #1764, issue #1278, issue #1606
 Some tests give a repository a placeholder remote, such as
 `https://dev.azure.com/org/project/_git/repo`. When git reaches that remote
 and nothing supplies credentials, it asks for a user name on the terminal.
-Before #1764, `timeout --kill-after=60 5400 cargo test --workspace --locked`
-run from a terminal did not fail when that happened: 116 test and git
-processes stopped (state `T`) and the run waited until it was killed.
+Under `timeout`, this can stop the process group (state `T`) and leave the
+run waiting for a prompt you cannot answer.
 
 This guide is for contributors who write tests, and for anyone who runs a long
 command from a terminal or asks an agent to.
@@ -159,7 +156,7 @@ child started through it gets the three variables and a null stdin.
 ### The git builders
 
 `amplihack_git` has five builders. All five remove every variable in
-`REPOSITORY_ENV_VARS` ([issue #1278](https://github.com/rysweet/amplihack-rs/issues/1278)).
+`REPOSITORY_ENV_VARS`.
 
 | Builder | Kind | Sets `GIT_TERMINAL_PROMPT=0` | Use for |
 |---------|------|------------------------------|---------|
@@ -281,7 +278,7 @@ Put the exports straight after the script's `set` line:
 
 ```bash
 set -euo pipefail
-# Issue #1764: no git this script runs may wait on a credential prompt.
+# Never let git wait on a credential prompt.
 export GIT_TERMINAL_PROMPT=0 GIT_ASKPASS=true SSH_ASKPASS=true
 exec </dev/null
 ```
@@ -289,7 +286,7 @@ exec </dev/null
 To list the scripts that already have these lines:
 
 ```bash
-grep -rl 'Issue #1764: no git' tests amplifier-bundle/recipes/tests
+grep -rl 'export GIT_TERMINAL_PROMPT=0 GIT_ASKPASS=true SSH_ASKPASS=true' tests amplifier-bundle/recipes/tests
 ```
 
 - Use `exec </dev/null` only in a script that is executed. In a sourced file it
@@ -476,12 +473,12 @@ by putting a token in a URL or a plain-text credential store.
 
 ## Behaviour changes for users
 
-| Command | Before | Now |
-|---------|--------|-----|
-| `amplihack launch` or `amplihack claude` with `--checkout-repo owner/repo` | A private repository with no credential helper could prompt on the terminal and be answered | Fails at once. The error contains `terminal prompts disabled`, unless an askpass program is inherited. |
-| `amplihack plugin install <git URL>` | Prompts when credentials are needed | Unchanged; it uses `interactive_command()`. The clone, including any time spent at the prompt, is limited to 120 s. |
-| `amplihack multitask`: its clone and its `git ls-remote --symref` in `commands/multitask/orchestrator.rs` | Could wait on a prompt | Fail at once, as above |
-| The clones in `amplihack-launcher` (`repo_checkout.rs` and `launcher_core.rs`) | Could wait on a prompt | Fail at once, as above |
+| Command | Credential handling |
+|---------|---------------------|
+| `amplihack launch` or `amplihack claude` with `--checkout-repo owner/repo` | Fails with `terminal prompts disabled` if credentials are missing, unless an askpass program is inherited. |
+| `amplihack plugin install <git URL>` | `interactive_command()` allows prompts. The clone, including time at the prompt, is limited to 120 s. |
+| `amplihack multitask` clone and `git ls-remote --symref` | Terminal prompts are disabled. |
+| Clones in `amplihack-launcher` (`repo_checkout.rs` and `launcher_core.rs`) | Terminal prompts are disabled. |
 
 The other builder calls that amplihack commands reach work on a local
 repository or a bundle file and never ask for credentials; they include the
@@ -613,7 +610,7 @@ the foreground group, and the trap does not appear.
   environment: `[env]` under cargo, otherwise whatever their caller exported.
 - Two existing tests still contact `github.com`: the publish test's
   `git remote set-head origin -a` and
-  `tests/outside-in/scripts/scenario8-checks.sh`. They now fail at once
+  `tests/outside-in/scripts/scenario8-checks.sh`. They fail at once
   instead of prompting.
 - A test that reads its own stdin is stopped in the same way when the suite
   runs at a terminal, or under `script` as in

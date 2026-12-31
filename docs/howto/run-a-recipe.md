@@ -2,7 +2,6 @@
 title: Run a Recipe End-to-End
 description: Launch a recipe in a named checkout and inspect its result.
 doc_type: howto
-last_updated: 2026-11-18
 ---
 
 # Run a Recipe End-to-End
@@ -254,8 +253,7 @@ amplihack recipe run ~/.amplihack/.claude/recipes/default-workflow.yaml
 
 ## Control step timeouts
 
-`amplihack recipe run` sets no time limit on a run or a step
-([issue #3869](https://github.com/rysweet/amplihack-rs/issues/3869)). It
+`amplihack recipe run` sets no time limit on a run or a step. It
 starts the runner with `--timeout-action report`, so a step that passes its
 own `timeout:` or `timeout_seconds:` prints one line and goes on; nothing is
 killed. `--step-timeout`, `AMPLIHACK_STEP_TIMEOUT` and `recipe.step_timeout`
@@ -267,7 +265,7 @@ set. To end a run, use `amplihack recipe stop` or Ctrl-C. See the
 
 `workflow-publish` does not wrap its GitHub CLI publish or pull-request paths in
 shell `timeout` or `gtimeout`, and no setting of `recipe run` limits them
-either ([issue #3869](https://github.com/rysweet/amplihack-rs/issues/3869)).
+either.
 To end a publish that does not return, stop the run.
 
 The publish recipe still fails explicitly when `gh` fails. It captures command

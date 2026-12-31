@@ -262,10 +262,6 @@ This skill orchestrates two canonical workflows:
 - **Investigation Workflow**: `investigation-workflow` skill/recipe
 - **Default Workflow**: `default-workflow` skill/recipe
 
-## Version History
-
-- v1.0.0 (2026-02-10): Initial implementation based on CyberGym investigation (52 violations fixed, 87 tests)
-
 ## Known Limitations
 
 - Requires .NET 6+ for IExceptionHandler

@@ -3,9 +3,8 @@
 amplihack's memory store uses the `lbug` crate. Its build script compiles the
 lbug C++ library, about 2,000 files, with CMake inside the target directory.
 sccache does not see that build, and each checkout has its own target
-directory. So every new worktree, and every parallel agent, compiled the same
-unchanged library again. On 8 November 2026 that put 48 C++ compilers on one
-72-core host at once.
+directory. Parallel builds in separate worktrees can each compile the same
+library, competing for CPU and memory.
 
 `scripts/lbug-prebuilt.sh` builds the library once per host, for the lbug
 version in `Cargo.lock`, and every build links that copy instead.

@@ -179,7 +179,7 @@ you need maximal expressiveness and are willing to pay interactive proof cost
 arXiv:2605.30106); **TLA+** for design-level concurrent/distributed protocol
 correctness via model checking. They are complementary. For the full
 decision framework, cost models, concrete Simard targets, honest limits, and the
-phased Phase-2 recommendation for issue #4610, defer to the durable assessment:
+recommended order of adoption, defer to the durable assessment:
 https://github.com/rysweet/amplihack-rs/blob/main/docs/formal-methods/verus-vs-lean-vs-tla-for-rust.md
 
 ## When to Recommend Verus
@@ -269,4 +269,3 @@ executed by this skill.
 - Lean 4 theorem prover: https://github.com/leanprover/lean4
 - SysMoBench (AI + formal modeling guardrails): https://arxiv.org/abs/2509.23130
 - Formal-methods assessment (this repo): https://github.com/rysweet/amplihack-rs/blob/main/docs/formal-methods/verus-vs-lean-vs-tla-for-rust.md
-- Issue #4610: formal verification for Simard's Rust (Verus / auto-verus / Lean 4 vs TLA+)

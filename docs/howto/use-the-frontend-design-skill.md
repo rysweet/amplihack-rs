@@ -2,7 +2,6 @@
 title: Use the frontend-design skill
 description: Load Anthropic's frontend-design skill for user-interface work, show the agent the interface it changes, and choose the model tier.
 doc_type: howto
-last_updated: 2026-11-28
 ---
 
 # Use the frontend-design skill

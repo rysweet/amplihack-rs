@@ -1,20 +1,8 @@
 # Hive Mind — Getting Started
 
-Run a hive-mind smoke check against the actual `amplihack-hive` crate. This
-page targets the **library API that ships today**. The `amplihack hive …`
-CLI surface and the Azure deployment described in upstream `amplihack` are
-**planned but not yet wired** — see [Status](#status) below.
-
-> **Rust port note**
-> Upstream `amplihack` (Python) ships the hive mind as
-> `amplihack hive ...` CLI commands. (Previously used `python -m
-> amplihack.eval.long_horizon_memory` runner backed by Azure Event
-> Hubs / Service Bus. The Rust port at
-> [`crates/amplihack-hive/`](../reference/hive-api.md) re-implements the
-> in-process layers natively. Cloud transport is intentionally stubbed in
-> this port — `crates/amplihack-cli/src/commands/hive_haymaker.rs`
-> defaults to an in-memory [`LocalEventBus`] and logs a warning if a
-> Service Bus connection string is supplied.
+Use the [`amplihack-hive` library](../reference/hive-api.md) to run a local
+smoke check. The Rust CLI has no `hive` subcommand. See [Status](#status)
+for the available transports.
 
 ## Prerequisites
 
@@ -110,12 +98,9 @@ What works **today** in `amplihack-rs`:
 | Bloom filters, CRDTs, gossip, DHT, embeddings              | re-exports from `crates/amplihack-hive/src/lib.rs`     |
 | `hive feed` / `hive eval` argument types and runners       | `crates/amplihack-cli/src/commands/hive_haymaker.rs`   |
 
-What is **not yet wired** (planned — track via repo issues):
+Limitations:
 
-- `amplihack hive {feed,eval,deploy,status,teardown}` is **not** a registered
-  subcommand of the `amplihack` binary today. `hive_haymaker.rs` defines the
-  arg structs and runner functions, but `cli_subcommands.rs` does not yet
-  route to them.
+- `hive_haymaker.rs` defines argument types and runner functions for Rust callers.
 - Azure Service Bus / Event Hubs transport is **stubbed**. Supplying
   `sb_conn_str` logs a warning and falls back to `LocalEventBus`.
 - `deploy/azure_hive/` does not exist in this repo. Azure Container Apps

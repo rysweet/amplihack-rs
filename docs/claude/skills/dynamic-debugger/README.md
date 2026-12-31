@@ -66,7 +66,7 @@ The skill automatically:
 - ✅ C/C++ (lldb)
 - ✅ Rust (lldb)
 
-**Planned (see [issue #1570](https://github.com/rysweet/MicrosoftHackathon2025-AgenticCoding/issues/1570)):**
+**Templates only (`configs/future/`), unsupported by dap-mcp:**
 
 - 📋 JavaScript/TypeScript
 - 📋 Go
@@ -93,14 +93,11 @@ dynamic-debugger/
 ├── configs/
 │   ├── debugpy.json      # Python debugger config
 │   ├── lldb.json         # C/C++/Rust debugger config
-│   └── future/           # Planned language configs
+│   └── future/           # Unsupported debugger templates
 ├── scripts/
-│   ├── detect_language.py       # Auto language detection
-│   ├── generate_dap_config.py   # Config generation
-│   ├── monitor_session.py       # Resource monitoring
 │   ├── start_dap_mcp.sh         # Server lifecycle
 │   └── cleanup_debug.sh         # Cleanup
-└── tests/                # Comprehensive test suite
+└── tests/                # Shell tests and validation notes
 ```
 
 ## Features
@@ -113,24 +110,15 @@ dynamic-debugger/
 
 ## Testing
 
+From the repository root, check both shell helpers for syntax errors and
+verify that the debugpy and LLDB configurations exist.
+
 ```bash
-cd .claude/skills/dynamic-debugger/tests
-
-# Run unit + integration tests
-pytest
-
-# Run E2E integration test
-python3 test_mcp_integration.py
-
-# Run MCP protocol test
-python3 test_mcp_client.py
+bash amplifier-bundle/skills/dynamic-debugger/tests/test_e2e.sh
 ```
 
-**Test Coverage:**
-
-- 55 unit/integration tests
-- E2E server lifecycle validation
-- MCP protocol testing
+Follow [MCP testing](tests/MCP_TESTING.md) to check the server lifecycle
+and debugging commands in a live session.
 
 ## Security Considerations
 
@@ -145,22 +133,14 @@ See SKILL.md Security section for complete details.
 
 ## Philosophy
 
-**Score: 92/100 (A-grade)**
-
 - Ruthless simplicity: Delegates complexity to dap-mcp
-- Zero-BS: All code works, no stubs (55 tests passing)
+- Zero-BS: All code works, no stubs
 - Brick philosophy: Self-contained, regeneratable modules
-- Progressive disclosure: 1,400 token base, on-demand loading
+- Progressive disclosure: load supporting files on demand
 
 ## Contributing
 
-See [issue #1570](https://github.com/rysweet/MicrosoftHackathon2025-AgenticCoding/issues/1570) for planned language extensions.
-
-## Issues
-
-- **Parent**: [#1552](https://github.com/rysweet/MicrosoftHackathon2025-AgenticCoding/issues/1552) - Dynamic debugger skill
-- **PR**: [#1553](https://github.com/rysweet/MicrosoftHackathon2025-AgenticCoding/pull/1553) - Implementation
-- **Future**: [#1570](https://github.com/rysweet/MicrosoftHackathon2025-AgenticCoding/issues/1570) - Additional languages
+See [how to add debugger support](configs/future/README.md#how-to-add-support).
 
 ## License
 

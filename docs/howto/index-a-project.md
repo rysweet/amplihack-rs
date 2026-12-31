@@ -1,6 +1,6 @@
 # How to Index a Project with the Native SCIP Pipeline
 
-Index a project's source code into the LadybugDB (formerly Kuzu) code-graph so that
+Index a project's source code into the LadybugDB code-graph so that
 `amplihack query-code` can answer structural questions about it.
 
 ## Before you start

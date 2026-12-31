@@ -2,7 +2,6 @@
 title: Run amplihack codex with a Local Model
 description: Start interactive sessions, single tasks and recipe agent steps on a model served from your own machine, with a small prompt.
 type: howto
-updated: 2026-11-24
 ---
 
 # Run amplihack codex with a Local Model

@@ -2,7 +2,6 @@
 title: Run a Recipe in a Selected Worktree
 description: Observe staged, unstaged, and untracked content and writes in a real linked Git worktree.
 doc_type: tutorial
-last_updated: 2026-11-18
 ---
 
 # Run a recipe in a selected worktree

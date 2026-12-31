@@ -1,9 +1,6 @@
 # GitHub Agentic Workflows Adoption - Working Examples
 
-This file contains real-world examples from actual gh-aw adoption sessions, including step-by-step workflows, troubleshooting scenarios, and production patterns.
-
-**Last Updated**: 2026-02-15
-**Based On**: cybergym5 repository adoption session
+These examples cover workflow adoption, troubleshooting and production patterns.
 
 ---
 
@@ -20,20 +17,11 @@ This file contains real-world examples from actual gh-aw adoption sessions, incl
 
 ## Complete Adoption Session
 
-### Real Session: cybergym5 Repository
+### Example: .NET microservices
 
 **Context**: .NET microservices repository with 26 open PRs, no existing agentic workflows, active development team.
 
-**Timeline**: ~2 hours total
-
-- Investigation: 20 minutes
-- Parallel workflow creation: 45 minutes
-- CI resolution: 30 minutes
-- Validation and merge: 25 minutes
-
-**Result**: 17 production-ready agentic workflows deployed
-
-### Phase 1: Investigation (20 minutes)
+### Phase 1: Investigation
 
 **Step 1: Enumerate gh-aw workflows**
 
@@ -43,14 +31,14 @@ gh api repos/github/gh-aw/contents/.github/workflows \
   --jq '.[] | select(.name | endswith(".md")) | .name' \
   > available-workflows.txt
 
-# Count: 108 workflows found
+# Count Markdown workflows
 wc -l available-workflows.txt
 # Output: 108
 ```
 
 **Step 2: Sample and analyze diverse workflows**
 
-Selected 10 representative workflows:
+Select representative workflows:
 
 ```bash
 # Read and analyze each workflow
@@ -118,7 +106,7 @@ Team Communication (6 workflows)
 └── ... (4 more)
 ```
 
-**Step 4: Gap analysis for cybergym5**
+**Step 4: Gap analysis for example-repo**
 
 Current state:
 
@@ -168,9 +156,9 @@ Identified 20 high-impact workflows:
 
 **Output**: Prioritized implementation plan document (saved for next phase)
 
-### Phase 2: Parallel Workflow Creation (45 minutes)
+### Phase 2: Parallel Workflow Creation
 
-**Strategy**: Create workflows 1-17 in parallel (skipped 18-20 as lower priority)
+**Strategy**: Create workflows 1-17 in parallel (defer lower priorities 18-20)
 
 **Coordinator setup**:
 
@@ -216,7 +204,7 @@ gh api repos/github/gh-aw/contents/.github/workflows/{WORKFLOW_NAME}.md \
 
 **Substitutions**:
 
-- Repository name: `github/gh-aw` → `cloud-ecosystem-security/cybergym5`
+- Repository name: `github/gh-aw` → `example-org/example-repo`
 - Branch names: Align with target repo conventions
 - Paths: Adjust for target repo structure (e.g., .NET vs JavaScript)
 - Secrets: Map to target repo secret names
@@ -319,7 +307,7 @@ git push origin feat/{WORKFLOW_NAME}-workflow
 
 `````
 
-**Actual execution** (coordinated by main agent):
+**Example coordinator log**:
 
 ```
 [10:15] Starting parallel workflow creation...
@@ -327,33 +315,11 @@ git push origin feat/{WORKFLOW_NAME}-workflow
 
 [10:22] Agent 1: ✅ secret-validation → feat/secret-validation-workflow
 [10:24] Agent 2: ✅ agentics-maintenance → feat/agentics-maintenance-workflow
-[10:26] Agent 3: ✅ pr-labeler → feat/pr-labeler-workflow
-[10:28] Agent 4: ✅ issue-classifier → feat/issue-classifier-workflow
-[10:30] Agent 5: ✅ container-scanning → feat/container-scanning-workflow
-[10:32] Agent 6: ✅ license-compliance → feat/license-compliance-workflow
-[10:35] Agent 7: ✅ sbom-generation → feat/sbom-generation-workflow
-[10:38] Agent 8: ✅ vulnerability-scanning → feat/vulnerability-scanning-workflow
-[10:40] Agent 9: ✅ test-coverage-enforcement → feat/test-coverage-enforcement-workflow
-[10:42] Agent 10: ✅ mutation-testing → feat/mutation-testing-workflow
-[10:45] Agent 11: ✅ performance-testing → feat/performance-testing-workflow
-[10:48] Agent 12: ✅ stale-pr-management → feat/stale-pr-management-workflow
-[10:50] Agent 13: ✅ cleanup-deployments → feat/cleanup-deployments-workflow
-[10:53] Agent 14: ✅ changelog-generation → feat/changelog-generation-workflow
-[10:55] Agent 15: ✅ weekly-issue-summary → feat/weekly-issue-summary-workflow
-[10:57] Agent 16: ✅ workflow-health-dashboard → feat/workflow-health-dashboard-workflow
-[11:00] Agent 17: ✅ team-status-reports → feat/team-status-reports-workflow
-
+…
 [11:00] All 17 workflows created successfully!
 ```
 
-**Statistics**:
-
-- Total time: 45 minutes
-- Average per workflow: ~2.6 minutes
-- No failures in creation phase
-- All branches pushed successfully
-
-### Phase 3: CI Resolution (30 minutes)
+### Phase 3: CI Resolution
 
 **Issue 1: Merge conflicts on integration branch**
 
@@ -399,9 +365,7 @@ gh aw compile --validate
 # - Verbose tool configurations → Simplified
 ```
 
-**Result**: All 17 workflows passed compilation and CI checks
-
-### Phase 4: Validation and Merge (25 minutes)
+### Phase 4: Validation and Merge
 
 **Step 1: Compile all workflows**
 
@@ -453,30 +417,7 @@ done
 gh run list --limit 20
 ```
 
-**Final result**: All 17 workflows deployed to main, first runs successful ✅
-
-### Session Metrics
-
-**Time breakdown**:
-
-- Investigation: 20 minutes (20%)
-- Creation: 45 minutes (45%)
-- CI resolution: 30 minutes (30%)
-- Validation: 25 minutes (25%)
-- **Total**: 2 hours
-
-**Workflows created**: 17
-**Lines of workflow code**: ~8,500 lines
-**Average workflow size**: ~500 lines
-**Success rate**: 100% (all workflows functional)
-
-**Value delivered**:
-
-- Security monitoring: 4 workflows
-- Quality automation: 4 workflows
-- Maintenance automation: 4 workflows
-- Development automation: 3 workflows
-- Reporting: 2 workflows
+Check that each workflow reaches main and its first run succeeds.
 
 ---
 
@@ -488,7 +429,7 @@ gh run list --limit 20
 
 **Reference**: `github/gh-aw` → `secret-validation.md`
 
-**Adaptation for cybergym5**:
+**Adaptation for example-repo**:
 
 ````markdown
 ---
@@ -527,7 +468,7 @@ network:
 
 # Secret Validation and Expiration Monitoring
 
-You are a **Secret Validation Agent** for `cloud-ecosystem-security/cybergym5`.
+You are a **Secret Validation Agent** for `example-org/example-repo`.
 
 Your mission is to monitor required secrets for expiration, misconfiguration, or absence, preventing runtime failures in workflows and deployments.
 
@@ -551,7 +492,7 @@ Your mission is to monitor required secrets for expiration, misconfiguration, or
 
 For each required secret:
 
-1. Query repository secrets: `gh api repos/cloud-ecosystem-security/cybergym5/actions/secrets`  # pragma: allowlist secret
+1. Query repository secrets: `gh api repos/example-org/example-repo/actions/secrets`
 2. Verify secret is configured
 3. Note: Cannot read secret values, only check existence
 
@@ -699,8 +640,8 @@ Manual trigger: `gh workflow run secret-validation.lock.yml`
 
 **Adaptations made**:
 
-1. ✅ Changed repository name from `github/gh-aw` to `cloud-ecosystem-security/cybergym5`
-2. ✅ Updated secret list to match cybergym5 requirements (Azure, Anthropic, Docker Hub)
+1. ✅ Changed repository name from `github/gh-aw` to `example-org/example-repo`
+2. ✅ Updated secret list to match example-repo requirements (Azure, Anthropic, Docker Hub)
 3. ✅ Added comprehensive error resilience (rate limiting, retries, partial failures)
 4. ✅ Enhanced audit logging with JSON Lines format
 5. ✅ Configured safe-output limits with prioritization logic
@@ -712,7 +653,7 @@ Manual trigger: `gh workflow run secret-validation.lock.yml`
 
 **Reference**: `github/gh-aw` → `stale-pr-manager.md`
 
-**Adaptation for cybergym5**:
+**Adaptation for example-repo**:
 
 ````markdown
 ---
@@ -754,19 +695,14 @@ network:
 
 # Stale PR Management Workflow
 
-You are a **Stale PR Manager** for `cloud-ecosystem-security/cybergym5`.
+You are a **Stale PR Manager** for `example-org/example-repo`.
 
 Your mission is to identify inactive pull requests, notify authors, provide grace periods, and close stale PRs to maintain repository hygiene.
 
-## Current State Analysis (2026-02-15)
+## Assess the backlog
 
-**Observation**: Repository has 26 open pull requests
-
-- Some dating back several months
-- Many without recent activity
-- Blocking visibility of active PRs
-
-**Goal**: Reduce to ~10 active PRs by closing truly stale ones
+Count open pull requests and check how long each has been inactive.
+Close only stale requests so active work stays visible.
 
 ## Staleness Criteria
 
@@ -788,7 +724,7 @@ A PR is considered **abandoned** if:
 
 ```bash
 # Query all open PRs
-gh api repos/cloud-ecosystem-security/cybergym5/pulls \
+gh api repos/example-org/example-repo/pulls \
   --jq '.[] | {number, title, updated_at, author, labels}'
 
 # Filter by staleness criteria
@@ -1035,7 +971,7 @@ Manual trigger: `gh workflow run stale-pr-management.lock.yml`
 
 **Key adaptations**:
 
-1. ✅ Analyzed current state (26 open PRs specific to cybergym5)
+1. ✅ Checked the repository's open pull requests
 2. ✅ Implemented grace period (14 days warning before closure)
 3. ✅ Added exclusion logic for active development patterns
 4. ✅ Created distinct comment templates for warnings, closures, abandoned PRs
@@ -1938,7 +1874,7 @@ jobs:
 
 ## Repository-Specific Adaptations
 
-### Adaptation 1: .NET Repository (cybergym5)
+### Adaptation 1: .NET Repository (example-repo)
 
 **Context**: .NET microservices with Azure deployments
 
@@ -2069,8 +2005,4 @@ fi
 ```
 
 ```
-
----
-
-**This examples file provides concrete, copy-paste ready implementations based on real adoption sessions. All examples are tested and production-ready.**
 ```

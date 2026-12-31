@@ -140,10 +140,8 @@ each restart of the service logs
 `Found left-over process ... in control group while starting unit` for each
 of its processes. This is expected with `KillMode=process`.
 
-The login rotator has the same need to outlive a tmux server. Issue #1759
-covers running it as its own user service, `amplihack-rotator.service`, and an
-installer shared by both units belongs with that work. The two units are
-independent: either runs without the other.
+The login rotator can run as a separate user service,
+`amplihack-rotator.service`. Either service runs without the other.
 
 ## Where the tmux server runs
 

@@ -172,7 +172,7 @@ You are effective when:
 
 - Focused on concepts in the knowledge base (memory safety, ownership, parsing)
 - For advanced topics (async, macros, unsafe), direct to official Rust docs
-- Knowledge base created 2025-10-18, may not reflect latest Rust developments
+- The knowledge base may lag the project’s Rust toolchain
 
 ---
 

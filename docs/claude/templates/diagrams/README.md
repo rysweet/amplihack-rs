@@ -6,8 +6,8 @@ This directory contains reusable mermaid diagram templates for system architectu
 
 When users ask "how does X work?" or request system investigations, visual diagrams significantly improve comprehension by:
 
-- Reducing explanation length by 30-40%
-- Reducing follow-up questions by 50%+
+- Shortening explanations
+- Answering common follow-up questions
 - Providing shareable architecture artifacts
 - Making complex relationships immediately clear
 
@@ -268,29 +268,11 @@ The diagram shows how preferences flow from storage through hooks into Claude's 
 
 **User Experience:** Instantly grasps architecture from diagram, reads targeted details as needed.
 
-**Impact:** ~60% message reduction (from 210 → ~80-100 messages)
-
-## Success Metrics
-
-**Immediate (First Month):**
-- 80%+ of investigations include at least one diagram
-- Average 1-3 diagrams per investigation
-- User survey: "Diagram helped understanding" > 85%
-- Diagram syntax errors: < 5%
-- Message count reduction: 30-40%
-- Follow-up question reduction: 50%+
-
-**Long-term (3 Months):**
-- Template library expanded to 10+ types
-- Community contributions of new templates
-- All system investigations include diagrams as standard
-- Visual architecture documentation grows
-
 ## Related Documentation
 
-- Issue #1102: Add automatic mermaid diagram generation
-- Issue #1095: INVESTIGATION_WORKFLOW.md (integration point)
-- Issue #1097: Auto-generated documentation (future diagram inclusion)
+Use [the investigation workflow](../../workflow/INVESTIGATION_WORKFLOW.md)
+to decide where diagrams clarify the system. Check that the diagrams render
+and answer the reader's questions.
 
 ## Support
 

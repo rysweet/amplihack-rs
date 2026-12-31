@@ -18,7 +18,6 @@ activation_conditions:
   - confidence_threshold: 0.8
   - ask_confirmation_below: 0.8
 supported_languages: [python, c, cpp, rust]
-planned_languages: [javascript, typescript, go, java, csharp]
 dependencies:
   external: [dap-mcp]
   internal: [claude-code-sdk]
@@ -44,7 +43,7 @@ This skill enables interactive debuggin' through the Debug Adapter Protocol (DAP
 
 - Natural language debugging commands ("set breakpoint at line 42")
 - **Current support:** Python (debugpy), C/C++/Rust (lldb)
-- **Planned support:** JavaScript/TypeScript, Go, Java, .NET (see configs/future/)
+- **Templates only:** JavaScript/TypeScript, Go, Java, .NET (see configs/future/)
 - Automatic intent and language detection
 - Session management with resource limits
 - Graceful error handling and recovery

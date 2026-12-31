@@ -2,7 +2,6 @@
 title: Read documentation review checkpoints
 description: Inspect structured review status and act on nonfatal documentation follow-up.
 type: howto
-updated: 2026-10-08
 ---
 
 # Read documentation review checkpoints

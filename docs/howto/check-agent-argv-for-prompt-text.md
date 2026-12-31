@@ -1,7 +1,6 @@
 ---
 title: "Check Agent Processes for Prompt Text"
 description: "Confirm that no running amplihack-launched agent has contract, prompt or brief text in its command line, and fix the launch failures an older Claude Code causes."
-last_updated: 2026-11-07
 review_schedule: quarterly
 owner: rysweet
 doc_type: howto
@@ -38,9 +37,8 @@ Expected output: every count is `0`.
 413002 0
 ```
 
-A count of `1` means that process was started by an amplihack build from
-before issue #2030, or by something other than amplihack. Check its parent and
-start time:
+A count of `1` means the prompt marker is visible in the argument list.
+Check which launcher started the process and when:
 
 ```bash
 ps -o pid,ppid,lstart,args -p 412233 | cut -c1-160
@@ -111,18 +109,20 @@ argv, but the text is still in the `amplihack` process's argv because your
 script put it there. To keep it out of both, use auto mode with a prompt file:
 
 ```bash
-gh issue view 2030 --json body --jq .body > /var/tmp/issue-2030.md
-amplihack claude --auto --max-turns 20 --prompt-file /var/tmp/issue-2030.md
+prompt=$(mktemp)
+gh issue view 123 --json body --jq .body > "$prompt" &&
+  amplihack claude --auto --max-turns 20 --prompt-file "$prompt"
+rm -f "$prompt"
 ```
 
 Or pipe it on stdin with a bare `-p`:
 
 ```bash
-gh issue view 2030 --json body --jq .body | amplihack claude -- -p
+gh issue view 123 --json body --jq .body | amplihack claude -- -p
 ```
 
 ## Related
 
 - [Agent Prompt Channels Reference](../reference/agent-prompt-channels.md) - Every launch path and its channel
-- [Why Prompt Text Stays Out of argv](../concepts/prompt-text-out-of-argv.md) - The incident and the threat model
+- [Why Prompt Text Stays Out of argv](../concepts/prompt-text-out-of-argv.md) - Who can read command-line arguments
 - [System Prompt Append](../SYSTEM_PROMPT_APPEND.md) - The contract and its opt-out

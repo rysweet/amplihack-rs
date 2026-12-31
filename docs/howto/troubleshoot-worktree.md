@@ -81,16 +81,10 @@ still resolves different runtime directories, that is a bug in
 
 ### Symptom: recipe fails at step 19c/20b/21 after worktree removed
 
-**Cause (pre-#647):** Late-stage finalize steps used `${WORKTREE_SETUP_WORKTREE_PATH:?}`
-to `cd` into the worktree. If the worktree was already cleaned up (by the agent,
-a prior step, or manually), the `cd` failed and the recipe aborted — even though
-all actual work was pushed.
-
-**Current behavior:** Steps 19c and 21 use a resilient fallback chain:
+If the worktree has already been removed, steps 19c and 21 try these paths:
 worktree path → `REPO_PATH` → `$(pwd)`. A `WARNING` is emitted to stderr on
 each fallback. Steps 20a and 20b stage or commit, so they never fall back to
-`REPO_PATH`: each prints a `WARNING` and skips (issue #1528). The recipe
-completes.
+`REPO_PATH`. Each prints a `WARNING` and skips.
 
 If you still see a hard-fail on these steps, verify you are running the latest
 recipe files:
@@ -107,9 +101,6 @@ Each of these steps gets the path from
 [`worktree_setup_path.sh`](../../amplifier-bundle/tools/worktree_setup_path.sh),
 which reads only `RECIPE_VAR_worktree_setup`, so exporting
 `WORKTREE_SETUP_WORKTREE_PATH` in your shell has no effect on where they run.
-
-See [Issue #647 — Resilient Worktree Cleanup](../recipes/issue-647-resilient-worktree-cleanup.md)
-for full detail.
 
 ## See also
 

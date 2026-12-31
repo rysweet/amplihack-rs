@@ -201,7 +201,7 @@ fn cycle_steps(ctx: &mut Ctx, mode: Mode) -> Result<CycleOutcome, ProfileError> 
     }
     let m = match checked.verdict {
         Verdict::Proceed => m,
-        // Only the target changed. Keep the same live probe and failure count.
+        // Reconsideration keeps the same live probe and failure count.
         Verdict::Reconsidered { m, fresh, line } => {
             out.emit(t, &line);
             first = *fresh;

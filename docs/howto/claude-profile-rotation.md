@@ -1856,25 +1856,36 @@ As soon as the rotate lock is released after each cycle, and once when the
 watch starts, a rotator writes its live login to one file of its own in the
 directory, named by a hash of its profile root and its host, as
 `{"version":1,"live":"<profile>","at":<epoch>}`. A cycle held by a `profile
-switch` pin writes it too. A cycle reads the other files before its usage
-reads, and, when its decision is a swap, again after them, before it
-confirms its target; when the logins live elsewhere changed in between, it
-decides again. Two rotators whose
-cycles overlap can still take one login between that second read and the
-swap; issue #3890 tracks an exclusive claim. The watch writes one line when
-it starts, saying whether the record is on and which folder it uses, and
-`rotate status` prints the folder as `shared live dir:`. A login live elsewhere ranks after every
-other candidate of its kind, in its organisation group, with room, in the
-background watch's read order and in every way a target is chosen, and is
-taken only when no other candidate of the same
-kind, in the same organisation group, has room. The kinds are the order of
+switch` pin writes it too. The rotator reads the other files before it reads
+usage. If it plans a swap, it checks the files again before confirming the
+target and updates its choice if the set of live logins has changed.
+
+Just before the swap, the rotator checks the files once more under the
+rotate lock. If another rotator has taken the target since the previous
+check, it prefers a free alternative with room confirmed in this cycle.
+The watch can confirm several logins during its walk. One-shot
+`profile rotate` reads every candidate but usually confirms only its
+chosen target, so it rarely has an alternative at this check.
+
+The rotator makes no further usage request. If no alternative qualifies,
+it stays on the current login for an upgrade and keeps the original target
+for any other move. The check reserves nothing, so two rotators can still
+take the same login if neither has published its choice yet.
+
+When the watch starts, it logs whether sharing is on and which folder it
+uses. `rotate status` prints the folder as `shared live dir:`.
+
+In the watch's read order and in target selection, a login live elsewhere
+ranks after every other candidate of its kind with room in its organisation
+group. The rotator takes it only when no other qualifying candidate of
+that kind in that group has room. The kinds are the order of
 [weekly room above the
 ceiling](../reference/profile-command.md#weekly-room-above-the-ceiling): a
 login under `--target-week-max` that is live elsewhere and has room is taken
 before a free login above it. It is
 never left out. Room here means model room and a session below
-`--session-at`. An upgrade, made while the rotator's own live login still
-has room, never moves onto a login live elsewhere: the cycle stays instead.
+`--session-at`. When choosing an upgrade while its own login still has
+room, the rotator stays if the best candidate is already live elsewhere.
 The record applies within the organisation group the rotator takes its
 target from, which is chosen first. A missing directory, an unreadable file or malformed content
 counts as not live elsewhere, with one `skip:` line in the rotate log naming
