@@ -338,14 +338,13 @@ nothing ends it on its own; the step's stderr says so, and a `profile switch`
 ends the wait (a stop signal ends the step instead). A limit on the retry
 after a wait starts another wait, and nothing counts them.
 `AMPLIHACK_STEP_TIMEOUT` does not cut a wait either: only the limit lifting, a
-stop signal or the end of the session ends the chain (issues #2911, #3037). A
+stop signal or the end of the session ends the chain. A
 spend limit is never waited out this way, even when its message states a
 session reset. On a host with the rotator running and a second stored login, a
 login with room ends the wait. If steps are sitting in waits with
 `until=none`, start the rotator and check `amplihack profile list` for a
-second login. `recipe.usage_limit_max_wait_secs` has been removed (a config
-file that still sets it gets an `unknown key` warning), and
-`AMPLIHACK_USAGE_LIMIT_MAX_WAIT_SECS` is no longer read. See "A reset that has already passed" in
+second login. Setting `recipe.usage_limit_max_wait_secs` triggers an
+`unknown key` warning. The runner ignores `AMPLIHACK_USAGE_LIMIT_MAX_WAIT_SECS`. See "A reset that has already passed" in
 `docs/reference/profile-command.md`.
 
 While on credits the rotator reports capacity, so recipe steps in the
@@ -457,7 +456,7 @@ pane whose tty is that terminal. Either pane gets the same proof before it
 is used: tmux reports the holder's terminal as the pane's `#{pane_tty}`, and
 the holder is in that terminal's foreground. A pane named by `$TMUX_PANE`
 that fails the proof is refused and never
-replaced by the lookup. The hook then reads that pane once, with `tmux
+replaced by the lookup. The hook then reads that pane with `tmux
 capture-pane -p`, and types nothing unless the visible screen holds one of
 seven fixed phrases: `what do you want to do?`, `usage limit`, `continuing
 automatically`, `session limit`, `5-hour limit`, `weekly limit` or `send a
@@ -471,13 +470,10 @@ send-keys` runs. Esc is the key that dismisses the usage-limit menu and the
 timed wait. If the swap carries an organisation-affinity warning, the hook
 includes it in the continuation text. `resumed-keys` records key delivery,
 and is the only outcome that records the limit event as used; confirm
-continuation in the session. The hook's own run against a live usage limit
-is not confirmed; what is tested, against a stand-in `tmux`, is that a
-session with room, a proved pane and a recognised screen receives one
-`display-message` for the proof, one `capture-pane` and exactly these four
-inputs for that pane and no other, also when the pane is found by its
-terminal, and that a session with no room, no proved pane or an
-unrecognised screen receives no input.
+continuation in the session. Tests with a stand-in `tmux` verify that
+a session with room, a proved pane and a recognised screen receives exactly
+these four inputs in that pane alone, even when the hook finds it by its
+terminal. If any condition fails, the hook sends no input.
 
 The proof shows that the keys go to the session's own terminal; the screen
 check shows that the terminal is on a prompt they answer. Neither is a
@@ -498,10 +494,8 @@ or `screen-unrecognised` (the pane is the terminal, but its screen matched
 no phrase, `detail=screen-unknown`, showed the account-change menu,
 `detail=account-change-menu`, held its phrases only above a conversation
 turn, `detail=turn-in-view`, or could not be read,
-`detail=screen-unreadable`). The wake cleared the menu in a Claude Code
-2.1.307 check, but standing sessions have stayed on the usage-limit menu
-after a wake and a swap, so these three outcomes can leave a session
-stopped.
+`detail=screen-unreadable`). A wake can leave the session stopped on the
+usage-limit menu even after a swap.
 
 For a session left stopped, and when the hook logs `resume-keys-failed`,
 direct the owner to the
@@ -510,10 +504,8 @@ The hook types only into its own session's pane; recovery input for any
 other session, including `tmux send-keys` to its pane, is entered by that
 session's owner.
 
-The keys are the ones a person used by hand in the sessions reported in
-[#2085](https://github.com/rysweet/amplihack-rs/issues/2085) and
-[#2695](https://github.com/rysweet/amplihack-rs/issues/2695), not the result
-of the hook's own run on a live usage limit.
+The keys reproduce manual recovery. Verify that the conversation actually
+resumes at a live limit.
 
 It never presses a digit or types `/usage-credits` or `/rate-limit-options`.
 If a session does not resume, read `resume.log` first. The tmux limit
@@ -529,8 +521,7 @@ Tell the user it needs:
 - Linux (elsewhere the hook ends as `watch-lost`);
 - tmux, for a session that may be held on the usage-limit menu: the
   session must run in a pane, so that `$TMUX` and `$TMUX_PANE` are set.
-  Without tmux the hook can only wake the session, which has not released
-  the menu in the sessions reported in #2695.
+  Without tmux the hook can only wake the session. The menu may stay open.
 
 Check it is registered:
 
@@ -557,7 +548,7 @@ tail ~/.claude-profiles/.auto-switch.d/resume/resume.log
 | `no-capacity-timeout` | No swap to a login with room within 7 days. |
 | `rotator-down` | The rotator was not running (or its ledger was unreadable) when the limit hit; start it. |
 | `session-gone` | The session exited while the hook waited; nothing was done. |
-| `moved-on` | The user sent a prompt in that session during the wait (for example `continue`), so the hook did not wake it. Claude Code's own automatic continue writes the same marker, so at the prompt event a prompt does not count while the proved pane shows any usage-limit phrase, and at the re-check before a resume it does not count while the pane shows the spend-limit menu (`What do you want to do?`) or a stop line with no turn after it: `send a prompt to continue`, the line left when the automatic continue stops after a login change (#3771), Claude Code's spend-limit line (`You have hit your individual spend limit`, #3784), or one of its per-model stop lines (`You've hit your Opus limit`, `Sonnet limit` or `Fable limit`, #3784). `detail` names which check decided it: `limit-screen-gone`, `stop-line-absent`, `screen-unreadable`, `no-tmux-pane` or a pane refusal reason. |
+| `moved-on` | The user sent a prompt in that session during the wait (for example `continue`), so the hook did not wake it. Claude Code's own automatic continue writes the same marker, so at the prompt event a prompt does not count while the proved pane shows any usage-limit phrase, and at the re-check before a resume it does not count while the pane shows the spend-limit menu (`What do you want to do?`) or a stop line with no turn after it: `send a prompt to continue`, the line left when the automatic continue stops after a login change, Claude Code's spend-limit line (`You have hit your individual spend limit`), or one of its per-model stop lines (`You've hit your Opus limit`, `Sonnet limit` or `Fable limit`). `detail` names which check decided it: `limit-screen-gone`, `stop-line-absent`, `screen-unreadable`, `no-tmux-pane` or a pane refusal reason. |
 | `disabled` | Auto-switch was off. Written at the start of the call only when `resume/` already exists; otherwise a silent exit `0` with no line and no stderr. |
 | `not-limit` | The stop was not a usage limit: `error=` is a known non-limit value, or the input was not a `StopFailure`. Nothing to do unless `error=` names a value that is a usage limit. |
 | `bad-session-id` | `session_id` was missing, oversized or invalid (`session=-`). |
@@ -565,7 +556,7 @@ tail ~/.claude-profiles/.auto-switch.d/resume/resume.log
 | `panicked` | The hook panicked. It exited `0`; report it. |
 | `duplicate` | A key resume was already recorded for that limit event (same session, text and login), or another hook resumed the session during the wait. |
 | `session-record-reset` | The session's record of earlier resumes could not be parsed. It was treated as no earlier resumes; the next resume with keys rewrites it, and until then each run logs this line. The run goes on, and its own line follows. Nothing for the user to do unless it repeats after a `resumed-keys` line. |
-| `limit-note-failed` | The hook could not start `amplihack profile note-limit` to hand the limit stop to the rotator, so the rotator moves at its next reading instead of at once. The run goes on, and its own line follows: the wait, `duplicate`, or `watch-lost` with `not-interactive` (issue #3896). The only detail is `note-not-started`: check that the `amplihack` binary sits beside `amplihack-hooks` or is on `PATH`, and that the temporary folder can be written, since the stop text goes to the command through a file there. The hook does not wait for the command, so a command that started logs its own outcome in the rotate log (`rotate.log`), for example a stop text with no limit message it recognises. |
+| `limit-note-failed` | The hook could not start `amplihack profile note-limit` to hand the limit stop to the rotator, so the rotator moves at its next reading instead of at once. The run goes on, and its own line follows: the wait, `duplicate`, or `watch-lost` with `not-interactive`. The only detail is `note-not-started`: check that the `amplihack` binary sits beside `amplihack-hooks` or is on `PATH`, and that the temporary folder can be written, since the stop text goes to the command through a file there. The hook does not wait for the command, so a command that started logs its own outcome in the rotate log (`rotate.log`), for example a stop text with no limit message it recognises. |
 | `stop-hook-active` | Claude Code reported a stop hook already running; nothing was done. |
 | `guard-failed` | The resume state under `<root>/.auto-switch.d/resume/` could not be used safely. Check its owner and mode (`0700`). It can appear alone before a wake line (the session is still woken) or before `resume-keys-failed` (the event stays used). |
 
@@ -573,7 +564,7 @@ The hook requires a qualifying swap record. It records the limit event as
 used before typing, and releases that claim if a key fails, so only a
 delivered key resume stays recorded. A wake records nothing. It records at
 most one key resume per limit event and one per wait. There
-is no count of resumes per session (issue #2912): a session is resumed
+is no per-session cap. A session is resumed
 every time a login with room follows a limit, however many limits it met that
 day. Each `resume.log` line also has `cycle=`, the rotator's last cycle
 outcome, and, when they apply, `resumes=` (the session's delivered key resumes in 24
@@ -594,12 +585,9 @@ user settings. When none of these sets the key, a project or local setting
 for this key disables the automatic wait. See
 [Check automatic continuation at reset](https://rysweet.github.io/amplihack-rs/howto/claude-profile-rotation/#check-automatic-continuation-at-reset).
 
-Inspection of the Claude Code 2.1.325 binary suggested that billing type
-and a server-side flag affect whether it starts a reset wait. The
-inspection also suggested that a reset continuation could request another
-turn after a hook wake. These are inferences from the binary and remain
-unverified in live sessions. See the
-[usage-limit investigation](https://github.com/rysweet/amplihack-rs/issues/2695#issuecomment-6887891038).
+A reset wait may depend on billing type and a server-side flag. A reset
+could request another turn after a hook wake. Both are unverified
+possibilities.
 
 The tmux limit nudger (`~/.claude-profiles/.backups/limit-nudger.sh`) is no
 longer needed once the hook is registered. Ask the user before stopping it,

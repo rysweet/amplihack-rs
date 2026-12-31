@@ -343,15 +343,4 @@ For issues, questions, or contributions:
 
 ## Version
 
-1.0.0 - Initial implementation
-
-## Changelog
-
-### 1.0.0 (2025-11-16)
-
-- Initial implementation with four bricks
-- Token monitoring with configurable thresholds
-- Intelligent context extraction
-- Three-level rehydration system
-- Comprehensive test suite (85%+ coverage)
-- Full documentation and examples
+1.0.0

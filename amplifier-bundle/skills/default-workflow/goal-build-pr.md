@@ -17,7 +17,7 @@ do. It never widens what a build may do.
    running tests, `git commit` and `git push`, needs no action: do it, then
    choose `continue`. Commit through the repository's hooks. Push with
    `bash "$AMPLIHACK_HOME/amplifier-bundle/tools/workflow_repo_hooks.sh"
-   require-for-push && git push`, never a bare `git push` (#2626): the check
+   require-for-push && git push`, never a bare `git push`: the check
    stops the push when the pre-commit or pre-push hook is missing. Install the
    hooks as its ERROR says, or hand off naming them; never push by another
    route. Never use `--no-verify`, `--force`, rebase, amend or squash. A

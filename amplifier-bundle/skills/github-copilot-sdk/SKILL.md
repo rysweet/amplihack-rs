@@ -2,7 +2,6 @@
 name: github-copilot-sdk
 description: Comprehensive knowledge of GitHub Copilot SDK for embedding Copilot's agentic workflows in Python, TypeScript, Go, and .NET applications. Auto-activates for Copilot SDK integration, CopilotClient usage, session management, streaming responses, custom tools, and MCP server connections.
 version: 1.0.0
-last_updated: 2025-01-25
 source_urls:
   - https://github.com/github/copilot-sdk
   - https://github.com/github/awesome-copilot/blob/main/collections/copilot-sdk.md

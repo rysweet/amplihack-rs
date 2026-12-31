@@ -257,5 +257,4 @@ Update this script when:
 
 ---
 
-**Last Updated**: 2025-11-08
 **Maintained By**: amplihack project
