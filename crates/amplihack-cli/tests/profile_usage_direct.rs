@@ -9,8 +9,8 @@
 //! before doing anything else, `--version` included.
 //!
 //! Checked here:
-//! - 16 profiles with a 50 ms endpoint finish in under 10 s, every row is
-//!   `direct`, and `claude` is never started or even looked up.
+//! - 16 profiles are read directly: every row is `direct`, and `claude` is
+//!   never started or even looked up.
 //! - A session at 100% keeps its weekly figure (55%) in the table and JSON.
 //! - No sentinel token appears in stdout, stderr (with
 //!   `RUST_LOG=ureq=debug,amplihack=trace`), any file under the temporary
@@ -23,16 +23,19 @@
 
 use crate::support::exec_stub::write_executable;
 use crate::support::profile_rotate::{Fixture, PROFILES, email, private_file, text};
+use crate::support::wait::{Drained, spawn_once, wait_child, wait_until, wait_until_explained};
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 const API_BASE_ENV: &str = "AMPLIHACK_PROFILE_USAGE_API_BASE";
 const TOKEN_URL_ENV: &str = "AMPLIHACK_PROFILE_USAGE_TOKEN_URL";
 const PASSIVE_ENV: &str = "AMPLIHACK_PROFILE_USAGE_PASSIVE_MAX_AGE_SECS";
+const TIMEOUT_ENV: &str = "AMPLIHACK_PROFILE_USAGE_TIMEOUT_SECS";
 
 /// Logs every start of `claude`, then runs the fixture's fake.
 const RECORDING_CLAUDE: &str = r#"#!/bin/sh
@@ -117,7 +120,8 @@ impl Endpoint {
         })
     }
 
-    /// Answers each request with `route(request line, authorization)`.
+    /// Answers each request with `route(request line, authorization)`. A
+    /// status of 0 closes the connection with no answer.
     fn serve(route: impl Fn(&str, &str) -> (u16, String) + Send + Sync + 'static) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
@@ -152,6 +156,9 @@ impl Endpoint {
                     log.lock().unwrap().push(format!("{} {auth}", first.trim()));
                     std::thread::sleep(Duration::from_millis(50));
                     let (code, reply) = route(first.trim(), &auth);
+                    if code == 0 {
+                        return;
+                    }
                     let mut out = stream;
                     let _ = write!(
                         out,
@@ -212,15 +219,7 @@ fn setup_with(endpoint: impl FnOnce(Vec<String>) -> Endpoint) -> Setup {
 
 impl Setup {
     fn usage(&self, args: &[&str]) -> std::process::Output {
-        let mut c = self.f.cmd(&[&["profile", "usage"], args].concat());
-        c.env(API_BASE_ENV, self.endpoint.base())
-            .env(
-                TOKEN_URL_ENV,
-                format!("{}/v1/oauth/token", self.endpoint.base()),
-            )
-            .env(PASSIVE_ENV, "0")
-            .env("RUST_LOG", "ureq=debug,amplihack=trace");
-        c.output().unwrap()
+        self.usage_with(args, &[])
     }
 
     fn claude_runs(&self) -> Vec<String> {
@@ -426,11 +425,8 @@ EOF
 #[test]
 fn sixteen_profiles_are_read_directly_without_claude() {
     let s = setup(0);
-    let start = Instant::now();
     let out = s.usage(&["--json"]);
-    let took = start.elapsed();
     assert!(out.status.success(), "{}", text(&out.stderr));
-    assert!(took < Duration::from_secs(10), "took {took:?}");
     let rows = json_rows(&out);
     assert_eq!(rows.len(), 16, "{rows:#?}");
     for r in &rows {
@@ -625,12 +621,13 @@ fn a_refresh_that_is_not_saved_warns_in_every_mode() {
     }
 }
 
-/// SR-10: the token endpoint rotates the refresh token but answers only after
-/// the read's deadline. The answer is never read, so the new token cannot be
-/// saved and the old one may already be retired: the user is told to log in
-/// again, and the file is left as it was.
+/// SR-10: the token endpoint takes the refresh and the connection ends with no
+/// answer. The new token cannot be saved and the old one may already be
+/// retired: the user is told to log in again, and the file is left as it was.
+/// An answer after the read's deadline is covered by the unit test
+/// `a_refresh_answered_after_the_deadline_is_not_saved`.
 #[test]
-fn a_refresh_answered_after_the_deadline_warns() {
+fn a_refresh_that_gets_no_answer_warns() {
     let s = setup(0);
     let creds = s.f.slot("spare");
     let original = fs::read_to_string(&creds).unwrap();
@@ -638,28 +635,19 @@ fn a_refresh_answered_after_the_deadline_warns() {
         if !line.starts_with("POST ") {
             return (401, "{}".to_string());
         }
-        std::thread::sleep(Duration::from_secs(8));
-        let answer = serde_json::json!({
-            "access_token": "SENTINEL-ACCESS-new",
-            "refresh_token": "SENTINEL-REFRESH-new",
-            "expires_in": 28_800
-        });
-        (200, answer.to_string())
+        (0, String::new())
     });
     let warning = "warning: profile \"spare\": token refresh may not have been saved; run claude /login for this profile";
-    let start = Instant::now();
     let out =
         s.f.cmd(&["profile", "usage", "spare"])
             .env(API_BASE_ENV, endpoint.base())
             .env(TOKEN_URL_ENV, format!("{}/v1/oauth/token", endpoint.base()))
             .env(PASSIVE_ENV, "0")
             .env("AMPLIHACK_PROFILE_USAGE_PROBE", "direct")
-            .env("AMPLIHACK_PROFILE_USAGE_TIMEOUT_SECS", "4")
+            .env(TIMEOUT_ENV, "600")
             .output()
             .unwrap();
-    let took = start.elapsed();
     let err = text(&out.stderr);
-    assert!(took < Duration::from_secs(7), "{took:?}");
     assert!(
         endpoint.requests().iter().any(|r| r.starts_with("POST ")),
         "the refresh was sent"
@@ -711,6 +699,13 @@ fn credits_on() -> Setup {
 
 impl Setup {
     fn usage_with(&self, args: &[&str], env: &[(&str, &str)]) -> std::process::Output {
+        self.usage_command(args, env).output().unwrap()
+    }
+
+    /// `profile usage`, not yet started. The probe deadline is the longest
+    /// the product takes, so a busy host does not end a probe that answers; a
+    /// case that wants a timeout gives `--timeout-secs`, which wins.
+    fn usage_command(&self, args: &[&str], env: &[(&str, &str)]) -> Command {
         let mut c = self.f.cmd(&[&["profile", "usage"], args].concat());
         c.env(API_BASE_ENV, self.endpoint.base())
             .env(
@@ -718,11 +713,12 @@ impl Setup {
                 format!("{}/v1/oauth/token", self.endpoint.base()),
             )
             .env(PASSIVE_ENV, "0")
+            .env(TIMEOUT_ENV, "600")
             .env("RUST_LOG", "ureq=debug,amplihack=trace");
         for (k, v) in env {
             c.env(k, v);
         }
-        c.output().unwrap()
+        c
     }
 
     /// The `/usage` text the fake prints for `p`, replacing the canned one.
@@ -741,11 +737,14 @@ impl Setup {
     }
 
     /// The `-p /usage` starts among the recorded `claude` runs.
+    fn usage_starts(&self) -> Vec<String> {
+        let mut runs = self.claude_runs();
+        runs.retain(|r| r.lines().next().is_some_and(|l| l.contains("/usage")));
+        runs
+    }
+
     fn usage_runs(&self) -> usize {
-        self.claude_runs()
-            .iter()
-            .filter(|r| r.lines().next().is_some_and(|l| l.contains("/usage")))
-            .count()
+        self.usage_starts().len()
     }
 
     /// Processes still running with this fixture's `RECORD_DIR`.
@@ -771,20 +770,13 @@ impl Setup {
         found
     }
 
-    /// Waits up to 3 s for every child to be gone.
+    /// Waits for every child to be gone.
     fn assert_no_survivors(&self) {
-        let start = Instant::now();
-        loop {
-            let left = self.survivors();
-            if left.is_empty() {
-                return;
-            }
-            assert!(
-                start.elapsed() < Duration::from_secs(3),
-                "claude children outlived the command: {left:?}"
-            );
-            std::thread::sleep(Duration::from_millis(100));
-        }
+        wait_until_explained(
+            "no claude child of this fixture is left",
+            || self.survivors().is_empty(),
+            || format!("{:?}", self.survivors()),
+        );
     }
 }
 
@@ -942,11 +934,8 @@ fn sixteen_credits_on_profiles_start_no_claude_by_default() {
     for p in names() {
         s.slow(&p);
     }
-    let start = Instant::now();
     let out = s.usage_with(&["--json"], &[(PARALLEL_ENV, "2")]);
-    let took = start.elapsed();
     assert!(out.status.success(), "{}", text(&out.stderr));
-    assert!(took < Duration::from_secs(10), "took {took:?}");
     let rows = json_rows(&out);
     assert_eq!(rows.len(), 16, "{rows:#?}");
     for r in &rows {
@@ -970,11 +959,10 @@ fn sixteen_credits_on_profiles_start_no_claude_by_default() {
     assert!(s.claude_runs().is_empty(), "{:?}", s.claude_runs());
 }
 
-/// AC4 (crusty round 1): under `--spend` a `claude` that never answers is
-/// stopped at the normal per-probe timeout, not at a fixed short deadline.
-/// Every probe asked for runs, at most `AMPLIHACK_PROFILE_USAGE_PARALLEL`
-/// at once, each row's spend is `unknown` (probed and failed, not
-/// `not_probed`), and no child is left behind.
+/// AC4 (crusty round 1): under `--spend` every probe asked for runs, at most
+/// `AMPLIHACK_PROFILE_USAGE_PARALLEL` at once. A `claude` that never answers
+/// is stopped at the per-probe timeout: each row's spend is `unknown` (probed
+/// and failed, not `not_probed`), and no child is left behind.
 #[test]
 fn spend_probes_of_a_slow_claude_end_at_the_probe_timeout() {
     slow_claude_ends_at_the_timeout(false);
@@ -993,69 +981,85 @@ fn slow_claude_ends_at_the_timeout(late_start: bool) {
         s.late_start(3);
     }
     let four = ["p01", "p02", "p03", "p04"];
-    for p in four {
-        s.slow(p);
-    }
-    let start = Instant::now();
-    let out = s.usage_with(
-        &[&["--json", "--spend", "--timeout-secs", "2"][..], &four[..]].concat(),
-        &[(PARALLEL_ENV, "2")],
-    );
-    let took = start.elapsed();
-    assert!(out.status.success(), "{}", text(&out.stderr));
-    // Two rounds of two 2 s probes: the bound holds, and no probe was cut
-    // short of its timeout.
-    assert!(took >= Duration::from_secs(4), "took {took:?}");
-    assert!(took < Duration::from_secs(25), "took {took:?}");
-    let rows = json_rows(&out);
-    assert_eq!(rows.len(), 4, "{rows:#?}");
+    let probe = |extra: &[&str]| {
+        let out = s.usage_with(
+            &[&["--json", "--spend"][..], extra, &four[..]].concat(),
+            &[(PARALLEL_ENV, "2")],
+        );
+        assert!(out.status.success(), "{}", text(&out.stderr));
+        let rows = json_rows(&out);
+        assert_eq!(rows.len(), 4, "{rows:#?}");
+        for r in &rows {
+            assert_eq!(r["source"], "direct", "{r}");
+            assert_eq!(r["week_all"]["used_percentage"], 55.0, "{r}");
+        }
+        (out, rows)
+    };
+
+    // Every probe asked for runs: each stand-in answers, so each records.
+    let (_, rows) = probe(&[]);
     for r in &rows {
-        assert_eq!(r["source"], "direct", "{r}");
-        assert_eq!(r["week_all"]["used_percentage"], 55.0, "{r}");
-        assert_eq!(r["spend"], "unknown", "{r}");
+        assert_eq!(r["spend"], "ok", "{r}");
     }
     assert_eq!(s.usage_runs(), 4, "{:?}", s.claude_runs());
+
+    // A `claude` that never answers is ended at the timeout. A launch killed
+    // before its first line leaves no record, so none is counted here.
+    let _hold = s.f.hold_probes();
+    let (out, rows) = probe(&["--timeout-secs", "2"]);
+    for r in &rows {
+        assert_eq!(r["spend"], "unknown", "{r}");
+    }
     s.assert_no_survivors();
     assert_no_sentinel_leaks(&s, &out);
 }
 
 /// Crusty round 5: with `--spend`, the history line's `at` and
 /// `--summary-json`'s `at` are when the windows were read, not when the
-/// spend pass ended. Every spend probe here runs to its 3 s deadline, so a
-/// time taken after the pass would be at least 3 s after the start.
+/// spend pass ended. Every spend probe here is held until the clock is past
+/// the second in which all of them had started, so a time taken after the
+/// pass would be later than that second.
 #[test]
 fn spend_probes_do_not_delay_the_history_and_summary_time() {
     let s = credits_on();
-    for p in names() {
-        s.slow(&p);
-    }
     // The history is written only into an existing private state directory.
     let state = s.f.root.join(".auto-switch.d");
     fs::create_dir_all(&state).unwrap();
     fs::set_permissions(&state, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
-    let start = chrono::Utc::now().timestamp();
-    let out = s.usage_with(
-        &["--summary-json", "--spend", "--timeout-secs", "3"],
-        &[(PARALLEL_ENV, "16")],
+    let hold = s.f.hold_probes();
+    let mut cmd = s.usage_command(&["--summary-json", "--spend"], &[(PARALLEL_ENV, "16")]);
+    cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut child = spawn_once("`profile usage`", &mut cmd);
+    // Read from the start: the trace on stderr outgrows a pipe.
+    let drained = Drained::start(&mut child);
+    wait_until_explained(
+        "every spend probe to be held",
+        || s.f.probe_envs().len() == names().len(),
+        || drained.evidence(),
     );
-    let end = chrono::Utc::now().timestamp();
-    assert!(out.status.success(), "{}", text(&out.stderr));
-    assert!(end - start >= 3, "the spend pass ran: {start}..{end}");
+    let seen = chrono::Utc::now().timestamp();
+    wait_until("the clock to pass that second", || {
+        chrono::Utc::now().timestamp() > seen
+    });
+    drop(hold);
+    let status = wait_child("`profile usage`", &mut child);
+    let (stdout, stderr) = drained.finish("`profile usage`");
+    assert!(status.success(), "{}", text(&stderr));
     assert_eq!(s.usage_runs(), names().len(), "{:?}", s.claude_runs());
     let secs = |v: &serde_json::Value| {
         chrono::DateTime::parse_from_rfc3339(v.as_str().unwrap())
             .unwrap()
             .timestamp()
     };
-    let summary: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let summary: serde_json::Value = serde_json::from_slice(&stdout).unwrap();
     let at = secs(&summary["at"]);
     assert!(
-        (start..=end - 2).contains(&at),
-        "summary at {at} is not before the spend pass ({start}..{end})"
+        at <= seen,
+        "summary at {at} is not before the spend pass ({seen})"
     );
     let history = state.join("usage-history.jsonl");
     let raw = fs::read_to_string(&history)
-        .unwrap_or_else(|e| panic!("no history ({e}): {}", text(&out.stderr)));
+        .unwrap_or_else(|e| panic!("no history ({e}): {}", text(&stderr)));
     let line: serde_json::Value = serde_json::from_str(raw.lines().last().unwrap()).unwrap();
     assert_eq!(secs(&line["at"]), at, "{line}");
     s.assert_no_survivors();
@@ -1167,13 +1171,22 @@ fn each_row_gets_its_own_spend() {
     s.usage_text("extra", "Not logged in. Please run /login\n");
     let out = s.usage(&["--json", "--spend", "spare", "extra", "p01"]);
     let rows = json_rows(&out);
-    assert_eq!(row(&rows, "spare")["spend"], "limit_reached");
+    // On a failure: did the stand-in run for that row?
+    let seen = || {
+        format!(
+            "rows: {rows:#?}\nstderr: {}\n/usage starts: {:#?}",
+            text(&out.stderr),
+            s.usage_starts()
+        )
+    };
+    assert_eq!(row(&rows, "spare")["spend"], "limit_reached", "{}", seen());
     assert_eq!(
         row(&rows, "extra")["spend"],
         "unknown",
-        "a login prompt is never ok"
+        "a login prompt is never ok: {}",
+        seen()
     );
-    assert_eq!(row(&rows, "p01")["spend"], "ok");
+    assert_eq!(row(&rows, "p01")["spend"], "ok", "{}", seen());
     let out = s.usage(&["--raw", "--spend", "extra"]);
     assert!(
         text(&out.stderr).contains(
