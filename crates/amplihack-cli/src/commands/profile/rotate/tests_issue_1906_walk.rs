@@ -393,3 +393,6 @@ fn a_kept_reading_below_the_risen_live_session_is_read_again() {
         assert!(reads("birch") >= 1, "{}", f.log());
     });
 }
+
+#[path = "tests_issue_4183_refused.rs"]
+mod refused;
