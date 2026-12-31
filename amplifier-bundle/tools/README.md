@@ -183,10 +183,7 @@ The hook system integrates with Claude Code's lifecycle events to provide sessio
 
 ### Base Hook Processor
 
-> **Note (rysweet/amplihack-rs#285):** the bundled `amplihack/hooks/`
-> tree (including `hook_processor`) was removed. Hook orchestration in
-> amplihack-rs is implemented in the Rust `amplihack-hooks` crate; consult
-> that crate for the current API.
+The Rust `amplihack-hooks` crate defines the hook interface and dispatches events.
 
 ## Builders
 
@@ -248,10 +245,7 @@ let codex_path = builder.export_for_codex(&messages, &metadata)?;
 Multi-process orchestration for parallel, sequential, and fault-tolerant
 execution.
 
-> **Rust implementation (formerly Wave 2 de-Pythonification, Epic #511).** The
-> orchestration modules are implemented in the Rust crate
-> `crates/amplihack-orchestration`. The orchestration crate is a library used
-> by other Rust components; no shell-callable CLI is exposed.
+The orchestration API is a Rust library.
 
 **Crate**: [`amplihack-orchestration`](../../crates/amplihack-orchestration/)
 
@@ -363,10 +357,6 @@ Unified session lifecycle management for Claude Code workflows.
 ### Session Toolkit
 
 **Crate**: `amplihack-session` (`crates/amplihack-session/`)
-
-> **Note (rysweet/amplihack-rs#532):** the bundled `amplihack/session/`
-> tree was removed. Session management is provided by the native Rust
-> `amplihack-session` crate.
 
 **Purpose**: Single interface for all session management capabilities
 
@@ -531,8 +521,7 @@ println!("Issue URL: {}", result.url);
 
 ### 1. Basic Hook Usage
 
-> **Note (rysweet/amplihack-rs#285):** Claude Code hooks are provided
-> by the Rust `amplihack-hooks` crate; see that crate for the current API.
+See the [native hook commands](amplihack/hooks/README.md) for settings examples.
 
 ### 2. Session Management
 
@@ -653,10 +642,7 @@ quick_session("comprehensive_analysis", |toolkit, sid| {
 
 ### Custom Hook Example
 
-> **Note (rysweet/amplihack-rs#285):** the `amplihack.hooks.hook_processor`
-> base class was removed alongside the bundled `amplihack/hooks/`
-> tree. Custom hooks are now implemented in the Rust `amplihack-hooks`
-> crate; refer to that crate for the current extension API.
+Implement the `Hook` trait in the Rust `amplihack-hooks` crate.
 
 ## Performance Considerations
 
@@ -704,10 +690,8 @@ Reflection system uses `security.rs` to sanitize all content before GitHub issue
 
 ### Hook Not Running
 
-> **Note (rysweet/amplihack-rs#285):** hooks are implemented in the Rust
-> `amplihack-hooks` crate, not as files under `.claude/tools/`.
-> Refer to that crate's diagnostics and the runtime logs in
-> `~/.amplihack/.claude/runtime/logs/` when troubleshooting.
+Check that the configured `amplihack-hooks` command is on the host's
+`PATH` and that the event selects the right subcommand.
 
 ### Memory Not Persisting
 
@@ -728,7 +712,7 @@ Reflection system uses `security.rs` to sanitize all content before GitHub issue
 When adding new tools to this directory:
 
 1. **Follow the structure**: Place tools in appropriate subdirectories
-2. **Use HookProcessor**: Extend the base class for new hooks
+2. Implement the `Hook` trait in `amplihack-hooks` for new hooks.
 3. **Document thoroughly**: Update this README with new capabilities
 4. **Add examples**: Provide usage examples in docstrings
 5. **Write tests**: Add tests to `tests/` subdirectories
@@ -743,6 +727,5 @@ When adding new tools to this directory:
 
 ---
 
-**Last Updated**: 2025-01-05
 **Maintainer**: Amplihack Framework Team
 **Questions**: Check `~/.amplihack/.claude/context/DISCOVERIES.md` for known issues and solutions

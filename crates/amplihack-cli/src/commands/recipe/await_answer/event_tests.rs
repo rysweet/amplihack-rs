@@ -50,10 +50,11 @@ fn an_author_filter_matches_the_login_only() {
 #[test]
 fn a_path_answer_keeps_its_params_unmarked() {
     let params = json!({"path": "/tmp/answer"});
-    assert_eq!(answer_mark_now("answer", &params).unwrap(), params);
+    let mark = |kind, params| answer_mark_now(kind, params).unwrap().0;
+    assert_eq!(mark("answer", &params), params);
     let marked = json!({"comment_on": "https://github.com/o/r/pull/1", "after": 7});
-    assert_eq!(answer_mark_now("answer", &marked).unwrap(), marked);
-    assert_eq!(answer_mark_now("question", &json!({})).unwrap(), json!({}));
+    assert_eq!(mark("answer", &marked), marked);
+    assert_eq!(mark("question", &json!({})), json!({}));
 }
 
 #[test]

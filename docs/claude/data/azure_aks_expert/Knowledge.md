@@ -981,5 +981,4 @@ az aks show --resource-group myRG --name myAKS --query "apiServerAccessProfile"
 ---
 
 **Knowledge Base Version:** 1.0.0
-**Last Updated:** 2025-10-18
 **Covers:** AKS production deployments, networking, security, monitoring, cost optimization

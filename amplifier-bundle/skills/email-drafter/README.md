@@ -199,5 +199,4 @@ See SKILL.md for detailed guidance on all supported combinations.
 ---
 
 **Version**: 1.0
-**Last Updated**: November 8, 2025
 **Status**: Production Ready

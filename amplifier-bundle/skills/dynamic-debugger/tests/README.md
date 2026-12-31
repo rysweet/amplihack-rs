@@ -1,7 +1,7 @@
 # Dynamic Debugger Tests
 
-The shipped test surface is shell-based and validates the DAP-MCP lifecycle used
-by the skill.
+The smoke test checks shell syntax in both helpers and verifies
+that both configs exist.
 
 ```bash
 cd amplifier-bundle/skills/dynamic-debugger/tests

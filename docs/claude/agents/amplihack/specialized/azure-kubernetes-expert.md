@@ -260,7 +260,7 @@ This agent works in concert with other Azure services:
 ## Limitations
 
 - Focused on AKS; for EKS/GKE, refer to platform-specific agents
-- Knowledge base current as of 2025-10-18
+- Verify features for your AKS version
 - Does not cover service mesh (Istio/Linkerd) or GitOps (Flux/ArgoCD)
 - For advanced networking (Cilium/Calico), refer to official docs
 

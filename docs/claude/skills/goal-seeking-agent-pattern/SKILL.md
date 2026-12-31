@@ -697,7 +697,7 @@ packager.package(
 
 Real goal-seeking agents from the amplihack project:
 
-### Example 1: AKS SRE Automation (Issue #1293)
+### Example 1: AKS SRE Automation
 
 **Problem**: Manual AKS cluster operations are time-consuming and error-prone
 
@@ -789,7 +789,7 @@ Stop at mergeable state; the calling workflow decides the merge.
 
 # Iterative loop:
 # Phases 2-4 repeat until every check is green or a cause the run cannot fix
-# is named; there is no round limit and no time limit (#2966)
+# is named; there is no round limit and no time limit
 ```
 
 **Key Characteristics**:
@@ -805,7 +805,7 @@ Stop at mergeable state; the calling workflow decides the merge.
 ```rust
 # Located in: .claude/agents/amplihack/specialized/ci-diagnostic-workflow.md
 
-# Fix loop, with no round limit and no time limit (#2966):
+# Fix loop, with no round limit and no time limit:
 while True:
     status = check_ci_status()
 
@@ -1042,9 +1042,9 @@ Use this checklist when designing goal-seeking agents:
 - [ ] No over-engineering (right-sized solution)
 - [ ] Regeneratable (clear specifications)
 
-## 7. Agent SDK Integration (Future)
+## 7. Agent SDK Integration
 
-When the Agent SDK Skill is integrated, goal-seeking agents can leverage:
+This pseudocode shows how a goal-seeking agent can use an SDK.
 
 ### Enhanced Autonomy
 

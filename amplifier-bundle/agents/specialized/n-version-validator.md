@@ -22,7 +22,7 @@ Use this agent for **critical tasks** where correctness is paramount:
 ## Cost-Benefit
 
 - **Cost:** 3-4x execution time (N parallel implementations)
-- **Benefit:** 30-65% error reduction (from research PR #946)
+- **Benefit:** Independent implementations expose different errors
 - **ROI Positive when:** Task criticality > 3x cost multiplier
 
 ## How It Works
@@ -158,11 +158,9 @@ Diversity increases solution space coverage.
 
 ## Success Metrics
 
-From research (PR #946):
-
-- **Error Reduction**: 30-65% for critical tasks
-- **Best Practices Alignment**: 90%+ when N ≥ 3
-- **Defect Detection**: 80%+ of security issues caught
+- **Error reduction**: Compare defects with a single implementation.
+- **Best practices**: Check each version against the same criteria.
+- **Defect detection**: Track security issues found during comparison.
 
 ## Limitations
 
@@ -261,5 +259,3 @@ Consensus: 2/3 reviewers prefer B
 
 **Pattern Type:** Fault Tolerance - N-Version Programming
 **LOC:** 0 (markdown orchestration)
-**Research:** PR #946
-**Phase:** 1 (Markdown-First Patterns)

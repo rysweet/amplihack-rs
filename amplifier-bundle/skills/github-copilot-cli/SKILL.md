@@ -209,5 +209,4 @@ More detail is under "Troubleshooting" in reference.md.
 
 ---
 
-**Version**: 1.0.0 | **Status**: Public Preview
-**Note**: GitHub Copilot CLI is in public preview and subject to change.
+**Version**: 1.0.0

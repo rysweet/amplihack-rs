@@ -247,10 +247,8 @@ let process = session.create_process_with_timeout(prompt, "id", 300);
 
 ## Examples
 
-See detailed examples in:
-
-- `examples/usage.rs` - Runnable examples
-- `README.md` - Complete documentation
+See `crates/amplihack-orchestration/tests/execution_behavior.rs` for
+examples of process scheduling.
 
 ## Troubleshooting
 
@@ -276,13 +274,11 @@ cargo build -p amplihack-orchestration
 ## Next Steps
 
 1. **Read**: `README.md` for complete documentation
-2. **Run**: `cargo run --example usage` for working examples
+2. **Run**: `cargo test -p amplihack-orchestration --test execution_behavior`
 3. **Integrate**: Replace subprocess logic in existing code
 4. **Extend**: Create patterns in `patterns/` directory
 
 ## Support
 
 - Documentation: `README.md`
-- Implementation: `IMPLEMENTATION_SUMMARY.md`
-- Examples: `examples/usage.rs`
-- Source: `claude_process.rs`, `execution.rs`, `session.rs`
+- Source: `crates/amplihack-orchestration/src/`

@@ -2,8 +2,6 @@
 
 Practical examples for GitHub Copilot CLI usage.
 
-**Last Updated**: 2026-01-25
-
 ---
 
 ## Installation Examples
@@ -794,4 +792,3 @@ is accessed before checking if user exists
 ---
 
 **Maintainer**: amplihack framework
-**Last Review**: 2026-01-25

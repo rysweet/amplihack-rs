@@ -272,8 +272,8 @@ MUST apply the documented resilience patterns when encountering these steps.
 
 ### Step 4 — Base and Branch Fetch (credential failure)
 
-Step 1 (`workflow-prep` `step-01-prepare-workspace`) no longer fetches and
-leaves remote-tracking refs unchanged (issue #3598).
+Step 1 (`workflow-prep` `step-01-prepare-workspace`) does not fetch.
+It leaves remote-tracking refs unchanged.
 
 **Failure**: The worktree step (step 4) fetches the selected base branch, and the
 working branch when it continues one, by explicit refspec through
@@ -334,7 +334,7 @@ Giving it one is a recipe change, not a documentation change.
 **Failure**: `git rev-list --count @{u}..HEAD` fails when upstream is not set (first push scenario).
 **Resilience**: Detect missing upstream explicitly. If `@{u}` fails, push unconditionally instead of silently skipping. Retry push with backoff on transient network errors.
 
-**Failure (#978)**: A temporary workstream branch tracks an unrelated/stale upstream; a blind `git pull --rebase` replays already-integrated historical commits and produces add/add conflicts.
+**Failure**: A temporary workstream branch tracks an unrelated/stale upstream; a blind `git pull --rebase` replays already-integrated historical commits and produces add/add conflicts.
 **Resilience**: Step 15 is ancestry-aware. After fetching, it compares HEAD to `@{u}`:
 - upstream is an ancestor of HEAD (behind == 0) → fast-forward push, preserving the tested commit identities (no history rewrite, no rebase);
 - histories diverged (behind > 0) → **fail loudly** with structured `merge-base / ahead / behind` evidence, and hand that failure to recovery instead of ending the run. `step-15-commit-push` carries `continue_on_error: true`, so its non-zero exit falls through to `step-15-push-recovery`, which runs the `push-failure-recovery` sub-recipe and gives an agent the merge-or-rebase decision (`docs/reference/recipe-push-failure-recovery.md`). That recovery works from its own snapshot of the worktree and the remote, not from step-15's `reason`: the runner keeps no output from a step that exited non-zero, so the loud message survives only in the step log. Step 15 never auto-rebases divergent history onto a possibly-unrelated upstream, and recovery must not rewrite pushed history to make the push succeed.
@@ -349,7 +349,7 @@ Giving it one is a recipe change, not a documentation change.
 **Failure**: Shell `&&`-chain breaks when `philosophy_check`, `patterns_check`, or `quality_audit_results` template variables contain shell metacharacters or exceed ARG_MAX.
 **Resilience**: Large template variables are captured via heredoc and truncated to 1KB before use in shell commands. Step 21 avoids echoing raw template content in bash; agent steps handle large text natively.
 
-## Evidence & Bookkeeping Gate Policy (no-discard invariant, issue #962)
+## Evidence & Bookkeeping Gate Policy (no-discard invariant)
 
 Several steps are *bookkeeping / evidence-collection* gates (e.g.
 `implementation-terminal-evidence` in `workflow-tdd`, `step-17a-testing-evidence-gate`

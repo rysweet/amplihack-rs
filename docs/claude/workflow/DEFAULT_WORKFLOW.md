@@ -64,7 +64,7 @@ finalize. It returns these outputs:
 | `terminal_state` | Stable status such as `MERGED`, `CLOSED_OBSOLETE`, `NO_DIFF_SUCCESS`, `FOLLOWUP_CREATED`, `SUPERSEDED`, `FAILED_MEANINGFUL_DIFF`, `FAILED_IMPLEMENTATION`, `FAILED_REPORTING`, or `BLOCKED_CI`. |
 | `terminal_reason` | Human-readable evidence for the decision. |
 | `publish_status` | Publish-facing status using the same vocabulary as the terminal state. |
-| `terminal_state.should_publish` | Internal output, not a caller option. `true` only when meaningful unmerged work should continue through a publish path. The caller context key `should_publish` was removed by #1976; see [Removed context keys](../../reference/recipe-cli-reference.md#removed-context-keys). |
+| `terminal_state.should_publish` | Internal output, not a caller option. `true` only when meaningful unmerged work should continue through a publish path. Callers cannot set `should_publish`. See [Removed context keys](../../reference/recipe-cli-reference.md#removed-context-keys). |
 | `should_finalize` | `true` when the workflow should route to finalize so it can emit the non-mutating final decision. |
 | `should_run_ci_wait` | `true` only when CI should be waited on for an active publish path. |
 | `should_merge` | `true` only when merge remains valid for green, active work. |
@@ -120,10 +120,10 @@ The loud blocking states include:
 | `FAILED_CLOSED_UNMERGED` | A GitHub PR is closed without merge evidence and obsolete/no-diff proof is missing. |
 | `FAILED_MEANINGFUL_DIFF` | Meaningful branch changes remain but cannot be safely treated as terminal success. |
 | `FAILED_PR_METADATA_UNAVAILABLE` | GitHub metadata is required for a GitHub PR proof or meaningful-diff safety decision but cannot be loaded. This is not used merely because an Azure or unknown remote lacks GitHub metadata. |
-| `FAILED_IMPLEMENTATION` | Durable implementation or verification evidence is absent or failed while meaningful work remains. An unfinished CI repair is not this state: since #2966 the assessment answers `CI_REPAIR_UNFINISHED` and is started again. |
+| `FAILED_IMPLEMENTATION` | Durable implementation or verification evidence is absent or failed while meaningful work remains. For unfinished CI repair, the assessment returns `CI_REPAIR_UNFINISHED` and runs again. |
 | `FAILED_REPORTING` | Implementation succeeded but a reporting/finalization step failed. Durable evidence (`pr_url`, `pr_number`, implementation/verification markers) is preserved and reported. |
-| `HOLLOW_SUCCESS` | The run appeared successful but its agent output was empty or inaccessible, so it may have produced nothing at all. Unchanged by #2343. |
-| `BLOCKED_CI` | A check on the PR head fails, or cannot run, for a cause the run cannot fix itself, such as a missing secret (#2966). A red CI the run can fix is repaired and is not a terminal state. The reason names the check and the cause, and the next action names the owner and the exact step. |
+| `HOLLOW_SUCCESS` | The run appeared successful but its agent output was empty or inaccessible, so it may have produced nothing at all. |
+| `BLOCKED_CI` | A check on the PR head fails, or cannot run, for a cause the run cannot fix itself, such as a missing secret. A red CI the run can fix is repaired and is not a terminal state. The reason names the check and the cause, and the next action names the owner and the exact step. |
 
 `workflow-terminal-state` never invokes `gh pr list`, `gh pr view`, or related
 GitHub metadata commands for Azure Repos, `visualstudio.com`,
@@ -245,7 +245,7 @@ Agents that skip workflow steps (especially mandatory review steps 10, 16-17) cr
 - ✅ DO mark steps complete sequentially as you finish them
 - ✅ DO track every mandatory step in TodoWrite
 
-**Reference Issue:** This step was added after Issue #1607 identified workflow step skipping as a recurring problem.
+Tracking each step makes skipped work visible.
 
 ### Step 1: Prepare the Workspace
 
@@ -564,7 +564,7 @@ gh pr ready 2>&1 | cat
 - [ ] Check CI status (all checks passing)
 - [ ] **Always use** ci-diagnostic-workflow agent if CI fails. It diagnoses,
       fixes, pushes, waits with `gh pr checks --watch` and reassesses until
-      every check is green, with no round or time limit (#2966). It stops early
+      every check is green, with no round or time limit. It stops early
       only on a cause the run cannot fix (a missing secret, a workflow run
       awaiting maintainer approval), and then names the check, the cause, the
       owner and the exact step to take.

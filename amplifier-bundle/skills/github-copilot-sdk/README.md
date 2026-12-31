@@ -62,13 +62,12 @@ Your Application
 - **Cookbook**: https://github.com/github/copilot-sdk/tree/main/cookbook
 - **Awesome Copilot**: https://github.com/github/awesome-copilot
 
-## Status
+## Production use
 
-The GitHub Copilot SDK is currently in **Technical Preview**. While functional for development and testing, it may not yet be suitable for production use.
+Check the release status of your SDK version before deploying it to production.
 
 ## Skill Maintenance
 
 This skill tracks the official GitHub Copilot SDK documentation. See [drift-detection.md](./drift-detection.md) for update procedures and validation workflow.
 
-**Last Updated**: 2025-01-25
 **Source Version**: GitHub Copilot SDK v1.0 (Technical Preview)

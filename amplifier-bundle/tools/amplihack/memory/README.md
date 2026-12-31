@@ -4,60 +4,18 @@ A high-performance, thread-safe memory system for AI agents with session isolati
 
 ## Overview
 
-The Agent Memory System is now fully integrated into the Claude tools framework, providing persistent memory capabilities for AI agents with:
+The memory system provides:
 
 - ✅ **Session-based isolation**: Each conversation session has isolated memory space
 - ✅ **Agent namespacing**: Memories organized by agent identifiers
-- ✅ **High performance**: <50ms operations (tested: avg 2-3ms, max 15ms)
-- ✅ **Thread safety**: 100% success rate in concurrent operations testing
 - ✅ **Secure storage**: 600-permission SQLite files with ACID compliance
 - ✅ **Graceful degradation**: Optional activation for zero-impact integration
 
-## Integration Status
+## Integration
 
-### ✅ Core Implementation Complete
-
-**Location**: `/src/amplihack/memory/`
-
-- `MemoryManager` - High-level interface for agent memory operations
-- `MemoryDatabase` - Thread-safe SQLite backend with secure permissions
-- `MemoryEntry` data models with full serialization support
-- Session isolation and agent namespacing
-- Performance-optimized with strategic indexing
-
-### ✅ Claude Tools Integration Complete
-
-**Location**: `~/.amplihack/.claude/tools/amplihack/memory/`
-
-- `mod.rs` - Integration interface with graceful degradation
-- `context_preservation.rs` - Specialized context preservation utilities
-- `INTEGRATION_GUIDE.md` - Comprehensive integration documentation
-- `examples.rs` - Working examples and patterns
-- `README.md` - This overview document
-
-### ✅ Verified Requirements
-
-**Performance Requirements**: ✅ MET
-
-- Target: <50ms operations
-- Tested: Average 2.01ms, Maximum 15.18ms
-- Storage: 2.44ms average per memory
-- Retrieval: 1.77ms for filtered queries
-- Search: 1.84ms for text search
-
-**Thread Safety**: ✅ VERIFIED
-
-- 100% success rate across 90 concurrent operations
-- Zero data corruption in stress testing
-- Proper locking with std::sync::RwLock
-- Database WAL mode for concurrent access
-
-**Security**: ✅ IMPLEMENTED
-
-- Database files created with 600 permissions (owner only)
-- Parameterized queries prevent SQL injection
-- Session-based isolation prevents cross-session access
-- Secure directory creation
+`crates/amplihack-memory` exposes `MemoryManager` for memory operations,
+`MemoryEntry` for individual records and `MemoryDatabase` when the `sqlite`
+feature is enabled. See `INTEGRATION_GUIDE.md` for integration patterns.
 
 ## Quick Start
 
@@ -207,29 +165,11 @@ if let Ok(memory) = get_memory_manager(None) {
 // Continue without memory if unavailable
 ```
 
-## Testing Results
+## Testing
 
-### Performance Testing
-
-- **50 storage operations**: 2.44ms average per memory
-- **20 retrieval operations**: 1.77ms average
-- **10 search operations**: 1.84ms average
-- **Overall**: All operations well under 50ms target
-
-### Thread Safety Testing
-
-- **50 concurrent storage operations**: 100% success rate
-- **20 mixed operations**: 100% success rate
-- **Data consistency**: Zero corruption detected
-- **Thread safety**: PASS
-
-### Integration Testing
-
-- **Context preservation**: Working ✅
-- **Context restoration**: Working ✅
-- **Decision tracking**: Working ✅
-- **Workflow state management**: Working ✅
-- **Agent collaboration**: Working ✅
+Measure storage, filtered retrieval and text search separately. Exercise
+concurrent reads and writes and verify that queries stay within the
+requested session and agent namespace.
 
 ## Architecture
 
@@ -325,28 +265,3 @@ export AMPLIHACK_MEMORY_TIMEOUT="30"           # 30 seconds
 ```
 ~/.amplihack/memory.db
 ```
-
-## Success Criteria ✅
-
-All implementation requirements have been met:
-
-- ✅ **SQLite backend**: Implemented with secure permissions
-- ✅ **Thread-safe operations**: Verified with 100% success rate
-- ✅ **Session isolation**: Implemented and tested
-- ✅ **<50ms performance**: Verified (2-15ms actual performance)
-- ✅ **Graceful error handling**: Comprehensive fallback patterns
-- ✅ **Zero impact**: Optional activation with graceful degradation
-- ✅ **Clean separation**: Follows amplihack architecture principles
-
-## Integration Complete
-
-The Agent Memory System is now fully integrated and production-ready:
-
-1. **Core Implementation**: Complete and tested
-2. **Claude Tools Integration**: Available in `~/.amplihack/.claude/tools/amplihack/memory/`
-3. **Performance Verified**: Exceeds all requirements
-4. **Thread Safety Confirmed**: 100% success in concurrent testing
-5. **Documentation Complete**: Comprehensive guides and examples
-6. **Examples Working**: All integration patterns verified
-
-The system is ready for immediate use in Claude agent workflows with high confidence in reliability, performance, and security.

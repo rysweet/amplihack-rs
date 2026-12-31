@@ -342,10 +342,8 @@ azlin cp amplihack-user-20251120-143022:~/logs.tar.gz logs.tar.gz
 
 ### VM Costs
 
-Estimated costs (as of 2025):
-
-- **Standard_D2s_v3**: ~$0.10-0.15/hour (2 vCPU, 8GB RAM)
-- **Standard_D4s_v3**: ~$0.20-0.30/hour (4 vCPU, 16GB RAM)
+Check the hourly rate for your region and VM size. Multiply it by the
+time the VM stays provisioned, including idle time.
 
 ### Cost Optimization
 

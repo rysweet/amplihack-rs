@@ -191,7 +191,7 @@ amplihack goal-agent-generator execute \
 
 ## Real Amplihack Examples
 
-### Example 1: AKS SRE Automation (Issue #1293)
+### Example 1: AKS SRE Automation
 
 **Problem**: Manual AKS cluster operations are time-consuming and error-prone
 

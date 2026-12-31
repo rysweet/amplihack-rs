@@ -211,9 +211,9 @@ If issue creation fails:
 4. **Document decisions** - Note why review was/wasn't requested
 5. **Iterate quickly** - Don't over-optimize initial prompts
 
-## Future Enhancements (NOT NOW)
+## Scope
 
-These are noted but NOT for implementation:
+Do not implement these extensions:
 
 - Prompt templates library
 - Historical prompt analysis

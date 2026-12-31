@@ -54,8 +54,8 @@ uv run eval_recipes/main.py --agent amplihack --task linkedin_drafting --trials 
 # Test baseline (main)
 uv run eval_recipes/main.py --agent amplihack --task linkedin_drafting
 
-# Test PR branch (edit install.dockerfile to checkout PR branch)
-uv run eval_recipes/main.py --agent amplihack_pr1443 --task linkedin_drafting
+# Test the PR branch using the same agent with its install.dockerfile updated
+uv run eval_recipes/main.py --agent amplihack --task linkedin_drafting
 
 # Compare scores
 ```
@@ -64,8 +64,8 @@ uv run eval_recipes/main.py --agent amplihack_pr1443 --task linkedin_drafting
 
 Common tasks from eval-recipes:
 
-- `linkedin_drafting` - Create tool for LinkedIn posts (scored 6.5/100 before PR #1443)
-- `email_drafting` - Create CLI tool for emails (scored 26/100 before)
+- `linkedin_drafting` - Create tool for LinkedIn posts
+- `email_drafting` - Create CLI tool for emails
 - `arxiv_paper_summarizer` - Research tool
 - `github_docs_extractor` - Documentation tool
 - Many more in `~/eval-recipes/data/tasks/`
@@ -94,30 +94,21 @@ When user says "test this change with eval-recipes":
    ```
 5. **Report scores** and compare with baseline
 
-### Expected Scores
+### Comparing scores
 
-**Baseline (main branch):**
-
-- Overall: 40.6/100
-- LinkedIn: 6.5/100
-- Email: 26/100
-
-**With PR #1443 (task classification):**
-
-- Expected: 55-60/100 (+15-20 points)
-- LinkedIn: 30-40/100 (creates actual tool)
-- Email: 45/100 (consistent execution)
+Run the same tasks and trial counts on both branches. For task classification,
+check whether the agent creates the requested tool and runs it consistently.
 
 ## Example Usage
 
-**User says:** "Test PR #1443 with eval-recipes on the LinkedIn task"
+**User says:** "Test the task classification branch with eval-recipes on the LinkedIn task"
 
 **I do:**
 
-1. Update install.dockerfile to checkout `feat/issue-1435-task-classification`
+1. Update install.dockerfile to checkout `feat/task-classification`
 2. Copy to eval-recipes: `cp -r .claude/agents/eval-recipes/* ~/eval-recipes/data/agents/`
 3. Run: `cd ~/eval-recipes && uv run eval_recipes/main.py --agent amplihack --task linkedin_drafting --trials 3`
-4. Report results: "Score: 35.2/100 (up from 6.5 baseline)"
+4. Report results: "Score: <branch average>/100 (baseline: <main average>)"
 
 ## Prerequisites
 

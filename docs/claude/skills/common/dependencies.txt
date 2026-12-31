@@ -203,5 +203,3 @@ This file should be updated when:
 - Version requirements change
 - Installation procedures are improved
 - Platform-specific notes are discovered
-
-Last updated: 2025-11-08
