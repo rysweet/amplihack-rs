@@ -951,10 +951,8 @@ there, such as `.claude.json`, as any `claude` run does.
 
 Without the [probe sandbox](#probe-sandbox), the `/usage` attempt makes
 `claude` read every session transcript reachable from the profile's
-`projects` directory. With large transcripts that is over half a minute of
-CPU time for one probe, and on a loaded host with many transcripts the
-probe can take more than a minute. With the sandbox it opens none of the
-transcripts under `projects` and takes a few seconds. The usage request
+`projects` directory, and its cost grows with them. With the sandbox it opens
+none of the transcripts under `projects`. The usage request
 does not make that scan, with or without the sandbox, though it still pays
 for `claude` starting up. This cost is why the
 [direct read](#direct-read) comes first. The deadline and the `claude`
@@ -8510,10 +8508,12 @@ A higher session in the same window or a later session window can establish
 that a lower week is current. With no held reading, the text counts. A
 direct reading can show a reset even if the week still ends at the same time.
 
-A swap target's usage figure always comes from a successful read made in
-the cycle that makes the swap. In a one-shot `rotate`, a successful probe of
-the cycle ranks a candidate but does not confirm it, and the target gets a
-confirming read. In a watch cycle, a target the cycle's walk read
+A swap target's usage figure comes from a successful read made in the cycle
+that makes the swap, except on the unconfirmed move (below), whose figure is
+the last good reading. In a one-shot `rotate`, a successful probe of the cycle
+normally only ranks a candidate, and the target gets a confirming read. The
+probe also confirms the target when the live login is left on its own HTTP 429
+(below). In a watch cycle, a target the cycle's walk read
 successfully is confirmed by that read and is not read again.
 A stored reading never confirms a target. This includes a walk read that the
 usage source answered with a passive (status-line) reading or a cached
@@ -8527,9 +8527,11 @@ rotator moves to another candidate already confirmed by a read in the
 cycle, or reads the next one, until one is confirmed or none is left. While
 the live login can still run, an answer ends confirmation unless it is fresh,
 shows no room and the measured live session has reached `--session-at`.
-If no qualifying login was confirmed, the log shows
+If no move is made, no qualifying login was confirmed and at least one was
+rejected on an unknown or superseded reading, the log shows
 `stay: no candidate confirmed by a fresh reading`, keyed
-`no-capacity/unconfirmed`.
+`no-capacity/unconfirmed`. When every rejection showed no room, the
+[no-target line](#rotate-no-target) is written instead.
 
 An answer can reduce a target’s headroom while it still qualifies, so an unread
 login ranks first. That login cannot be taken without a read, and the change
@@ -8549,10 +8551,11 @@ still qualifies:
 - A move that is only an improvement (reason `upgrade`) is not made in this
   way: the cycle stays, and the next one ranks the logins again.
 
-In a one-shot `rotate`, a cycle's probes rank the candidates but confirm
-none. If the first confirmation shows no room, the rotator confirms the
-next candidate when the live session has reached `--session-at`. Below that
-threshold, a live login that can still run stays until the next cycle.
+In a one-shot `rotate`, a cycle's probes normally only rank the candidates,
+except when the live login is left on its own HTTP 429 (below). If the first
+confirmation shows no room, the rotator confirms the next candidate when the
+live session has reached `--session-at`. Below that threshold, a live login
+that can still run stays until the next cycle.
 
 While the live login can still run, a target is taken only on a read
 made for the swap. A live login at its threshold below 100%
@@ -8598,8 +8601,10 @@ of another candidate after it kept the move stays as the gate left it, with
 its rejection, and no `reject:` line is written for the login moved onto.
 Revalidation under the lock takes
 the same move again without a read. A
-live credit login's full windows do not count as making it unable to run,
-except in a cycle with a 429 (below).
+live credit login's full windows never make it unable to run. Only a limit
+event or a spend limit does, or a declined call in the cycle, and such a login
+takes the unconfirmed move only in a cycle in which a read answered HTTP 429.
+A due move off a login after its own 429 is a separate case (below).
 
 When any candidate's read answered in the cycle, whatever room it showed,
 no unconfirmed move is made onto a candidate whose own read did not answer.
@@ -8641,8 +8646,8 @@ answer while a few are refused. So a usage
 read that answers HTTP 429, the live login's or a candidate's, does not end
 the cycle's reads of the other logins: the walk, the gate's confirming read,
 the read of a credit login before an `overflow-in` move and the read of a
-plan login whose stored reset has passed all go on. Each login is still
-read at most once in the cycle. A login whose own read answered 429 is
+plan login whose stored reset has passed all go on. Each target still gets at
+most one confirming read in the cycle. A login whose own read answered 429 is
 unknown for the cycle and is rejected as a target without a second read. A
 login under its own saved retry deadline sends no request. No timer, retry,
 back-off or wait is added.
@@ -8669,11 +8674,11 @@ recorded. A target the cycle has not read (in a cycle woken by an event, or
 one the walk did not reach) is read now, in interval, event-woken and
 one-shot cycles alike: a reading from an earlier cycle may be twenty
 minutes old and the login full since. When that read shows no room or
-fails, the next candidate is read, each login at most once, within the
-time limit. Only when no candidate is confirmed with room is the move made
-unconfirmed on the most recent good reading of a candidate whose read
-failed, as above (`unconfirmed (HTTP 429, reading <n>s old)`). A cycle with
-no such reading, or one in which another candidate's read answered and that
+fails, the next candidate is read, with at most one confirming read each,
+within the time limit. Only when no candidate is confirmed with room is the
+move made unconfirmed on the most recent good reading of a candidate whose read
+failed, as above (`unconfirmed (HTTP 429, reading <n>s old)`). A cycle with no
+such reading, or one in which another candidate's read answered and that
 candidate's own did not, gives no unconfirmed move, and the
 credit fallback, the ALERT or the stay the cycle would give stands.
 

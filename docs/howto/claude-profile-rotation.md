@@ -1091,11 +1091,12 @@ is read in the same cycle, until one is confirmed or none is left. If a
 confirmation shows no room, the rotator also tries the next candidate when
 the live session has reached `--session-at` or the live login cannot run.
 Below that threshold a weekly trigger alone allows just one answer.
-The cycle reads each target at most once, and a failed, unusable or older
-read confirms none. The one move onto an unconfirmed target is off a live
-login that cannot run; see [When probes fail](#when-probes-fail). A login with
-a limit handed to the cycle is never a target in that cycle. See the
-[confirmation reference](../reference/profile-command.md#rotate-confirmation).
+Each target gets at most one confirming read (a one-shot run may also have read
+it to rank it), and a failed, unusable or older read confirms none. The one
+move onto an unconfirmed target is off a live login that cannot run; see [When
+probes fail](#when-probes-fail). A login with a limit handed to the cycle is
+never a target in that cycle. See the [confirmation
+reference](../reference/profile-command.md#rotate-confirmation).
 
 If the `claude` fallback shows older usage for a login just left, the
 cycle line shows the usable held figures with their age (`cached=<n>s`).
@@ -1531,18 +1532,23 @@ timer: it asks again on the next cycle.
 
 A last good reading can rank a login but does not confirm it: a swap normally
 waits for a successful read made in this cycle. The exception is a live login
-that cannot run (a limit handed to the cycle, a window at 100%, or a live 429
-when the move is already due). When no candidate is confirmed with room, it
-can be moved onto one whose read failed, on that candidate's last good
-reading, and the swap line says `unconfirmed`. This is never done onto a
-candidate whose read did not answer while another's answered; the other
-conditions are under [Rotate
+that cannot run (a limit handed to the cycle, a plan login whose session or
+all-models week is at 100%, or a live 429 when the move is already due). When
+no candidate is confirmed with room, it can be moved onto one whose read
+failed, on that candidate's last good reading, and the swap line says
+`unconfirmed`. A live credit login with a limit takes this move only after a
+429 in the cycle. A full window is no limit on it: it stays on credits when no
+plan login is confirmed with room and no other credit login takes the work.
+This is never done onto a candidate whose read did not answer while another's
+answered; the other conditions are under [Rotate
 confirmation](../reference/profile-command.md#rotate-confirmation). When the
-live login has no room, no candidate is confirmed, and neither that move nor
-the credit fallback is possible, the cycle writes `stay: no candidate
-confirmed by a fresh reading` and a hard ALERT, which pauses session resumes
-until a later cycle finds room. When the live login still has room, the ALERT
-is advisory and the cycle stays.
+live login has no room, no candidate is confirmed, at least one was rejected on
+an unknown or superseded reading, and neither that move nor the credit fallback
+is possible, the cycle writes `stay: no candidate confirmed by a fresh reading`
+and a hard ALERT, which pauses session resumes until a later cycle finds room.
+When the live login still has room, the ALERT is advisory and the cycle stays.
+When every rejection showed no room, the [no-target
+line](../reference/profile-command.md#rotate-no-target) is written instead.
 
 When no login has a usable last good reading, the line says how many are
 unknown, and why, and does not claim that no login has capacity:
