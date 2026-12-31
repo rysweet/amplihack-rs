@@ -1,8 +1,6 @@
 ---
 title: Keep Tests from Leaking Rotator Daemons
 type: howto
-updated: 2026-11-09
-related: issue #2095, issue #1690, issue #1656, issue #1592
 ---
 
 # Keep Tests from Leaking Rotator Daemons
@@ -10,14 +8,12 @@ related: issue #2095, issue #1690, issue #1656, issue #1592
 A launch command (`amplihack claude`, `amplihack launch`,
 `amplihack profile run`) can start the profile rotator in the background with
 `amplihack profile rotate watch --spawned`. That process is detached with
-`setsid`, so it outlives the test that launched it. Before #1690, test runs
-left these daemons behind: they ran from `target*/debug/amplihack`, their
-parent was PID 1, and their `HOME` was a temp directory the test had already
-deleted.
+`setsid`, so it outlives the test that launched it. Left running, such a daemon
+has PID 1 as its parent and a temp `HOME` that the test has deleted.
 
 This guide explains the three stops that keep tests from starting a real
 rotator, how to run the leak check, and what to do when it fails. It is for
-contributors who write tests. Users' autostart is unchanged; see
+contributors who write tests. The stops do not affect users' autostart; see
 [Start the rotator automatically](./claude-profile-rotation.md#start-the-rotator-automatically).
 
 ## Contents
@@ -50,7 +46,7 @@ the guard, `rotate status` can still print `autostart: on (default)`, because
 the status text describes the setting, not the test harness.
 
 Stop C is compiled only into test builds. Release and debug binaries use the
-real spawner, so a user's launch starts the rotator exactly as before.
+real spawner, so a user's launch starts the rotator.
 
 ## Write a test that starts the binary
 
@@ -227,7 +223,7 @@ it. That is intended.
 A test that needs a real autostart must remove both stops on purpose, with
 `cmd.env_remove("AMPLIHACK_TEST_HOME_GUARD")` and
 `cmd.env_remove("AMPLIHACK_ROTATE_AUTOSTART")` (removing only the guard still
-leaves autostart off through stop A), and must stop the daemon it starts. No test does this today.
+leaves autostart off through stop A), and must stop the daemon it starts. No test does this.
 
 ## Tie a started rotator to the test
 

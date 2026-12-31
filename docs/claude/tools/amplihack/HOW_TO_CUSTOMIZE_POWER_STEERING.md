@@ -343,7 +343,7 @@ These checkers have sophisticated logic built-in:
 **Symptoms:**
 
 - Warning in logs: "Considerations YAML not found"
-- Falls back to Phase 1 (5 checkers)
+- Custom checks are unavailable
 
 **Solutions:**
 
@@ -356,7 +356,7 @@ These checkers have sophisticated logic built-in:
 **Symptoms:**
 
 - Error in logs: "Invalid YAML structure"
-- Falls back to Phase 1
+- Custom checks are unavailable
 
 **Solutions:**
 
@@ -518,10 +518,6 @@ Look for:
 - Validation errors
 - Checker execution details
 
-### Enable Debug Logging
-
-(Future enhancement - not yet implemented)
-
 ### Disable Power-Steering
 
 Power-steering can be disabled using three control mechanisms (in priority order):
@@ -644,9 +640,3 @@ cp .claude/tools/amplihack/considerations.yaml considerations.yaml.backup
 # Restore from source
 # (Re-copy from original file or reinstall)
 ```
-
----
-
-**Version:** Phase 2 (v2.0)
-**Last Updated:** 2025
-**Author:** Power-Steering Mode Team

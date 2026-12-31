@@ -210,7 +210,7 @@ certify a pull request that does not hold the new commit. The convergent move
 is to run finalization again, assessment included, not to retry the reporter.
 See
 [Recipe Recovery](./recipe-recovery.md) and
-[The Run's Real Outcome](./default-workflow-agentic-finalization.md#the-runs-real-outcome-2343).
+[The Run's Real Outcome](./default-workflow-agentic-finalization.md#the-runs-real-outcome).
 
 ## Opting a step in
 
@@ -448,7 +448,7 @@ check, the cause, the owner and the step), a dirty worktree or missing
 does not reach it (#2966). A missing or unreadable
 context file, an unset empty object key and pending CI no longer produce a
 failure, so they never reach the guard (#2343, #1726). See
-[The Run's Real Outcome](./default-workflow-agentic-finalization.md#the-runs-real-outcome-2343).
+[The Run's Real Outcome](./default-workflow-agentic-finalization.md#the-runs-real-outcome).
 
 ## Recovery directory
 

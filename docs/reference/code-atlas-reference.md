@@ -1,13 +1,11 @@
 ---
 type: reference
 skill: code-atlas
-version: 1.1.0
-updated: 2026-03-16
 ---
 
 # Code Atlas Reference
 
-Complete reference for all flags, layer IDs, output files, schemas, and error codes. API-CONTRACTS.md v1.1.0.
+Complete reference for all flags, layer IDs, output files, schemas, and error codes. The contracts are in the skill's `API-CONTRACTS.md`.
 
 ---
 
@@ -27,7 +25,7 @@ Complete reference for all flags, layer IDs, output files, schemas, and error co
 ### Invocation Examples
 
 ```
-# Full atlas (all 8 layers + 3-pass bug hunt)
+# Full atlas (all layers and bug-hunt passes)
 /code-atlas
 
 # Specific layers, no bug hunt
@@ -109,12 +107,12 @@ docs/atlas/
 │   ├── data-stores.md               # 6c: Data store inventory (REQUIRED)
 │   └── external-deps.md             # 6d: External dependency inventory (REQUIRED)
 │
-├── service-components/       # NEW in v1.1.0
+├── service-components/
 │   ├── README.md                    # Lists services analysed; analysis date
 │   ├── {service-name}.mmd           # One per service (Mermaid graph TD; SEC-11 name)
 │   └── {service-name}.svg           # Pre-rendered SVG (when mmdc available)
 │
-├── ast-lsp-bindings/         # NEW in v1.1.0
+├── ast-lsp-bindings/
 │   ├── README.md                    # Line 1: **Mode:** lsp-assisted|static-approximation
 │   ├── symbol-references.mmd        # Cross-file reference graph
 │   ├── dead-code.md                 # Unreferenced exported symbols table
@@ -125,7 +123,7 @@ docs/atlas/
 │   ├── {YYYY-MM-DD}-pass2-{slug}.md # Pass 2 findings (fresh-eyes cross-check)
 │   └── {YYYY-MM-DD}-pass3-{slug}.md # Pass 3 findings (scenario deep-dive + verdicts)
 │
-└── experiments/                     # NEW in v1.1.0 — Appendix A records
+└── experiments/                     # Mermaid and Graphviz comparisons
     └── {YYYY-MM-DD}-mermaid-vs-graphviz-L{N}.md
 ```
 
@@ -165,8 +163,8 @@ interface BugReport {
   id: string; // Slug: "route-dto-mismatch-order-customerid"
   title: string; // One sentence
   severity: "critical" | "major" | "minor" | "info";
-  pass: 1 | 2 | 3; // Bug-hunt pass that found this (v1.1.0: added 3)
-  layers_involved: (1 | 2 | 3 | 4 | 5 | 6 | 7 | 8)[]; // v1.1.0: extended to 8 layers
+  pass: 1 | 2 | 3; // Bug-hunt pass that found this
+  layers_involved: (1 | 2 | 3 | 4 | 5 | 6 | 7 | 8)[];
   evidence: Evidence[];
   recommendation: string;
 }

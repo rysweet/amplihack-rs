@@ -1,10 +1,10 @@
 # Dynamic Debugger Test Quickstart
 
-Run the shipped E2E test:
+Run the smoke test:
 
 ```bash
 cd amplifier-bundle/skills/dynamic-debugger/tests
 bash test_e2e.sh
 ```
 
-This verifies the skill's native shell helpers and DAP-MCP startup/cleanup path.
+It checks shell syntax in both helpers and verifies that both configs exist.

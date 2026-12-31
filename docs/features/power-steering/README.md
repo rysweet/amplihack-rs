@@ -463,7 +463,6 @@ for the location and how to recover an invalid counter.
 
 - [AUTO_MODE](../../concepts/auto-mode.md) - Autonomous execution with Power-Steering
 - [DEFAULT_WORKFLOW](../../concepts/default-workflow.md) - Structured development process
-- [USER_PREFERENCES](../../reference/profile-management.md) - Complete preferences reference
 
 ---
 

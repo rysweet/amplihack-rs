@@ -121,7 +121,7 @@ applies a rule to `pkill -f x` but not to `/usr/bin/pkill -f x` or to
 `true && pgrep --version`, which is what the whole Claude rendering rests on.
 Test other chain separators (`;`, `|`, `$(...)`) separately. Third-party behaviour can change
 between releases, so each claim is recorded with what it was checked against in
-[Verified behaviour and open checks](../reference/dangerous-command-policy.md#verified-behaviour-and-open-checks)
+[Verified behaviour and limits](../reference/dangerous-command-policy.md#verified-behaviour-and-limits)
 rather than assumed here. Were a later Claude Code to stop consulting
 `permissions.deny` in that mode, the Claude rendering would cover nothing and
 the argument above would survive on Codex alone.

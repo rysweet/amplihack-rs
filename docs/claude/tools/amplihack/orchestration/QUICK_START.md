@@ -245,10 +245,8 @@ process = session.create_process(prompt, timeout=300)
 
 ## Examples
 
-See detailed examples in:
-
-- `EXAMPLE_USAGE.py` - Runnable examples
-- `README.md` - Complete documentation
+See `crates/amplihack-orchestration/tests/execution_behavior.rs` for
+examples of process scheduling.
 
 ## Troubleshooting
 
@@ -276,13 +274,11 @@ from orchestration import *
 ## Next Steps
 
 1. **Read**: `README.md` for complete documentation
-2. **Run**: `EXAMPLE_USAGE.py` for working examples
+2. **Run**: `cargo test -p amplihack-orchestration --test execution_behavior`
 3. **Integrate**: Replace subprocess logic in existing code
 4. **Extend**: Create patterns in `patterns/` directory
 
 ## Support
 
 - Documentation: `README.md`
-- Implementation: `IMPLEMENTATION_SUMMARY.md`
-- Examples: `EXAMPLE_USAGE.py`
-- Source: `claude_process.py`, `execution.py`, `session.py`
+- Source: `crates/amplihack-orchestration/src/`

@@ -311,7 +311,7 @@ checks, which is a success with the request handed on when CI is still pending.
 guard of its own; when it decides nothing, the validator reports that it has no
 terminal state and leaves its own step failing, which is where recovery picks
 the run up. See
-[The Run's Real Outcome](./default-workflow-agentic-finalization.md#the-runs-real-outcome-2343).
+[The Run's Real Outcome](./default-workflow-agentic-finalization.md#the-runs-real-outcome).
 
 No step in `workflow-prep` or `workflow-design` reads the key, and both persist
 it regardless. That is the point of the entry rather than an oversight: the

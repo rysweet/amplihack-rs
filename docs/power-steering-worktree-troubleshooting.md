@@ -471,6 +471,5 @@ Include this report when filing issues at: https://github.com/rysweet/MicrosoftH
 ## Related Documentation
 
 - [Power Steering Worktree Support](worktree-support.md) - Feature overview
-- [Git Utils API Reference](git-utils-api.md) - Technical documentation
 - Power Steering Configuration - Configuration options
 - Power Steering Troubleshooting - General troubleshooting

@@ -643,7 +643,7 @@ verbosity :: detailed        # Double colon
 **Test Execution**:
 
 ```bash
-cd /home/azureuser/src/MicrosoftHackathon2025-AgenticCoding
+cd "$(git rev-parse --show-toplevel)"
 pytest tests/test_user_prompt_submit_integration.py -v
 pytest tests/test_session_start_hook.py -v
 # Output: 20 passed, 0 failed
@@ -678,7 +678,7 @@ echo '{"session_id":"test","hook_event_name":"SessionStart","cwd":"'$(pwd)'"}' |
 
 ```
 2025-11-05 18:10:16 INFO: SessionStart hook triggered for session: 20251105_181016
-2025-11-05 18:10:16 INFO: Successfully read preferences from: /home/azureuser/src/.claude/context/USER_PREFERENCES.md
+2025-11-05 18:10:16 INFO: Successfully read preferences from: <project>/.claude/context/USER_PREFERENCES.md
 2025-11-05 18:10:16 INFO: Injected 5237 characters of preference context
 ```
 
@@ -845,7 +845,7 @@ Before considering an investigation complete, verify:
 
 ### Integration with Investigation Workflows
 
-If using INVESTIGATION_WORKFLOW.md (Issue #1095), this template should be used during the final **Synthesis Phase**:
+If using INVESTIGATION_WORKFLOW.md, this template should be used during the final **Synthesis Phase**:
 
 ```markdown
 ## Phase 4: Synthesis and Documentation
@@ -900,17 +900,4 @@ Be honest about what wasn't tested and what confidence level is appropriate.
 
 ---
 
-## Meta: This Template Itself
-
-**Created**: 2025-11-05
-**Issue**: #1099
-**Author**: Architect + Builder agents
-**Status**: Initial version
-**Feedback**: Please report issues or suggestions to improve this template
-
-**Improvement Ideas for Future Versions**:
-
-- Add mermaid diagram examples for Section 1
-- Provide more edge case categories in Section 4
-- Include performance testing guidance in Section 6
-- Add template for comparing multiple approaches
+Please report issues or suggestions to improve this template.

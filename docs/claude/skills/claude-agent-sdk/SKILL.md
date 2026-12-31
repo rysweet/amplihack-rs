@@ -2,7 +2,6 @@
 name: claude-agent-sdk
 description: Comprehensive knowledge of Claude Agent SDK architecture, tools, hooks, skills, and production patterns. Auto-activates for agent building, SDK integration, tool design, and MCP server tasks.
 version: 1.0.0
-last_updated: 2025-11-15
 source_urls:
   - https://docs.claude.com/en/docs/agent-sdk/overview
   - https://www.anthropic.com/engineering/building-agents-with-the-claude-agent-sdk

@@ -137,7 +137,7 @@ it is not a completed code-change task.
 
 > `HOLLOW_SUCCESS` takes precedence over success. For a pushed head with
 > an open pull request, missing bookkeeping alone does not mean failure. See
-> [The Run's Real Outcome](../reference/default-workflow-agentic-finalization.md#the-runs-real-outcome-2343).
+> [The Run's Real Outcome](../reference/default-workflow-agentic-finalization.md#the-runs-real-outcome).
 
 If earlier phases exit `0` after empty agent output, inaccessible-codebase
 messages, or setup-only progress, finalization makes the overall recipe fail:

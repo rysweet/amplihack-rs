@@ -14,11 +14,9 @@ This document explains the three consensus workflow patterns and when to use eac
 
 ## Architecture
 
-**Hybrid Approach**: Workflows (markdown) + Minimal orchestrators (Python)
-
-- **Workflow files** (this directory): Define WHAT to do, step-by-step
-- **Python orchestrators** (to be built): Handle subprocess spawning, voting, collection
-- **Commands** (to be built): Connect workflows to orchestrators via `/ultrathink`
+The workflow files describe the steps. The Rust modules `n_version`,
+`debate` and `cascade` in `crates/amplihack-orchestration/src/patterns/`
+implement the corresponding orchestration patterns.
 
 ## The Three Workflows
 
@@ -265,20 +263,7 @@ Step 4: CASCADE - Add resilience to all services
 → Result: High-availability system
 ```
 
-## Next Steps
-
-### For Implementers
-
-To implement orchestrators for these workflows:
-
-1. **Read**: Review all three workflow files thoroughly
-2. **Design**: Plan Python orchestrator architecture (see `ORCHESTRATOR_DESIGN.md`)
-3. **Build**: Implement minimal orchestrators (subprocess spawning, collection)
-4. **Test**: Validate each workflow independently
-5. **Integrate**: Connect to UltraThink via command flags
-6. **Document**: Update this overview with usage examples
-
-### For Users
+## Getting started
 
 To use these workflows:
 
@@ -334,10 +319,3 @@ These three consensus workflows provide powerful patterns for:
 3. **Resilience** (Cascade): Graceful degradation maintains availability
 
 Use them judiciously - they add cost but provide significant value when applied to the right problems.
-
----
-
-**Status**: Workflows complete, orchestrators pending implementation
-**Next**: Build Python orchestrators to execute these workflows
-**Owner**: To be assigned
-**Priority**: High (enables consensus-based development)

@@ -199,7 +199,7 @@ cd /path/to/repo && AMPLIHACK_HOME=/path/to/amplihack \
 - `--verbose` — streams recipe-runner stderr live so you see nested step activity
 - Do not `env -u CLAUDECODE` — `amplihack recipe run` reads it to decide which
   agent CLI the steps use, then removes it from the runner's environment itself.
-  Stripping it first can make every step run under a different CLI (issue #1481).
+  Stripping it first can make every step run under a different CLI.
   Set `AMPLIHACK_AGENT_BINARY` only to choose a different CLI on purpose.
 - The recipe runner manages its own child processes (agent sessions, bash steps) as direct subprocesses
 
@@ -308,7 +308,6 @@ Appears at the end of round execution steps:
 - `STATUS: COMPLETE` — the round's work is fully done
 - `STATUS: CONTINUE` — more work remains after this round
 - `STATUS: PARTIAL` — the final round (round 3) reached partial completion
-- `STATUS: DEPTH_LIMITED` — (legacy, no longer emitted; use BLOCKED path instead)
 
 ### Goal status (from reviewer agents)
 
@@ -341,5 +340,4 @@ work inline rather than to launch a recipe (the refusal message says so).
 
 A leftover `AMPLIHACK_SESSION_DEPTH` in a surviving shell does **not** wedge
 you: an inherited depth that nothing corroborates — no tree id, no live
-orchestrator ancestor — is discarded and the run starts a fresh tree at depth 0
-(issue #1326).
+orchestrator ancestor — is discarded and the run starts a fresh tree at depth 0.

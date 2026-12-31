@@ -188,7 +188,7 @@ Agent 5 → weekly-summary.md
 
 **examples.md** - Read when you need:
 
-- Real workflow creation examples from actual adoption sessions
+- Step-by-step workflow creation examples
 - Step-by-step implementation guides for specific workflow types
 - Troubleshooting common errors with solutions
 - Parallel agent orchestration patterns

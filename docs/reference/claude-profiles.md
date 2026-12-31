@@ -2,7 +2,7 @@
 
 This page covers how the background login rotator
 (`amplihack profile rotate watch`) behaves when `amplihack install` or
-`amplihack update` replaces the amplihack binary (issue #2339). The full
+`amplihack update` replaces the amplihack binary. The full
 rotator reference is in [Profile Command Reference](profile-command.md).
 
 ## Following an install
@@ -134,9 +134,3 @@ restart command. After an install or update, restart the rotator:
 ```sh
 amplihack profile rotate stop && amplihack profile rotate start
 ```
-
-## Rotators started before this change
-
-A rotator started from a binary built before issue #2339 does not follow
-installs. Restart it once with the command above; from then on it follows
-each install.

@@ -10,7 +10,7 @@ This directory contains shared infrastructure used by multiple Office skills. Th
 
 **Purpose**: Shared scripts for Office Open XML manipulation
 
-**Used by**: DOCX skill, PPTX skill (future)
+**Used by**: DOCX skill, PPTX skill
 
 **Description**: Office documents (.docx, .pptx, .xlsx) are ZIP archives containing XML files. These scripts provide core operations for unpacking, modifying, and repacking Office documents.
 
@@ -25,7 +25,7 @@ This directory contains shared infrastructure used by multiple Office skills. Th
 
 ```bash
 docx/ooxml -> ../common/ooxml
-pptx/ooxml -> ../common/ooxml  # Future
+pptx/ooxml -> ../common/ooxml
 ```
 
 ### 2. Verification Utilities (`verification/`)
@@ -323,26 +323,7 @@ python --version
 python3 common/verification/verify_skill.py docx
 ```
 
-## Future Enhancements
-
-### Planned Additions
-
-1. **PPTX OOXML Scripts** (PR #4)
-   - rearrange.py (slide reordering)
-   - inventory.py (content listing)
-   - replace.py (content replacement)
-
-2. **Verification Enhancements**
-   - Auto-suggest installation commands
-   - Check version compatibility
-   - Dependency conflict detection
-
-3. **Common Test Utilities**
-   - Shared pytest fixtures
-   - Mock document generators
-   - Test data helpers
-
-### Not Planned
+## Dependency policy
 
 1. **Package Management**: Not creating pip-installable packages (too complex)
 2. **Automatic Installation**: Won't auto-install dependencies (explicit > implicit)
@@ -404,6 +385,5 @@ For issues with common infrastructure:
 
 ---
 
-**Last Updated**: 2025-11-08
 **Maintained By**: amplihack project
 **Current Components**: OOXML scripts, verification utilities

@@ -4,7 +4,7 @@ This document captures proven patterns and solutions for clean design and robust
 
 ## Pattern Curation Philosophy
 
-This document maintains **14 foundational patterns** that apply across most amplihack development.
+This document maintains foundational patterns that apply across most amplihack development.
 
 **Patterns are kept when they:**
 
@@ -21,8 +21,6 @@ This document maintains **14 foundational patterns** that apply across most ampl
 - Haven't been referenced in 6+ months
 
 **Trust in Emergence**: Removed patterns can re-emerge when needed. See git history for context: `git log -p .claude/context/PATTERNS.md`
-
-**This refactoring (2024-11):** Reduced from 24 to 14 patterns (74% reduction) based on usage analysis and philosophy compliance. Removed patterns include: CI Failure Rapid Diagnosis, Incremental Processing, Configuration Single Source of Truth, Parallel Task Execution (covered in CLAUDE.md), Multi-Layer Security Sanitization, Reflection-Driven Self-Improvement, Unified Validation Flow, Modular User Visibility, and others that were either too specific or better documented elsewhere.
 
 ## Core Architecture Patterns
 
@@ -790,8 +788,6 @@ impl ConflictChecker {
 - **Philosophy alignment**: Ruthlessly simple - add explicit exclusion list
 - **Common pitfall**: Only checking subdirectories and missing root-level system files
 
-> **Origin**: Discovered investigating `.version` file causing false conflicts during UVX deployment. See DISCOVERIES.md (2025-12-01).
-
 ### Pattern: Async Context Management
 
 **Challenge**: Nested asyncio event loops cause hangs.
@@ -905,19 +901,13 @@ If ratio < 3.0, seek simpler alternatives.
 - "Industry best practice" without context validation is a red flag
 - Default to ruthless simplicity unless complexity clearly justified
 
-> **Origin**: Discovered evaluating PBZFT vs N-Version Programming. PBZFT would be 6-9x more complex with zero benefit. See DISCOVERIES.md (2025-10-20).
-
 ## Multi-Model AI Patterns
 
 ### Pattern: Multi-Model Validation Anti-Pattern (STOP Gates)
 
 **Challenge**: Validation checkpoints in AI guidance can trigger model-specific responses, helping one model while breaking another.
 
-**Problem**: STOP gates added to improve Opus caused Sonnet degradation:
-
-- Opus 4.5: STOP gates help (20/22 → 22/22 steps) ✅
-- Sonnet 4.5: STOP gates break (22/22 → 8/22 steps) ❌
-- Same text, opposite outcomes
+**Problem**: A model may treat a checkpoint as a request for permission and wait instead of continuing.
 
 **Solution**: Remove validation checkpoints, use flow language instead.
 
@@ -959,26 +949,10 @@ After creating the issue, create a feature branch...
 - Provides clear structure without interruption points
 - Uses flow language ("After X, do Y") not interruption language ("STOP before Y")
 - Allows continuous autonomous execution
-- Works for both models
-
-**Empirical Evidence** (Issue #1755, 6/8 benchmarks complete):
-
-| Model  | With STOP Gates  | Without STOP Gates (V2)           |
-| ------ | ---------------- | --------------------------------- |
-| Sonnet | 8/22 steps (36%) | 22/22 steps (100%)                |
-| Opus   | 22/22 steps      | ~20/22 steps (maintains baseline) |
-
-**Performance Results**:
-
-- Sonnet V2: -16% cost improvement
-- Opus V2: -21% cost improvement
-- Removing gates IMPROVES performance (STOP Gate Paradox)
 
 **Key Points**:
 
 - Different models interpret "STOP" differently
-- Opus: Treats as checkpoint, proceeds
-- Sonnet: Treats as permission gate, asks user
 - High-salience language ("STOP", "MUST", ALL CAPS) risky
 - Always test multi-model before deploying guidance changes
 
@@ -993,10 +967,6 @@ After creating the issue, create a feature branch...
 - "STOP before Y" ❌
 - "Only proceed after X" ❌
 - "Wait for confirmation before Y" ❌
-
-**Related**: Issue #1755, DISCOVERIES.md (2025-12-01)
-**Validation**: 75% complete (6/8 benchmarks), both models tested
-**Impact**: $20K-$406K annual savings from removing STOP gates
 
 ---
 
@@ -1030,21 +1000,10 @@ Congratulations! You executed all 22 steps systematically.
 [22 Workflow Steps - Just the steps, no psychology]
 ```
 
-**Empirical Evidence** (V8 Testing, Issue #1785):
-| Metric | With Psychology | Without Psychology | Improvement |
-|--------|----------------|-------------------|-------------|
-| Cost (MEDIUM) | Unknown | $2.93-$8.36 (avg $5.62) | 72-95% |
-| Cost (HIGH) | Unknown | $13.56-$31.95 (avg $21.72) | Est. 90% |
-| Quality | Unknown | 100% (22/22) | 100% |
-| Lines | 482 | 443 | -8% |
-
 **Key Points**:
 
 - AI agents don't need commitment (already committed by design)
 - AI agents don't experience celebration (wasted tokens)
-- Psychological framing = ~8% overhead with zero benefit
-- Removal improves performance 72-95% while maintaining 100% quality
-- Builder autonomously applied this pattern (removed psychology without being told)
 
 **When to Use**:
 
@@ -1065,8 +1024,6 @@ Congratulations! You executed all 22 steps systematically.
 - ✅ "Code you don't write has no bugs" (applied to prompts)
 - ✅ Minimize abstractions (removed psychological layer)
 - ✅ Essential only (Wabi-sabi)
-
-> **Origin**: V8 testing (Issue #1785, 2025-12-02). Builder agent autonomously removed psychological framing, achieving 90% cost reduction. See tag: v8-no-psych-winner, Archive: .claude/runtime/benchmarks/v8_experiments_archive_20251202_212646/
 
 ---
 

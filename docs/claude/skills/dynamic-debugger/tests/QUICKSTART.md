@@ -1,11 +1,24 @@
 # Test Suite Quick Start Guide
 
-Ahoy! Get yer tests runnin' in 5 minutes flat! 🏴‍☠️
-
-## 1. Install Dependencies (30 seconds)
+From the repository root, run the shipped smoke test.
 
 ```bash
-cd /home/azureuser/src/amplihack2/.claude/skills/dynamic-debugger/tests
+bash amplifier-bundle/skills/dynamic-debugger/tests/test_e2e.sh
+```
+
+Check the output for missing configurations or shell syntax errors.
+For server startup, breakpoints, stepping and cleanup, follow the
+[MCP testing guide](MCP_TESTING.md).
+
+## Optional Python test suite
+
+The commands below apply to a separate test harness with the Python
+modules and fixtures described in [the test guide](README.md).
+Run them from that harness's tests directory.
+
+### Install dependencies
+
+```bash
 uv pip install pytest pytest-cov pytest-mock pytest-timeout coverage psutil
 ```
 
@@ -15,31 +28,22 @@ Or using requirements file:
 pip install -r requirements-test.txt
 ```
 
-## 2. Run Tests (10 seconds)
-
 ### Run Everything
 
 ```bash
 pytest
 ```
 
-Expected output:
-
-```
-======================== 76 passed, 1 skipped in 0.53s =========================
-Coverage: 58%
-```
-
 ### Run Specific Test Files
 
 ```bash
-# Language detection (28 tests, ~0.3s)
+# Language detection
 pytest test_language_detection.py
 
-# Config generation (26 tests, ~0.2s)
+# Config generation
 pytest test_config_generation.py
 
-# Integration tests (18 tests, ~0.1s)
+# Integration tests
 pytest test_integration.py
 ```
 
@@ -50,7 +54,7 @@ pytest test_integration.py
 ./test_e2e.sh
 ```
 
-## 3. View Coverage Report (Optional)
+### View coverage
 
 ```bash
 # Generate HTML coverage report
@@ -60,18 +64,6 @@ pytest --cov=../scripts --cov-report=html
 open htmlcov/index.html  # macOS
 xdg-open htmlcov/index.html  # Linux
 ```
-
-## Test File Overview
-
-| File                         | Tests | Coverage           | Speed   |
-| ---------------------------- | ----- | ------------------ | ------- |
-| `test_language_detection.py` | 28    | Language detection | 0.3s    |
-| `test_config_generation.py`  | 26    | Config generation  | 0.2s    |
-| `test_session_monitoring.py` | 18\*  | Session monitoring | skipped |
-| `test_integration.py`        | 18    | Full workflows     | 0.1s    |
-| `test_e2e.sh`                | 3     | Complete scenarios | varies  |
-
-\*Skipped due to syntax error in original script
 
 ## Common Commands
 
@@ -113,11 +105,6 @@ brew install jq
 sudo apt-get install jq
 ```
 
-### "SyntaxError in monitor_session.py"
-
-This is expected - the original script has a syntax error on line 159.
-The test suite handles this gracefully (18 tests skipped).
-
 ### "Permission denied: test_e2e.sh"
 
 ```bash
@@ -128,13 +115,12 @@ chmod +x test_e2e.sh
 
 ```
 tests/
-├── conftest.py              # Fixtures (15 fixtures for all tests)
+├── conftest.py              # Test fixtures
 ├── pytest.ini               # Configuration
 ├── requirements-test.txt    # Dependencies
 ├── test_*.py                # Python test files
 ├── test_e2e.sh              # Shell E2E tests
 ├── README.md                # Full documentation
-├── SUMMARY.md               # Test results summary
 └── QUICKSTART.md            # This file
 ```
 
@@ -173,19 +159,6 @@ tests/
 ## Need Help?
 
 - Full documentation: `README.md`
-- Test results: `SUMMARY.md`
+- Review failures, skips and coverage in the test output.
 - Pytest docs: https://docs.pytest.org
 - Coverage docs: https://coverage.readthedocs.io
-
----
-
-**Test Suite Stats**
-
-- 76 tests total
-- 2,900+ lines of test code
-- 58% coverage
-- < 1 second execution
-- 15 reusable fixtures
-- 100% passing (except skipped)
-
-Happy testin', matey! ⚓

@@ -8,18 +8,10 @@ Original user requests get lost during context compaction, leading to agents opt
 
 ## Solution
 
-amplihack approach:
-
-1. **Context Preservation**: Extract and preserve original requirements
-2. **Agent Injection**: Include requirements in ALL agent prompts
-3. **Conversation Export**: Export before compaction
-4. **Validation**: Check preservation at key steps
-
-## Core Components
-
-- **context_preservation.py**: Extracts and structures requirements
-- **pre_compact.py**: Exports conversation before compaction
-- **Agent injection**: Include requirements in ALL agent prompts
+1. The `original_request` module extracts and preserves the user's requirements.
+2. Include the requirements in ALL agent prompts.
+3. Before compaction, `amplihack-hooks pre-compact` saves the request if needed and records the transcript path and byte count in `logs/compaction_metadata.jsonl`.
+4. Check preservation at key steps.
 
 ## Agent Context Format
 
@@ -39,13 +31,13 @@ amplihack approach:
 1. **Always include** original request context when invoking agents
 2. **Never optimize away** explicit user requirements
 3. **Validate preservation** at cleanup steps (6 & 14)
-4. **Export conversations** before compaction
+4. **Keep the transcript** if you need the full conversation. The hook leaves it in place.
 
 ## File Locations
 
 ```
-.claude/tools/amplihack/context_preservation.py
-.claude/tools/amplihack/hooks/pre_compact.py
+crates/amplihack-hooks/src/original_request.rs
+crates/amplihack-hooks/src/pre_compact/
 <hook state root>/runtime/sessions/<session_key>/logs/ORIGINAL_REQUEST.md
 ```
 

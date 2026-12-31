@@ -123,10 +123,8 @@ User: Publish our code atlas to GitHub Pages
 
 ## Why Both Mermaid and Graphviz
 
-The skill defaults to building atlas diagrams in both formats because they find different
-bugs. A controlled experiment across 7 repos showed only ~15% overlap in bugs found --
-running both finds ~1.7x the bugs of either alone. The different syntax forces different
-reasoning paths through the same code. Evidence is documented in PR #3221.
+The skill builds both Mermaid and Graphviz diagrams by default. Expressing
+the same code in two diagram languages can reveal different bugs.
 
 The user can override to a single format:
 

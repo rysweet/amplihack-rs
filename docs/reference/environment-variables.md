@@ -91,24 +91,17 @@ These variables are injected into every child process launched by `amplihack`. T
 ### AMPLIHACK_AGENT_BINARY
 
 **Type:** string
-**Allowed values:** `claude` | `copilot` | `codex` | `amplifier` (case-insensitive, exact match after trim)
+**Allowed values:** `agy` | `amplifier` | `claude` | `codex` | `copilot` | `gemini` (case-insensitive, exact match after trim)
 **Default:** `copilot`
 **Set by:** `EnvBuilder::with_launched_agent_binary()` (a launcher, tagged `session:<cli>`) and `EnvBuilder::with_resolved_agent_binary()` (`recipe run`, tagged by where its answer came from); `EnvBuilder` has no method that exports a bare name
 **Read by:** `amplihack_utils::agent_binary::resolve()` (precedence step 1)
 **Config key:** [`agent.binary`](./user-config.md#agentbinary) (precedence step 3)
 
-Identifies which CLI binary the current session should use when spawning new AI sessions. As of the workflow runtime-isolation contract, this variable is an explicit override and read-through cache, not the only routing source. The shared resolver consults:
-
-1. `AMPLIHACK_AGENT_BINARY` env var (explicit override; CI/testing/back-compat), unless tagged `AMPLIHACK_AGENT_BINARY_SOURCE=default:<same binary>`, `session:<same binary>`, `tmux_server:<marker>` or `user_config:<same binary>`. It wins over a session marker naming a different CLI, and `amplihack recipe run` / `amplihack agent-binary` print one stderr line naming the marker it overrode.
-2. A session marker exported by the hosting CLI (`CLAUDE_CODE_SESSION_ID`, `CLAUDE_CODE_ENTRYPOINT`, `COPILOT_CLI`, ...). A value tagged `session:<binary>` is one more marker, of the CLI it names, ranked after that CLI's own markers. Inside tmux, a marker the tmux server's global environment also holds may be the server's copy of whatever started the server; it ranks at step 4 instead, and `recipe run` says so.
-3. `agent.binary` from the [user config file](./user-config.md#agentbinary) (`~/.amplihack/config.toml` only), labelled `user_config`; without one, an inherited value tagged `user_config:<same binary>`. It ranks above everything a tmux server supplied, so a server started from another CLI cannot override your configured choice.
-4. What a tmux server supplied: a value tagged `tmux_server:<marker>`, then a session marker the server holds.
-5. `<repo>/.claude/runtime/launcher_context.json` `launcher` field (persisted, possibly by another session)
-6. Built-in default: **`copilot`**
+Identifies which CLI binary the current session should use when spawning new AI sessions. This variable is an explicit override and read-through cache, not the only routing source. The shared resolver's full order, with the tags that make it pass a value over, is in [Resolution Precedence](./active-agent-binary.md#resolution-precedence).
 
 `amplihack recipe run` resolves once at entry and exports the result to the
-recipe runner. Only a result from layer 1 is exported untagged, as an
-instruction. A result from layer 3 (`agent.binary`) is exported with
+recipe runner. A result from layer 1, or from a `tmux_server:` value, is
+exported untagged, as an instruction. A result from layer 3 (`agent.binary`) is exported with
 `AMPLIHACK_AGENT_BINARY_SOURCE=user_config:<binary>`. A result from the built-in default is exported with
 `AMPLIHACK_AGENT_BINARY_SOURCE=default:<binary>`, and one from a session
 marker or a launcher context with `AMPLIHACK_AGENT_BINARY_SOURCE=session:<binary>`;
@@ -119,10 +112,10 @@ markers: tmux gives it the server's global environment, which holds the
 markers of whatever started the server. `setsid` and `nohup` keep the
 caller's environment, so they need no hand-off.
 `$(amplihack agent-binary --shell)` prints an inline `env` prefix that removes
-every session marker and sets both variables (#1525). It also removes
-`AMPLIHACK_PARENT_RECIPE_PID`, `AMPLIHACK_PARENT_RECIPE_STARTTIME` and
-`AMPLIHACK_AUTODRIVE_STATE_DIR` (#1976), and `AMPLIHACK_RUN_GUIDANCE_DIRS`
-(#2535): a tmux server first started from a
+every session marker and sets both variables. It also removes
+`AMPLIHACK_PARENT_RECIPE_PID`, `AMPLIHACK_PARENT_RECIPE_STARTTIME`,
+`AMPLIHACK_AUTODRIVE_STATE_DIR` and `AMPLIHACK_RUN_GUIDANCE_DIRS`:
+a tmux server first started from a
 recipe step keeps the step's values, and a run in a later session would watch
 a parent that has gone and stop at once with exit `75`. It belongs inside the
 double-quoted tmux command; in single quotes it expands in the new session and
@@ -134,11 +127,11 @@ tag, as an explicit value: only `agent-binary`'s own stderr, on the caller's
 terminal, names the file, and the receiving run's log does not. See
 [Handing the binary to a detached launch](./active-agent-binary.md#handing-the-binary-to-a-detached-launch).
 
-The launcher continues to write this variable to subprocess environments so that external consumers (notably `rysweet/amplihack-recipe-runner`) that have not yet migrated to the file-based resolver continue to work. New code inside `amplihack-rs` should call `amplihack_utils::agent_binary::resolve(&cwd)` instead of reading the env var directly.
+The launcher continues to write this variable to subprocess environments so that external consumers (notably `rysweet/amplihack-recipe-runner`) that read it, not the file-based resolver, keep working. New code inside `amplihack-rs` should call `amplihack_utils::agent_binary::resolve(&cwd)` instead of reading the env var directly.
 
 #### Validation
 
-Values are normalized (trim, lowercase) and matched against the allowlist `{claude, copilot, codex, amplifier}`. Values that contain `/`, `\`, `.`, `;`, null bytes, internal whitespace, control characters, or exceed 32 bytes are **rejected**. A rejected value is ignored, never coerced, and the next precedence source answers. The resolver logs no line of its own for it:
+Values are normalized (trim, lowercase) and matched against the allowlist `{agy, amplifier, claude, codex, copilot, gemini}`. Values that contain `/`, `\`, `.`, `;`, null bytes, internal whitespace, control characters, or exceed 32 bytes are **rejected**. A rejected value is ignored, never coerced, and the next precedence source answers. The resolver logs no line of its own for it:
 
 - If the launcher context or the default then answers, the resolver's generic fallback WARN covers it (`no usable AMPLIHACK_AGENT_BINARY (unset, rejected, or a parent's default guess) …`), hidden at the default tracing filter (`RUST_LOG=warn` shows it).
 - If a session marker answers, the resolver logs only its DEBUG `agent binary resolved` line, which does not mention the variable.
@@ -148,7 +141,7 @@ Whichever layer answers, `amplihack agent-binary` and `amplihack recipe run` pri
 Commands that launch one CLI by name, such as `amplihack copilot`, do not ask the resolver. They set the variable to the CLI they launch, for their children, tagged `AMPLIHACK_AGENT_BINARY_SOURCE=session:<cli>`, and remove every other CLI's session markers from the child. The tag matters because a tmux server copies the environment of whatever starts it: untagged, the launcher's value outranked every session marker, so a Claude Code session in a pane of a server started from a Copilot session ran its recipe steps under copilot. See [Active Agent Binary](./active-agent-binary.md#what-amplihack-exports-is-tagged).
 
 ```sh
-# Start a Copilot session (the new default)
+# Start a Copilot session (the default CLI)
 amplihack copilot
 
 # Inside hooks, recipe steps, sub-agents:
@@ -174,19 +167,19 @@ COPILOT_CLI=1 AMPLIHACK_AGENT_BINARY="../bin/evil" amplihack agent-binary
 
 #### Why the precedence order
 
-- **Env var first** preserves the established escape hatch for CI/testing and lets external recipe-runner builds keep working unchanged. A value amplihack exported itself is not an instruction, and is skipped while its tag still describes it: a default-layer guess (`AMPLIHACK_AGENT_BINARY_SOURCE=default:<binary>`), or a description of a session (`session:<binary>`), which ranks with the session markers instead.
-- **Session marker second** names the CLI actually hosting the process, so it outranks any file on disk (#1342), including your config: inside `amplihack claude` steps run under claude.
+- **Env var first** keeps an escape hatch for CI/testing and lets external recipe-runner builds keep working unchanged. A value amplihack exported itself is not an instruction, and is skipped while its tag still describes it: a default-layer guess (`AMPLIHACK_AGENT_BINARY_SOURCE=default:<binary>`), or a description of a session (`session:<binary>`), which ranks with the session markers instead.
+- **Session marker second** names the CLI actually hosting the process, so it outranks any file on disk, including your config: inside `amplihack claude` steps run under claude.
 - **Configured `agent.binary` third** is a choice you made, so it outranks anything a tmux server handed down. A tmux server's environment holds the markers of whatever started it, which may be a different CLI. Your own `AMPLIHACK_AGENT_BINARY` still wins over the config, so one command can try a different CLI.
-- **`.claude/runtime/launcher_context.json` fourth** is persisted, per-directory, last-writer-wins state that may describe a different session. It is consulted only while fresh and never in or above a world-writable or foreign-owned directory (#1335). A file in such a directory is not read, but `recipe run` and `agent-binary` name it when the answer was inferred.
-- **`copilot` default last** matches the project's current preferred runtime and removes the prior implicit `claude` assumption.
+- **`.claude/runtime/launcher_context.json` fourth** is persisted, per-directory, last-writer-wins state that may describe a different session. It is consulted only while fresh and never in or above a world-writable or foreign-owned directory. A file in such a directory is not read, but `recipe run` and `agent-binary` name it when the answer was inferred.
+- **`copilot` default last** is the project's preferred runtime, used when nothing else names a CLI.
 
 **Why it exists:** Recipe runner, hooks, and sub-agents are agent-agnostic and must call back into whatever tool the user actually launched. See [Active Agent Binary](./active-agent-binary.md) for the full algorithm and [Agent Binary Routing](../concepts/agent-binary-routing.md) for the architectural rationale.
 
-**Other implementations:** there is no Python implementation in this repository. The shell helper at `amplifier-bundle/skills/migrate/scripts/migrate.sh` (`detect_cli`) checks the env var (with its default-guess tag) and the session markers itself, then a parent-process-chain check, and asks `amplihack agent-binary` for the launcher context and the default (#1525). The Rust resolver is authoritative where they differ.
+**Shell helper:** `amplifier-bundle/skills/migrate/scripts/migrate.sh` (`detect_cli`) checks the env var (with its default-guess tag) and the session markers itself, then a parent-process-chain check, and asks `amplihack agent-binary` for the launcher context and the default. The Rust resolver is authoritative where they differ.
 
-**Existing `claude` users:** a fresh `.claude/runtime/launcher_context.json` with `"launcher": "claude"` resolves to `claude` when no env override or session marker answers first.
+**A `claude` launcher context:** a fresh `.claude/runtime/launcher_context.json` with `"launcher": "claude"` resolves to `claude` when nothing higher in the order above answers first.
 
-**No effect on interactivity ([#1525](https://github.com/rysweet/amplihack-rs/issues/1525)):** the variable names an agent CLI and nothing else. It does not turn on `amplihack copilot`'s subprocess-safe defaults (reflection off, no launcher staging, no power-steering prompt, `--allow-all-tools --allow-all-paths`), and it does not skip the startup self-update prompt. Both used to treat any non-empty value as "a delegated subprocess", so anyone who exported it to choose a CLI had every interactive launch degraded. A delegated caller marks itself with `AMPLIHACK_NONINTERACTIVE=1` or `--subprocess-safe`; `amplihack recipe run` sets the former for every step, and the steps' stdio is piped as well. See [`COPILOT_SUBPROCESS_SAFE.md`](../COPILOT_SUBPROCESS_SAFE.md) and [Startup Self-Update Prompt — Subprocess-Safe Skip](../features/startup-update-prompt-subprocess-safe.md).
+**No effect on interactivity:** the variable names an agent CLI and nothing else. It does not turn on `amplihack copilot`'s subprocess-safe defaults (reflection off, no launcher staging, no power-steering prompt, `--allow-all-tools --allow-all-paths`), and it does not skip the startup self-update prompt. A value here is no sign of a delegated subprocess, because people also export it to choose a CLI for interactive launches. A delegated caller marks itself with `AMPLIHACK_NONINTERACTIVE=1` or `--subprocess-safe`; `amplihack recipe run` sets the former for every step, and the steps' stdio is piped as well. See [`COPILOT_SUBPROCESS_SAFE.md`](../COPILOT_SUBPROCESS_SAFE.md) and [Startup Self-Update Prompt — Subprocess-Safe Skip](../features/startup-update-prompt-subprocess-safe.md).
 
 ---
 
@@ -225,7 +218,7 @@ those consumers stay in sync with the command.
 
 If no binary is found, the variable is omitted. Callers that require native resolution should treat absence as a hard setup problem rather than silently degrading.
 
-**Why it exists:** Python's `resolve_bundle_asset.py` was a hidden runtime dependency for recipes and helper scripts. Exposing a dedicated Rust binary makes asset lookup explicit, testable, and reusable by child tools without embedding Python-specific paths.
+**Why it exists:** Recipes and helper scripts need bundle assets. A dedicated binary makes asset lookup explicit, testable and reusable by child tools without embedding install paths.
 
 ---
 
@@ -264,8 +257,6 @@ AMPLIHACK_HOME=/opt/amplihack amplihack claude --print-env 2>&1 | grep AMPLIHACK
 **Hook state:** `amplihack-hooks` writes its session and project state under `$AMPLIHACK_HOME/runtime/` when the variable is an absolute path with no `..` component and is not a Git checkout (no `.git` directory, file or symlink at its root), and under `$HOME/.amplihack/runtime/` otherwise. The launch contract file (`private/system-prompt-append.md`) follows the same checkout rule. The hooks read the variable directly and do not apply the resolution order above. See [Hook State Root Reference](./hook-state-root.md).
 
 **Install source:** `amplihack install` also tries `AMPLIHACK_HOME` as its first framework source. Plain `install` refuses it when its version differs from the binary's. The post-update install of `amplihack update` uses a same-version tree without network access, and fetches the release tag only when the version differs. Install always stages into `$HOME/.amplihack`, so this variable never moves the install. See [Framework source selection](./framework-source-selection.md).
-
-**Python parity:** Corresponds to `AMPLIHACK_HOME` propagation in the Python launcher.
 
 ---
 
@@ -311,8 +302,8 @@ and also exports it for older child-process consumers. When both are present,
 AMPLIHACK_KUZU_DB_PATH=/work/repo/.amplihack/graph_db amplihack claude
 ```
 
-The alias remains because the storage engine was originally named Kuzu (now
-rebranded to LadybugDB), but new automation should prefer
+The alias carries the storage engine's other name, Kuzu (the engine is
+LadybugDB). New automation should prefer
 `AMPLIHACK_GRAPH_DB_PATH` so the public surface stays backend-neutral.
 
 ---
@@ -351,9 +342,7 @@ Condition 2 covers pipe usage without requiring the caller to set the variable m
 
 **Propagation:** Once detected, `AMPLIHACK_NONINTERACTIVE=1` is written into the child process environment so that nested invocations (e.g. sub-agents spawned by hooks) also behave non-interactively.
 
-**Cross-language contract:** Only the value `"1"` triggers non-interactive mode. The strings `"true"`, `"yes"`, `"on"`, and `"TRUE"` are **not** recognised — this matches the Python launcher's behaviour.
-
-**Python parity:** Corresponds to `AMPLIHACK_NONINTERACTIVE` check in `amplihack/cli/launch.py` (Python PRs #3103, #3066).
+**Accepted values:** Only the value `"1"` triggers non-interactive mode. The strings `"true"`, `"yes"`, `"on"`, and `"TRUE"` are **not** recognised.
 
 ---
 
@@ -375,7 +364,7 @@ Format: `rs-<unix_seconds>-<pid>`
 **Default:** `1`
 **Set by:** `EnvBuilder::with_amplihack_session_id()`
 
-Nesting depth of the current invocation. The root invocation receives `1`. Nested sessions (amplihack launched from within a Claude Code hook) inherit the value from the environment unchanged; the Python launcher increments it, but the Rust launcher propagates it as-is to match Python's observed behaviour for initial launches.
+Nesting depth of the current invocation. The root invocation receives `1`. Nested sessions (amplihack launched from within a Claude Code hook) inherit the value from the environment unchanged: the launcher does not increment it.
 
 ---
 
@@ -385,7 +374,7 @@ Nesting depth of the current invocation. The root invocation receives `1`. Neste
 **Value:** always `1`
 **Set by:** `EnvBuilder::with_amplihack_vars()`
 
-Indicates the session was started by the Rust CLI rather than the Python launcher. Hooks and recipe scripts can use this to branch on runtime differences.
+Indicates the session was started by the `amplihack` Rust CLI. Hooks and recipe scripts can use this to branch on it.
 
 ```sh
 # In a hook script
@@ -438,7 +427,7 @@ AMPLIHACK_RELEASE_VERSION=0.9.78 cargo build --release --locked --bin amplihack
 **Type:** space-separated Node.js CLI flags
 **Set by:** launcher startup via `memory_config.rs`, then propagated by `EnvBuilder::with_amplihack_vars()`
 
-`amplihack` now computes a smart `--max-old-space-size=<mb>` value at top-level launcher startup based on detected system RAM, persists the consent choice as [`node.heap_consent`](./user-config.md#nodeheap_consent-and-nodemax_old_space_mb) in `~/.amplihack/config.toml`, and displays the active choice on launch. `node.max_old_space_mb` pins the limit instead of computing it from RAM. A consent saved by an older version in `~/.amplihack/config` is migrated on first read; see [Migration](./user-config.md#migration-from-amplihackconfig). The resolved value is then propagated through `EnvBuilder`.
+`amplihack` computes a `--max-old-space-size=<mb>` value at top-level launcher startup based on detected system RAM, persists the consent choice as [`node.heap_consent`](./user-config.md#nodeheap_consent-and-nodemax_old_space_mb) in `~/.amplihack/config.toml`, and displays the active choice on launch. `node.max_old_space_mb` pins the limit instead of computing it from RAM. A consent saved in the legacy `~/.amplihack/config` file is migrated on first read; see [Migration](./user-config.md#migration-from-amplihackconfig). The resolved value is then propagated through `EnvBuilder`.
 
 When startup does not supply an explicit value, `EnvBuilder` still falls back to `--max-old-space-size=32768`, and if ambient `NODE_OPTIONS` already contains `--max-old-space-size=` it is preserved rather than duplicated.
 
@@ -461,7 +450,7 @@ and [Recipe Runner Logging](./recipe-runner-logging.md) for full details.
 **Set by:** `amplihack recipe run --step-timeout <SECONDS>`, or from [`recipe.step_timeout`](./user-config.md#recipestep_timeout) in the config files
 **Config key:** `recipe.step_timeout`
 
-A value exported to the recipe runner and every step it starts. It has no effect (issue #3869): the runner only records it, and when it is set `amplihack recipe run` prints one warning line at start. No step has a time limit: the runner is started with `--timeout-action report`, so a step's own YAML `timeout:` only prints one line when the step passes it. A subprocess may honour it; a usage-limit wait does not (below).
+A value exported to the recipe runner and every step it starts. It has no effect: the runner only records it, and when it is set `amplihack recipe run` prints one warning line at start. No step has a time limit: the runner is started with `--timeout-action report`, so a step's own YAML `timeout:` only prints one line when the step passes it. A subprocess may honour it; a usage-limit wait does not (below).
 
 This variable is present in the child environment when the user passes `--step-timeout`, when it is already set in the caller's environment (passed on unchanged), or when `recipe.step_timeout` is configured, in that order of precedence. When none applies, the variable is not set.
 
@@ -479,11 +468,11 @@ amplihack recipe run recipe.yaml
 # AMPLIHACK_STEP_TIMEOUT is NOT set in child environment
 ```
 
-**Effect:** none ([#3869](https://github.com/rysweet/amplihack-rs/issues/3869)). The runner only records the value; no step and no run has a time limit, with or without it. To end a run, use `amplihack recipe stop` or a signal.
+**Effect:** none. The runner only records the value; no step and no run has a time limit, with or without it. To end a run, use `amplihack recipe stop` or a signal.
 
 **Security note:** The value is always a `u64` rendered as a string. No shell metacharacters are possible. The CLI rejects non-numeric input at parse time via clap's type enforcement.
 
-**Usage-limit wait:** a usage-limit wait does not read this variable. A Claude agent step that waits on a usage limit, for a reset, for another login with capacity, or for the login in `~/.claude` to change, waits on its own terms and then runs the step again, however long the step has already run ([#3037](https://github.com/rysweet/amplihack-rs/issues/3037)). It used to end its wait 60 seconds before this timeout and fail the step with `failed reason=step_timeout`, on the reading that the recipe runner kills a step at this timeout. That was the only place the variable ended anything. To stop a step waiting, send it a stop signal; to keep steps from waiting at all, set [AMPLIHACK_USAGE_LIMIT_WAIT](#amplihack_usage_limit_wait) to `0`. See [The step timeout does not cut a wait](./usage-limit-waits.md#the-step-timeout-does-not-cut-a-wait).
+**Usage-limit wait:** a usage-limit wait does not read this variable. A Claude agent step that waits on a usage limit, for a reset, for another login with capacity, or for the login in `~/.claude` to change, waits on its own terms and then runs the step again, however long the step has already run. To stop a step waiting, send it a stop signal; to keep steps from waiting at all, set [AMPLIHACK_USAGE_LIMIT_WAIT](#amplihack_usage_limit_wait) to `0`. See [The step timeout does not cut a wait](./usage-limit-waits.md#the-step-timeout-does-not-cut-a-wait).
 
 ---
 
@@ -654,7 +643,7 @@ Do not unset `CLAUDECODE` before calling `amplihack recipe run`. Recipe run
 reads it, with the other session markers, to decide which agent CLI every step
 uses, and only then removes it from the runner's environment. Stripping it
 first could leave no marker at all, and the steps then ran under the `copilot`
-default from inside a Claude Code session (issue #1481).
+default from inside a Claude Code session.
 
 ```sh
 # The parent value is ignored for the recipe-runner child.
@@ -755,7 +744,7 @@ amplihack recipe run default-workflow \
   -c task_description="Long run over a flaky endpoint"
 ```
 
-See [Transient Failure Retry](./transient-failure-retry.md) (issue #1267) for
+See [Transient Failure Retry](./transient-failure-retry.md) for
 the classification rules and the greppable markers each decision writes.
 
 ---
@@ -1017,7 +1006,7 @@ Overrides the **aggregate byte budget** for mirroring recipe context into the
 `recipe-runner-rs` environment. The context mirror is inherited by every bash
 step, so an unbounded mirror could push the cumulative environment past the
 kernel's `ARG_MAX` and make a late step fail with
-`Argument list too long (os error 7)` (issue #1023). By default the budget is
+`Argument list too long (os error 7)`. By default the budget is
 **derived adaptively** at spawn time from `sysconf(_SC_ARG_MAX)` minus the
 inherited environment and a reservation; this variable pins it explicitly.
 
@@ -1154,7 +1143,7 @@ notice that names the variable and the reason, and the launch goes on. See
 The variable is a recipe step's mark, set in its `env` field. With the value
 `1`, the operator switch `AMPLIHACK_CLAUDE_STEP_SETTINGS=1` and Claude Code as
 the program, the launcher moves the run's goal and task text from the step's
-prompt to the system prompt (#3642). The `decide` step of the bundled
+prompt to the system prompt. The `decide` step of the bundled
 `autodrive-goal-turn.yaml` has the mark. `0` or an empty value is no mark.
 A `claude` launch reports any other value once, with the variable's name but
 never the value, and counts it as no mark.
@@ -1227,7 +1216,7 @@ External Claude Code routing requires the exact `claude` executable to report
 semantic version `2.1.247`. Amplihack probes it before checkout, auto-mode
 staging, launch setup, session tracking, or Docker operations and rejects
 missing executables, failed probes, malformed or unknown output, prereleases,
-and all other versions. The probe will receive neither
+and all other versions. The probe receives neither
 `AMPLIHACK_LITELLM_API_KEY` nor direct provider credentials.
 
 The Docker launcher rejects loopback gateway endpoints so normal container
@@ -1321,7 +1310,7 @@ each ends when a login has room or the login changes. `false` or `0` turns the
 wait off, and a limit is then passed up at once as `skipped reason=disabled`.
 It is the only usage-limit wait setting: no variable sets how long a wait
 lasts ([AMPLIHACK_USAGE_LIMIT_MAX_WAIT_SECS](#amplihack_usage_limit_max_wait_secs)
-is no longer read). Overrides the config files; empty means unset; an invalid
+is not read). Overrides the config files; empty means unset; an invalid
 value prints one warning and is ignored. See the
 [usage-limit wait reference](./profile-command.md#usage-limit-wait).
 
@@ -1354,8 +1343,8 @@ AMPLIHACK_OVERFLOW_HARNESSES=off amplihack recipe run default-workflow -c task_d
 
 ### AMPLIHACK_USAGE_LIMIT_MAX_WAIT_SECS
 
-**Status:** no longer read
-**Config key:** none; `recipe.usage_limit_max_wait_secs` has been removed and is reported as an `unknown key`
+**Status:** not read
+**Config key:** none; `recipe.usage_limit_max_wait_secs` is not a key and is reported as an `unknown key`
 
 A usage-limit wait has no length setting: a wait for a stated reset ends at
 that reset, and one whose limit stated no usable reset ends when a login has
@@ -1449,7 +1438,7 @@ Standard Unix home directory. Used to resolve `~/.amplihack`, `~/.npm-global`, a
 ### AMPLIHACK_DEFAULT_MODEL
 
 **Type:** string
-**Default:** `claude-opus-5-6[1m]` (a concrete model id, not an alias; issue #1421). An empty or whitespace-only value passes no `--model`.
+**Default:** `claude-opus-5-6[1m]` (a concrete model id, not an alias). An empty or whitespace-only value passes no `--model`.
 **Used by:** `configured_default_model()` in `commands/launch/command.rs`
 
 Sets the `--model` amplihack passes to Claude-compatible tools: `claude`,
@@ -1460,7 +1449,7 @@ A set, non-blank value also replaces the model a tier maps to on the `claude`
 column, on a launch that is not a recipe agent step; see rank 3 in
 [Model Tiers: Precedence](./model-tiers.md#precedence). A recipe agent step,
 which is a launch with `AMPLIHACK_RECIPE_RUN_ID` set as the recipe runner sets
-it, does not read this variable at all (issue #2804): a value exported in the
+it, does not read this variable at all: a value exported in the
 shell that started `amplihack recipe run` leaves every step on its tier's model,
 and a step with no tier gets `--model claude-opus-5-6[1m]`. To pin one model for
 every step of a run, set `AMPLIHACK_FORCE_MODEL` or `model.force`.
@@ -1481,9 +1470,9 @@ is set, this variable is not read: the model is the required
 gateway routes on the exact name.
 
 **Why the default is a concrete id:** an alias such as `opus[1m]` is resolved by
-the tool, and amplihack does not control the tool's version. On one install that
-alias resolved to the retired `claude-opus-4-1-20250805`, and every agent step
-failed with a 404 naming a model the user had never chosen. A concrete id either
+the tool, and amplihack does not control the tool's version. A tool version can
+resolve an alias to a retired model, and then every agent step fails with a 404
+naming a model the user never chose. A concrete id either
 works or fails naming the exact string amplihack sent.
 
 ```sh
@@ -1521,9 +1510,8 @@ GitHub Copilot CLI writes Claude model ids with a dot (`claude-opus-5.5`).
 Claude model ids use hyphens (`claude-opus-5-5`; see Anthropic's
 [models overview](https://docs.anthropic.com/en/docs/about-claude/models/overview)),
 and the variable is only read for Claude-compatible launches. So amplihack
-rewrites a dotted Claude id before passing it. Issue #1527 records what Claude
-Code did with the dotted form when it was reported; this page does not repeat
-it, because it depends on the Claude Code version.
+rewrites a dotted Claude id before passing it. What Claude Code does with the
+dotted form depends on its version.
 
 ```sh
 AMPLIHACK_DEFAULT_MODEL='claude-opus-5.5[1m]' amplihack claude
@@ -1579,8 +1567,8 @@ when dotted.
 
 When an explicit value is a dotted Claude id of the form described above,
 amplihack forwards it unchanged and prints one warning to stderr naming the
-hyphenated spelling. The launched tool may not report the problem itself
-(issue #1527), so without this line the launch could give no sign of it:
+hyphenated spelling. The launched tool may not report the problem itself,
+so without this line the launch could give no sign of it:
 
 ```text
 amplihack: warning: passing `--model claude-opus-5.5` to `claude` as typed, but Claude model ids use hyphens, not dots. Use `--model claude-opus-5-5`.
@@ -1679,7 +1667,7 @@ AMPLIHACK_ENABLE_BLARIFY=1 AMPLIHACK_BLARIFY_MODE=sync amplihack claude
 AMPLIHACK_ENABLE_BLARIFY=1 AMPLIHACK_BLARIFY_MODE=background amplihack claude --print 'summarize src'
 ```
 
-**Why it exists:** Python session-start integration already used a `skip` / `sync` / `background` contract. Reintroducing the same lifecycle knob in Rust lets automated and non-interactive launches opt into indexing policy without waiting on a TTY prompt.
+**Why it exists:** It lets automated and non-interactive launches choose an indexing policy without waiting on a TTY prompt.
 
 ---
 
@@ -1706,8 +1694,7 @@ checks and has no effect on bootstrap prompts or interactive behaviour. Unlike
 the subprocess-safe skip signals (`CI`, `AMPLIHACK_NONINTERACTIVE`,
 `--subprocess-safe`, non-TTY stdin), this variable
 **does not** emit the `amplihack: skipping update check (subprocess-safe / no
-TTY)` skip-line on stderr — the suppression is silent. Use this when you want
-the pre-#625 silent-skip experience.
+TTY)` skip-line on stderr: the suppression is silent.
 
 ```sh
 # Add to shell profile for a permanent per-user opt-out
@@ -1736,9 +1723,9 @@ Suppresses both update-check paths (pre-launch npm tool notice and startup
 self-update prompt) without enabling full non-interactive mode. This is useful
 for automation that compares command output against a known baseline, where
 update-banner stderr output would create spurious differences. Suppression is
-**silent** — the `amplihack: skipping update check (subprocess-safe / no
-TTY)` skip-line introduced by issue [#625](https://github.com/rysweet/amplihack-rs/issues/625)
-is **not** emitted, preserving byte-identical stderr against pre-#625 baselines.
+**silent**: the `amplihack: skipping update check (subprocess-safe / no
+TTY)` skip-line is **not** emitted, so it cannot make stderr differ from the
+baseline.
 
 ```sh
 AMPLIHACK_PARITY_TEST=1 amplihack claude --print 'run tests'
@@ -1826,7 +1813,7 @@ amplihack: AMPLIHACK_SKIP_AUTO_INSTALL set; skipping re-stage (stamp=<old> curre
 ```
 
 `stamp` is `<missing>` when there is no stamp file. `installed_bundle` is
-`"compatible"`, or the reason the installed bundle failed the #1271 check.
+`"compatible"`, or the reason the installed bundle failed the compatibility check.
 
 This makes the "stale assets, intentionally" state visible in CI logs.
 A matching stamp with a compatible bundle produces no output.
@@ -1842,7 +1829,7 @@ test that pins it, are in
 
 **What it does not do:**
 
-- Does not affect the existing `update::post_install` hook fired by
+- Does not affect the `update::post_install` hook fired by
   `amplihack update`.
 - Does not propagate into child tool processes (`claude`, `copilot`, etc.) —
   inherited only because it is a normal env var, not because `amplihack`
@@ -2113,11 +2100,11 @@ per-session default is in effect. Setting this alone does **not** enable sharing
 - [AMPLIHACK_* Environment Variable Audit](./amplihack-env-vars.md) — Every `AMPLIHACK_*` name classified, with its config key
 - [Agent Binary Routing](../concepts/agent-binary-routing.md) — Why `AMPLIHACK_AGENT_BINARY` exists and how recipe runner uses it
 - [Run amplihack in Non-interactive Mode](../howto/run-in-noninteractive-mode.md) — CI and pipe usage guide
-- [Bootstrap Parity](../concepts/bootstrap-parity.md) — How the Rust CLI matches the Python launcher's environment contract
+- [Bootstrap Parity](../concepts/bootstrap-parity.md): what `amplihack install` sets up
 - [Memory Backend Reference](./memory-backend.md) — `AMPLIHACK_MEMORY_BACKEND` values, storage paths, schema, and security
 - [Signal Channel](../signal-channel.md) — Full reference for the Signal channel, including the per-session-default group strategy and the opt-in rolling-group variables
 - [Recipe Runner Logging](./recipe-runner-logging.md) — Progress, heartbeat, snippet, and JSONL configuration
 - [amplihack install](./install-command.md) — Variables read during installation
 - [XPIA Configuration Reference](./xpia-configuration.md) — `XPIA_ENABLED` (off by default) and the other `XPIA_*` variables read by the `pre-tool-use` hook
-- [Startup Self-Update Prompt — Subprocess-Safe Skip](../features/startup-update-prompt-subprocess-safe.md) — How `CI`, `AMPLIHACK_NONINTERACTIVE`, `--subprocess-safe`, and non-TTY stdin each suppress the `Update now? [y/N] (5s timeout):` prompt, and why `AMPLIHACK_AGENT_BINARY` does not (#1525)
+- [Startup Self-Update Prompt — Subprocess-Safe Skip](../features/startup-update-prompt-subprocess-safe.md) — How `CI`, `AMPLIHACK_NONINTERACTIVE`, `--subprocess-safe`, and non-TTY stdin each suppress the `Update now? [y/N] (5s timeout):` prompt, and why `AMPLIHACK_AGENT_BINARY` does not
 - [Manage Tool Update Notifications](../howto/manage-tool-update-checks.md) — npm pre-launch tool update notice (separate code path)

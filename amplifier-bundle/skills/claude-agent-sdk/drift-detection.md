@@ -16,7 +16,7 @@ The Agent SDK skill maintains accuracy by detecting when source documentation ch
 
 - Content hashing (SHA-256) of source URLs
 - Version tracking in `.metadata/versions.json`
-- Automated checking via `scripts/manual drift check`
+- Optional automation using the example below
 - Manual update workflow when drift detected
 
 ### Update Frequency
@@ -71,9 +71,11 @@ def generate_content_hash(url: str) -> str:
 
 ## Detection Implementation
 
-### manual drift check Script
+### Example script
 
-Location: `~/.amplihack/.claude/skills/claude-agent-sdk/scripts/manual drift check`
+For automation, save the example as `scripts/drift` under the skill directory.
+Create `.metadata/versions.json` with a `sources` array of URL records in the
+format above. The bundle ships neither file.
 
 **Core Functionality:**
 
@@ -271,28 +273,13 @@ if __name__ == "__main__":
 
 ### Usage Examples
 
-**Check for drift:**
+Compare sources and metadata manually or run the example from the skill directory.
 
 ```bash
-Compare the tracked source URLs and metadata manually
-```
-
-**Check and update metadata:**
-
-```bash
-Compare the tracked source URLs and metadata manually
-```
-
-**JSON output for automation:**
-
-```bash
-Compare the tracked source URLs and metadata manually
-```
-
-**Custom metadata location:**
-
-```bash
-Compare the tracked source URLs and metadata manually/path/to/versions.json
+python scripts/drift                         # Check for drift
+python scripts/drift --update                # Refresh metadata
+python scripts/drift --json                  # JSON for automation
+python scripts/drift --metadata /path/to/versions.json
 ```
 
 ## Update Workflow
@@ -305,7 +292,7 @@ When drift is detected, follow this systematic workflow:
 
 ```bash
 cd .claude/skills/claude-agent-sdk
-Compare the tracked source URLs and metadata manually
+python scripts/drift
 ```
 
 Review which sources have changed and assess impact.
@@ -356,7 +343,7 @@ python -m doctest examples.md
 
 ```bash
 # Update metadata with new hashes
-Compare the tracked source URLs and metadata manually
+python scripts/drift --update
 
 # Update version number in SKILL.md frontmatter
 # Increment patch for minor changes (1.0.0 -> 1.0.1)
@@ -536,36 +523,4 @@ def validate_code_examples(file_path: Path) -> bool:
 
 ### Version History
 
-Maintain changelog of skill updates:
-
-```markdown
-## Version History
-
-### 1.0.0 (2025-11-15)
-
-- Initial skill creation
-- Comprehensive coverage of 5 source URLs
-- Drift detection mechanism implemented
-
-### 1.0.1 (Future)
-
-- Minor doc updates
-- Bug fixes in examples
-- Performance improvements
-
-### 1.1.0 (Future)
-
-- New Agent SDK features added
-- Additional patterns
-- Extended examples
-```
-
-### Future Enhancements
-
-**Planned Improvements:**
-
-1. Automated weekly drift detection via CI/CD
-2. Smart diff analysis (show exactly what changed)
-3. Automated partial updates for minor drifts
-4. Integration with Anthropic SDK changelog
-5. Community contribution process for patterns
+Maintain a changelog of skill updates. For each release, record the version, date, source changes, fixes, new patterns and examples.

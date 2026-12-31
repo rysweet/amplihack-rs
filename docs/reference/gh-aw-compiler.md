@@ -1,137 +1,102 @@
 # GhAwCompiler Reference
 
-`GhAwCompiler` is a Python compiler frontend for validating
-`.github/workflows/*.md` frontmatter files used by the GitHub Actions Workflow
-(`gh-aw`) system. It replaces direct `yaml.safe_load()` parsing with a
-structure-aware compiler that produces accurate, actionable diagnostics.
+`GhAwCompiler` in the `amplihack-workflows` crate validates the frontmatter of
+`.github/workflows/*.md` files used by the GitHub Actions Workflow (`gh-aw`)
+system.
 
 ## Import
 
 ```rust
-// use amplihack_workflows:: GhAwCompiler, Diagnostic, compile_workflow
+use amplihack_workflows::{Diagnostic, GhAwCompiler, Severity, compile_workflow};
 ```
 
 ## Quick Start
 
 ```rust
-// use amplihack_workflows:: compile_workflow
+let content = std::fs::read_to_string(".github/workflows/issue-classifier.md")?;
 
-with open(".github/workflows/issue-classifier.md") as f:
-    content = f.read()
-
-diagnostics = compile_workflow(content, filename="issue-classifier.md")
-
-for d in diagnostics:
-    print(f"[{d.severity.upper()}] {d.filename}:{d.line}:{d.col}: {d.message}")
+for d in compile_workflow(&content, "issue-classifier.md") {
+    println!("{}", d.format("issue-classifier.md"));
+}
 ```
 
 ## `compile_workflow()`
 
 ```rust
-def compile_workflow(content: str, filename: str = "<input>") -> list[Diagnostic]
+pub fn compile_workflow(content: &str, filename: &str) -> Vec<Diagnostic>
 ```
 
-Compiles a workflow file and returns a list of `Diagnostic` objects.
-
-**Parameters**:
-
-| Parameter  | Type  | Description                                             |
-| ---------- | ----- | ------------------------------------------------------- |
-| `content`  | `str` | Full text of the `.md` workflow file                    |
-| `filename` | `str` | Filename for diagnostic messages (default: `"<input>"`) |
-
-**Returns**: `list[Diagnostic]` — may be empty (no errors).
+Returns the diagnostics for one workflow file. The list is empty when there is
+nothing to report. `filename` does not affect the result; pass it to
+`Diagnostic::format` to have it printed.
 
 ## `Diagnostic`
 
 ```rust
-@dataclass
-class Diagnostic:
-    severity: str      # "error" or "warning"
-    message: str
-    filename: str
-    line: int          # 1-based line number
-    col: int           # 1-based column number
+pub struct Diagnostic {
+    pub severity: Severity, // Error or Warning
+    pub message: String,
+    pub line: Option<usize>,
+    pub col: Option<usize>,
+}
 ```
 
 ## `GhAwCompiler`
 
 ```rust
-compiler = GhAwCompiler()
-diagnostics = compiler.compile(content, filename="my-workflow.md")
+let diagnostics = GhAwCompiler.compile(&content, "my-workflow.md");
 ```
 
-Equivalent to `compile_workflow()` but useful when you want a persistent
-compiler instance (e.g. to compile many files in a loop without re-importing).
+Equivalent to `compile_workflow()`. The type holds no state.
 
 ## Diagnostic Rules
 
-### P0 — YAML `on` key preservation
+### Frontmatter
 
-PyYAML's `safe_load` coerces the `on:` key to Python `True` (YAML 1.1 "Norway
-problem"), producing false-positive "Missing required field 'on'" and
-"Unrecognised field 'True'" errors.
+The file must start with a `---` block holding a YAML map. A missing block or
+invalid YAML is an error, and no further checks run. The `on:` key is read as
+the string `"on"`.
 
-`GhAwCompiler` uses `yaml.compose()` to access raw `key_node.value`, preserving
-`"on"` as a string. `safe_load()` is never called on frontmatter keys.
+### Line and column numbers
 
-### P1 — Line and column numbers
-
-Every diagnostic includes the source position from the YAML compose node tree:
+Positions are those of the frontmatter block, not of the offending key: line 2,
+column 1. Invalid YAML has no column, and a missing block is reported at line 1.
 
 ```
-[ERROR] my-workflow.md:5:1: Unrecognised frontmatter field 'stirct' ...
+[ERROR] my-workflow.md:2:1: Unrecognised frontmatter field 'stirct' (possible typo). Did you mean: 'strict'?
 ```
 
-### P1 — Typo escalation to error
+### Unknown fields
 
-When an unrecognised field name has a Levenshtein distance ≤ 2 from a known
-field, severity is escalated from `"warning"` to `"error"`. This prevents
-security-relevant fields (like `strict`) from being silently ignored when
-misspelled.
+A field whose Levenshtein distance from a known field is 2 or less is an error,
+so that a misspelt security-relevant field such as `strict` is not silently
+ignored. Any other unknown field is a warning. The message suggests up to three
+known fields within a distance of 3.
 
-Example: `stirct` (distance 2 from `strict`) → `[ERROR]` not `[WARN]`.
+### Required fields and types
 
-### P2 — Top-3 fuzzy suggestions
-
-`difflib.get_close_matches(n=3, cutoff=0.5)` produces at most three ranked
-candidates instead of dumping all 17 valid field names:
-
-```
-Did you mean: 'strict'?
-```
-
-### P2 — Valid-values guidance in required-field errors
-
-When a required field is missing, the error message includes format examples:
-
-```
-[ERROR] Missing required field 'engine'. Valid values: claude, bash, node, python.
-        Example: engine: claude
-```
+A missing required field is an error, with a valid-format example. A
+`timeout-minutes` value that is not a number is an error. The other fields'
+values are not checked.
 
 ## Valid Frontmatter Fields
 
-| Field             | Required | Type        | Description                                          |
-| ----------------- | -------- | ----------- | ---------------------------------------------------- |
-| `name`            | Yes      | string      | Workflow display name                                |
-| `on`              | Yes      | trigger map | GitHub Actions trigger configuration                 |
-| `engine`          | Yes      | string      | Execution engine: `claude`, `bash`, `node`, `python` |
-| `description`     | No       | string      | Human-readable description                           |
-| `timeout-minutes` | No       | integer     | Maximum runtime in minutes                           |
-| `strict`          | No       | boolean     | Enable strict validation mode                        |
-| `jobs`            | No       | map         | Job definitions                                      |
-| `permissions`     | No       | map         | GitHub token permissions                             |
-| `if`              | No       | expression  | Conditional execution                                |
-| `imports`         | No       | list        | File imports                                         |
-| `outputs`         | No       | map         | Workflow outputs                                     |
-| `safe-outputs`    | No       | boolean     | Enable safe outputs mode                             |
-| `skip-if-match`   | No       | expression  | Skip condition                                       |
-| `bash`            | No       | string      | Inline bash command                                  |
-| `tools`           | No       | list        | Tool configurations                                  |
-| `tracker-id`      | No       | string      | External issue tracker reference                     |
+| Field             | Required | Description                        |
+| ----------------- | -------- | ---------------------------------- |
+| `name`            | Yes      | Workflow display name              |
+| `on`              | Yes      | GitHub Actions trigger map         |
+| `engine`          | No       | Execution engine                   |
+| `description`     | No       | Human-readable description         |
+| `timeout-minutes` | No       | Maximum runtime in minutes         |
+| `strict`          | No       | Enable strict validation mode      |
+| `permissions`     | No       | GitHub token permissions           |
+| `concurrency`     | No       | GitHub Actions concurrency setting |
+| `imports`         | No       | File imports                       |
+| `safe-outputs`    | No       | Safe outputs configuration         |
+| `skip-if-match`   | No       | Skip condition                     |
+| `tools`           | No       | Tool configurations                |
+| `tracker-id`      | No       | External issue tracker reference   |
 
 ## See Also
 
 - [Workflow-to-Skills Migration Guide](../WORKFLOW_TO_SKILLS_MIGRATION.md)
-- The compiler checks frontmatter and reports field errors with source locations.

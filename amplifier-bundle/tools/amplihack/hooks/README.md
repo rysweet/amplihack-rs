@@ -1,10 +1,7 @@
 # amplihack hook subcommands (native Rust)
 
-The path-based Python shims that previously lived in this directory have
-been deleted (issue #522). Every hook event is now served directly by
-subcommands of the native `amplihack-hooks` binary, which is the single
-source of truth for hook behavior on every supported host (Claude Code,
-Amplifier, Copilot).
+The native `amplihack-hooks` binary handles hook events for Claude Code,
+Amplifier and Copilot.
 
 ## Wiring `settings.json`
 
@@ -40,10 +37,8 @@ filesystem path:
 }
 ```
 
-`session-end` and `session-stop` are clap aliases for `stop` — both
-dispatch to the same `StopHook` so callers wired to the legacy
-`SessionEnd` / `SessionStop` event names keep working without an
-additional native handler.
+`session-end`, `session-stop` and `session-stop-event` run `SessionStopHook`
+for whole-session teardown. Use `stop` for the end of an agent turn.
 
 `amplihack install` rewrites any stale `settings.json` that still
 references `~/.claude/tools/amplihack/hooks/<name>.py` to the equivalent
@@ -62,33 +57,24 @@ exits 0; it does not log, echo, or persist the payload.
 amplihack-hooks precommit-prefs < /dev/null
 ```
 
-If a future native subcommand is added to perform real pre-commit work,
-the dispatcher's `precommit-prefs` arm becomes a one-line forward.
-
 ## API
 
 The Rust crate exposes hook entry points behind module paths under
 `amplihack_hooks::*`:
 
-- `amplihack_hooks::stop::StopHook::process` — Stop / SessionEnd / SessionStop
+- `amplihack_hooks::stop::StopHook::process` — Stop
+- `amplihack_hooks::session_stop::SessionStopHook::process` — SessionEnd / SessionStop
 - `amplihack_hooks::post_tool_use::PostToolUseHook::process` — PostToolUse
 - `amplihack_hooks::user_prompt::UserPromptSubmitHook::process` — UserPromptSubmit
 - `amplihack_hooks::precommit_prefs::run` — pre-commit no-op drain
 
-## Removed files
+## Migrating path-based settings
 
-The following shims were removed in issue #522 (each is replaced by the
-named subcommand of `amplihack-hooks`):
-
-| Removed file              | Native replacement                  |
+| Legacy command file       | Native command                      |
 | ------------------------- | ----------------------------------- |
-| `_shim.py`                | (internal helper — no longer used)  |
 | `stop.py`                 | `amplihack-hooks stop`              |
 | `post_tool_use.py`        | `amplihack-hooks post-tool-use`     |
 | `user_prompt_submit.py`   | `amplihack-hooks user-prompt-submit`|
 | `session_end.py`          | `amplihack-hooks session-end`       |
 | `session_stop.py`         | `amplihack-hooks session-stop`      |
 | `session_start.py`        | `amplihack-hooks session-start`     |
-
-All Python hooks have been removed. Every hook event is served by a native
-`amplihack-hooks` subcommand.

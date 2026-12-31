@@ -240,7 +240,6 @@ cargo test --package amplihack-memory -- doc_graph
 
 ## Related Documentation
 
-- [Doc Graph Quick Reference](../reference/doc-graph-quick-reference.md) — one-page cheat sheet
 - External documents must be available locally before indexing.
 - [Agent Memory Architecture](agent-memory-architecture.md) — overall memory system
 - [Blarify Integration](blarify-integration.md) — code graph integration

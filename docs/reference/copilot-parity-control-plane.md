@@ -1,7 +1,6 @@
 ---
 title: "Copilot Parity Control Plane Reference"
 description: "Reference for the Copilot launcher wrapper contract, XPIA precedence, Rust runner discovery, and nested Copilot normalization."
-last_updated: 2026-04-02
 review_schedule: as-needed
 owner: amplihack
 doc_type: reference
@@ -22,7 +21,7 @@ The Copilot parity control plane gives GitHub Copilot CLI the same staged amplih
 | Nested Copilot compatibility layer | `crates/amplihack-cli/src/commands/recipe/`     | Merges prompt fragments and injects permissive defaults only when explicit Copilot permission flags are absent       |
 | Smart-orchestrator classify step   | `amplifier-bundle/recipes/smart-orchestrator.yaml` | Case-switches on `AMPLIHACK_AGENT_BINARY` to omit Claude-only flags for Copilot/codex binaries                       |
 | Canonical XPIA hook                | `.claude/tools/xpia/hooks/pre_tool_use.py`         | Fail-closed Bash policy evaluation backed by `xpia-defend`                                                           |
-| XPIA compatibility shim            | `.claude/tools/xpia/hooks/pre_tool_use_rust.py`    | Delegates to `pre_tool_use.py` so both historical entrypoints behave identically                                     |
+| XPIA compatibility shim            | `.claude/tools/xpia/hooks/pre_tool_use_rust.py`    | Delegates to `pre_tool_use.py` so both entrypoints behave identically                                     |
 | Generated wrapper                  | `.github/hooks/pre-tool-use`                       | Emits the single Copilot-facing permission payload after evaluating amplihack and XPIA outputs                       |
 
 ## Generated Copilot Hook Wrappers

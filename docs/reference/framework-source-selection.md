@@ -1,7 +1,6 @@
 ---
 title: Framework source selection reference
 description: Which source amplihack install, update and self-heal stage the framework bundle from, how versions are compared, and which checks and modes staging applies.
-last_updated: 2026-11-18
 review_schedule: as-needed
 owner: amplihack-maintainers
 doc_type: reference
@@ -129,9 +128,8 @@ tree.
 
 The git fetch downloads the tag's commit and its directory listings, but no
 file contents. The checkout then writes only the paths the install reads, and
-git downloads the contents of those files from the same URL. For a recent
-release this is about 4 MB, against about 18 MB for the whole repository. The
-tarball route downloads the whole repository, about 18 MB compressed.
+git downloads the contents of those files from the same URL. This is much
+less than the whole repository, which the tarball route downloads in full.
 
 The sparse-checkout patterns are anchored at the root of the tree:
 `/amplifier-bundle/`, `/Cargo.toml` and `/docs/claude/commands/amplihack/`.
@@ -191,7 +189,7 @@ Exceeding a limit counts as a failed fetch and leaves the bundle unchanged.
 6. Run the compatibility check on the staged copy.
 7. Swap the staged copy into place as `amplifier-bundle`.
 
-Auto-drive uses [independent trusted bundle selection](#auto-drive-launch-bundle); installation requires no merge gate or shim.
+Auto-drive uses [independent trusted bundle selection](#auto-drive-launch-bundle).
 
 If any step after the first fails, the staging directory is deleted, the
 installed bundle stays as it was and the stamp doesn't advance. A symlink at the
@@ -202,11 +200,10 @@ including the install child that `amplihack update` starts, chooses its
 source and runs any release tag fetch before it takes the lock. Self-heal and
 the launch bootstrap's re-stage take the lock first, so their fetch runs
 under it, and other installs and launches that need the lock can wait up to
-the 60-second limit above
-([#2798](https://github.com/rysweet/amplihack-rs/issues/2798)). Once they hold
+the 60-second limit above. Once they hold
 the lock, they also re-read the stamp and check again whether a re-stage is
 needed, so a launch that waited for another install stages nothing if that
-install has already done the work (#1582).
+install has already done the work.
 
 ## Fetch backoff
 
@@ -256,10 +253,8 @@ The error lists up to 20 paths per category and the total for each category.
 Control characters in paths are escaped.
 
 This check shows that staging matches its source. It is not a check against a
-manifest published with the release: there is no such manifest yet, so a
-same-version source with local edits passes. Issue #1955 item 4 asked for a
-check against the release's manifest; what ships is the narrower
-copy-against-source check, and the release manifest is a follow-up. See [Known limits](#known-limits).
+manifest published with the release: there is no such manifest, so a
+same-version source with local edits passes. See [Known limits](#known-limits).
 
 ## Auto-drive launch bundle
 
@@ -268,12 +263,10 @@ loop-health evaluator, and helpers to a launch-selected bundle for the
 invocation. It does not select instructions from the PR worktree. That binding
 survives child context changes, shared consumers, and light-to-full escalation.
 
-Installation and compatibility checks do not require
-`autodrive_merge_gate.sh`, `gh-merge-guard` shim, gate-resolved `gh`, or
-gate-specific `BASH_ENV`. Launch cleanup removes only exact recognized retired
-environment entries and paths, preserving unrelated shell configuration
-without sourcing stale guard files. Unrelated `MergeGate` ownership
-coordination remains separate.
+Launch cleanup removes only the exact `gh-merge-guard` and
+`autodrive_merge_gate.sh` environment entries and paths that it recognises. It
+preserves unrelated shell configuration and does not source guard files.
+`MergeGate` ownership coordination is separate.
 
 Necessary filesystem and record operations use portable Rust handling.
 Agents choose available platform interfaces; helpers do not contact the
@@ -402,8 +395,6 @@ error: the staged bundle does not match its source /home/alice/src/amplihack-rs 
   changed: recipes/autodrive-merge-round.yaml
 ```
 
-Install never prints `Bundled framework source not found`.
-
 ## Known limits
 
 **Version checks**
@@ -419,8 +410,7 @@ Install never prints `Bundled framework source not found`.
 - **Same-version checkouts:** a checkout with uncommitted or post-tag changes
   passes. The manifest compares staging with its source, not with the tag or a
   manifest published with the release, so it proves a faithful copy and nothing
-  about the content. A release-published manifest is a follow-up to #1955. The
-  output names the source so you can see this.
+  about the content. The output names the source so you can see this.
 - **Self-declared versions:** the gate checks what a source says about itself.
   It doesn't prove where the source came from.
 - **Current directory during self-heal:** self-heal can stage from a
@@ -436,10 +426,10 @@ Install never prints `Bundled framework source not found`.
   Its version is checked, and its copy is checked against itself.
 - **Git route limits:** the git route is limited by time only. The size and
   entry limits apply to the tarball route.
-- On a slow connection, the git route needs about 22 KB/s to finish inside the
-  180-second limit of an explicit `install` or `update`, and about 66 KB/s
-  inside the 60-second limit of self-heal and the launch bootstrap. The tarball
-  route needs about 98 KB/s inside 180 seconds.
+- On a slow connection, a fetch can fail to finish inside its time limit. The
+  limit is shorter for self-heal and the launch bootstrap than for an explicit
+  `install` or `update`, and the tarball route has more to download than the
+  git route.
 - **Hung networks:** a hung network can add up to 60 seconds to a launch. The
   [fetch backoff](#fetch-backoff) limits this to one launch per 10 minutes: the
   launches queued behind a failed fetch skip it. A launch that starts after the
@@ -518,13 +508,13 @@ that match the production checks one for one:
 |---|---|---|
 | `exists(path)` | `.git`, as a directory or a worktree's `.git` file | `Path::exists` |
 | `is_dir(path)` | `amplifier-bundle`, `.claude` | `Path::is_dir` |
-| `regular_file_head(path, limit)` | `Cargo.toml` | `symlink_metadata().is_file()`, then open, then read at most `limit` (64 KiB) bytes (SEC-11). Anything that is not a regular file gives `None`. |
+| `regular_file_head(path, limit)` | `Cargo.toml` | `symlink_metadata().is_file()`, then open, then read at most `limit` (64 KiB) bytes, so a large file is not read whole. Anything that is not a regular file gives `None`. |
 
 `is_repository_root`, `has_bundle` and `looks_like_amplihack_source_in`,
-each taking the view and a directory, run the existing checks, in the
-existing order, against any view. Production passes `RealFs`, so install
-behaviour is unchanged: the #1275 bound, the #341 ordering and the
-`NotAmplihackSource` and `OutsideStartingRepository` notes are the same.
+each taking the view and a directory, run the source checks in order against
+any view. Production passes `RealFs`. The walk stops at the repository root,
+the current checkout outranks the compile-time workspace, and rejections are
+reported as `NotAmplihackSource` or `OutsideStartingRepository`.
 
 The walk-up unit tests build a `Layout` instead: a map from path to `Dir`,
 `File(bytes)` or `Other` (for example a FIFO). A `Layout` implies no parent
@@ -537,15 +527,15 @@ nothing.
 
 | Test | Checks |
 |---|---|
-| `walk_up_finds_the_checkout_that_contains_the_current_directory` | The checkout above the current directory is found (#341). |
-| `a_bundle_in_an_ancestor_outside_the_repository_is_refused_and_reported` | The walk stops at the repository root and reports `OutsideStartingRepository` (#1275). |
+| `walk_up_finds_the_checkout_that_contains_the_current_directory` | The checkout above the current directory is found. |
+| `a_bundle_in_an_ancestor_outside_the_repository_is_refused_and_reported` | The walk stops at the repository root and reports `OutsideStartingRepository`. |
 | `without_an_enclosing_repository_only_the_starting_directory_is_considered` | With no `.git` marker, only the starting directory is a candidate. |
 | `a_directory_that_merely_carries_a_bundle_is_not_an_install_source` | A bundle alone is refused; a workspace `Cargo.toml` is accepted; an `Other` entry named `Cargo.toml` is refused. |
 | `a_git_file_marks_a_worktree_root` | A `.git` file marks a worktree root, not only a `.git` directory. |
 | `the_executable_walk_up_stays_inside_its_own_checkout` | The executable walk-up is bounded by its own checkout. |
-| `the_current_checkout_outranks_the_compile_time_workspace` | The #341 ordering, through `resolve_with_fs`. |
+| `the_current_checkout_outranks_the_compile_time_workspace` | The current checkout comes first, through `resolve_with_fs`. |
 | `the_walk_scope_ends_at_the_first_repository_marker` | The walk-up scope runs from the starting directory to the first repository marker; with no marker it is the starting directory alone. |
-| `the_source_check_is_asked_only_of_a_directory_with_a_bundle` | The walk is lazy (SR-7): the `.claude` and `Cargo.toml` checks run only where a bundle is, and an accepted walk asks nothing above its repository. |
+| `the_source_check_is_asked_only_of_a_directory_with_a_bundle` | The walk is lazy: the `.claude` and `Cargo.toml` checks run only where a bundle is, and an accepted walk asks nothing above its repository. |
 | `regular_file_head_stops_at_the_limit` | `RealFs` reads no more than `limit` bytes. |
 
 The predicate tests cover each marker: a `.git` file or directory, a

@@ -1,18 +1,15 @@
 ---
 title: Keep Tests out of the Real Profile Root
 type: howto
-updated: 2026-11-08
-related: issue #1699, issue #1661, issue #1690, issue #2014
 ---
 
 # Keep Tests out of the Real Profile Root
 
 `amplihack install` refreshes the hooks in every profile's `settings.json`
-under the profile root (issue #1661). Before #1699, a test install with a
-temp `HOME` could inherit a real `AMPLIHACK_CLAUDE_PROFILE_ROOT` and rewrite
-every real profile so that its hooks pointed at
-`/tmp/.tmpXXXX/home/.local/bin/amplihack-hooks`, a binary deleted when the
-test ended.
+under the profile root. A test install with a temp `HOME` that inherits a real
+`AMPLIHACK_CLAUDE_PROFILE_ROOT` would rewrite every real profile so that its
+hooks point at `/tmp/.tmpXXXX/home/.local/bin/amplihack-hooks`, a binary
+deleted when the test ends.
 
 This guide is for contributors who write tests. It describes the three
 controls that keep a test run away from the real profile root, how to write
@@ -33,7 +30,7 @@ a test that exercises the refresh, and what to do when the guard fails.
 |---------|-------|--------------|
 | Refusal | `refresh_profile_settings` in `crates/amplihack-cli/src/commands/profile/settings_refresh.rs` | Refuses the refresh when the hooks binary is missing; when `HOME` is not the account's passwd home and the profile root is outside `HOME`, wherever the binary lies; and when the binary is under a temp directory, unless the profile root is under `HOME` and itself under a temp directory. See [the profile reference](../reference/profile-command.md#seeding). |
 | Isolation | `tests/support/isolated_amplihack.rs` | `isolated(..)` clears the environment and also calls `.env_remove(PROFILE_ROOT_ENV)`, so no child inherits `AMPLIHACK_CLAUDE_PROFILE_ROOT`. |
-| Guard | `crates/amplihack-cli/tests/issue_1699_real_root_guard.rs` | Hashes the real profiles' `settings.json` files before `main` on Linux (when the guard test runs on other Unix systems) and again when the test process exits. It fails the run on any change, with two exceptions printed as a warning: a `settings.json` whose hooks path lies under another process's temp directory, and one naming only a real home's installed `amplihack-hooks` that was replaced during the run (another session's `amplihack install`). |
+| Guard | `crates/amplihack-cli/tests/issue_1699_real_root_guard.rs` | Hashes the real profiles' `settings.json` files and `.auto-switch.d/rotate/root` before `main` on Linux (when the guard test runs on other Unix systems) and again when the test process exits. It fails the run on a change that carries a mark of this run, and prints any other change as a warning. |
 
 The refusal is the only one that protects users. It is enforced in
 `refresh_profile_settings`, the single production entry point; `refresh_in`
@@ -112,8 +109,8 @@ The multitask launchers write `export` lines for
 `AMPLIHACK_CLAUDE_PROFILE` and `AMPLIHACK_CLAUDE_PROFILE_ROOT` into
 `run.sh`. A test that calls `write_recipe_launcher` or
 `write_classic_launcher` reads both variables from the process, and fails
-whenever another test has set the root to a value that is not valid UTF-8
-(issue #2014). Call the `_with` variants and pass the environment instead:
+whenever another test has set the root to a value that is not valid UTF-8. Call the `_with` variants and pass the environment
+instead:
 
 ```rust
 use super::command_builder_tests::{keep, no_env};
@@ -131,83 +128,53 @@ and `keep` are `pub(super)`. Do not widen `getter` to import it elsewhere.
 Do not set the variables in the process for these tests. The two-argument
 launchers are tested only by `issue_2014_launcher_env.rs`, under `with_env`.
 
-See [Bug Fix #2014](../bugfixes/bugfix-2014-multitask-launcher-env-race.md)
+See
+[the multitask launcher environment race](../bugfixes/bugfix-2014-multitask-launcher-env-race.md)
 for the seam and the regression tests.
 
 ## When the real-root guard fails
 
-Issue #1699 asks that a test run which changes any file under the real
-profile root fails, and the guard keeps that rule. It makes two exceptions,
-each only on positive evidence that another process made the change.
+Live sessions, the rotator and `amplihack install` rewrite real profiles'
+settings while tests run, so the guard judges each changed file by its content.
 
-### Hooks under another process's temp directory
+### Changes that fail the run
 
-An unfixed checkout's test run on the same host rewrites every profile so that
-its hooks point at `amplihack-hooks` under that run's temp directory (on
-2026-10-29 at 15:30:37 every real profile on the development host was
-rewritten to `/tmp/amplihack-workflow-2vXScw/...`). A changed `settings.json`
-is put down to another process, listed under a warning and does not fail the
-run, only when all of these hold:
+- a `settings.json` naming a path under this process's temp directory, the
+  test binary's cargo target directory or `/var/tmp`, or naming the fixtures'
+  `/opt/amplihack-test/` path;
+- any change to `.auto-switch.d/rotate/root`;
+- a removed or unreadable file;
+- any `settings.json` change when the temp directory is `/`.
 
-- `std::env::temp_dir()` of this process is not `/`;
-- the file still exists and can be read;
-- it names an `amplihack-hooks` path under one of the temp bases
-  (`temp_dir()`, `$TMPDIR`, `/tmp`);
-- it names nothing under this process's `temp_dir()`.
-
-### A real `amplihack install` from another session
-
-`amplihack install` replaces `~/.local/bin/amplihack-hooks` and then
-rewrites every profile's hooks to point at it. On the development host this
-happens every few minutes while other sessions work (on 2026-10-29 the
-binary was replaced at 16:38:08 and all 17 profiles were rewritten at
-16:38:13, in the middle of a 30-minute QA run). The guard records the
-device, inode, length and modification time of
-`<home>/.local/bin/amplihack-hooks` for `$HOME` and the passwd home (homes
-under a temp directory are skipped) before the tests start, and again at
-exit. A changed `settings.json` is put down to that install only when all of
-these hold:
-
-- the file still exists and can be read;
-- one of those installed binaries was replaced (or first appeared) during
-  the run;
-- every `amplihack-hooks` path the file names is such a replaced binary,
-  and it names at least one;
-- it names nothing under any temp base.
-
-The tests in these binaries install only under temp homes, so they cannot
-replace those binaries.
-
-Either exception prints the path under a warning and does not fail the run:
-
-```text
-issue_1699 real-root guard: warning: changed by another process (hooks under another temp directory with nothing under /home/user/.amplihack/work/tmp named, or only an installed hooks binary replaced during this run), not failing:
-  /home/user/.claude-profiles/work/settings.json
-```
-
-### Every other change fails
-
-Every other change fails the run: `.auto-switch.d/rotate/root`, a
-`settings.json` without a temp hooks path or a replaced installed binary
-(for example a `profile add`, seeding or status-line write leaked by a
-test), a removed or unreadable file, and a file naming this process's temp
-directory. The guard then prints
-those paths and a hint to re-run, and exits the test process with status 1.
-This happens after libtest prints `test result: ok`, and no test is named as
-the failure:
+The guard prints those paths and a hint, and exits the test process with
+status 1. This happens after libtest prints `test result: ok`, and no test is
+named as the failure:
 
 ```text
 issue_1699 real-root guard: real profile root changed during this test run:
   /home/user/.claude-profiles/work/settings.json
-issue_1699 real-root guard: another process can cause this (`amplihack install`, `profile add`, rotator status-line setup or a rotator restart during the run); re-run the tests before investigating
+issue_1699 real-root guard: this fails for a settings file naming this run's temp or target directory or a test fixture path, a rotator pointer change, a removed or unreadable file, or any settings change when the temp directory is `/`; a rotator restart or `profile remove` during the run can cause the last three; re-run the tests before investigating
 ```
 
-1. Check whether another process changed the file during the run, for
-   example `amplihack install`, `profile add`, `/config`, a rotator restart
-   (`record_root` rewrites `<root>/.auto-switch.d/rotate/root`), or another
-   checkout's test run while `TMPDIR` was unset or `/tmp`. The guard
-   compares content, not mtimes, so only a change of content trips it. If
-   so, run the tests again, ideally with a `TMPDIR` of their own.
+### Changes that only warn
+
+Any other `settings.json` change names nothing of this run. So does a real
+`amplihack install` from another session: every `amplihack-hooks` path in the
+file is the installed binary of `$HOME` or the passwd home, replaced during the
+run, and the file names nothing under a temp base. The guard prints the path
+under a warning and does not fail the run:
+
+```text
+issue_1699 real-root guard: warning: changed by another process (it names nothing under /home/user/tmp or /home/user/amplihack-rs/target or /var/tmp and no test fixture path: hooks under another temp directory, a real install, or a live session or the rotator), not failing:
+  /home/user/.claude-profiles/work/settings.json
+```
+
+### Find the cause of a failure
+
+1. Check whether another process made the change, for example a rotator
+   restart (it rewrites `<root>/.auto-switch.d/rotate/root`), `profile remove`,
+   or another checkout's test run sharing a temp or target directory. If so,
+   run the tests again, ideally with a `TMPDIR` of their own.
 2. Otherwise a test wrote the file. List the tests that set `HOME` without
    `isolated(..)`:
 
@@ -231,23 +198,12 @@ nothing and passes.
 
 ## Limits
 
-- The temp-directory exception needs a temp directory of its own. When `TMPDIR` is unset
-  or `/tmp`, a temp hooks path written by any process names this process's
-  temp directory too, so every change fails the run. With a `TMPDIR` of its
-  own, a change made by this run is still caught unless another process
-  later rewrites the same file with hooks under its own temp directory; only
-  the later content is judged.
-- Other changes made legitimately during the run by another process (a
-  `profile add`, a rotator restart, an `amplihack install` from a checkout
-  whose hooks binary is not in `~/.local/bin`) fail the run, as the issue
-  asks; re-run the tests.
-- A test that ran a real install with the real `HOME` would replace the
-  installed binary too, and its profile rewrite would only warn. The guard
-  cannot tell that apart from another session's install. Every test that
-  runs an install must set a temp `HOME`; the `grep` in step 2 of
-  [When the real-root guard fails](#when-the-real-root-guard-fails) lists
-  the tests that set one.
-
+- When `TMPDIR` is unset or `/tmp`, a path under any process's `/tmp`
+  directory fails the run. The `/var/tmp` mark and a shared cargo target
+  directory are shared between runs in the same way.
+- A test that writes settings naming none of the marks only warns. When
+  another process later rewrites the same file, only the later content is
+  judged.
 - The guard takes its baseline in `.init_array` before `main` on Linux, and
   when the guard test runs on other Unix systems, so it does not see changes
   made before that point. It does not see changes made by other test
@@ -263,9 +219,9 @@ nothing and passes.
 
 ## Related
 
-- [`amplihack profile` reference](../reference/profile-command.md#seeding) - The #1661 refresh and the #1699 refusal
+- [`amplihack profile` reference](../reference/profile-command.md#seeding) - The profile refresh and its refusal
 - [Keep Tests from Leaking Rotator Daemons](./keep-tests-from-leaking-rotator-daemons.md) - The other stops `isolated(..)` sets
-- [Give Test Logins a Fake Account Identity](./give-test-logins-a-fake-account-identity.md) - Fake logins and a loopback identity endpoint for profile tests (#1753)
+- [Give Test Logins a Fake Account Identity](./give-test-logins-a-fake-account-identity.md) - Fake logins and a loopback identity endpoint for profile tests
 - [AMPLIHACK_* environment variables](../reference/amplihack-env-vars.md) - `AMPLIHACK_CLAUDE_PROFILE_ROOT`
 - [Developing amplihack](./develop-amplihack.md) - Build and test setup
-- [Bug Fix #2014](../bugfixes/bugfix-2014-multitask-launcher-env-race.md) - Why the multitask launcher tests pass the profile variables as arguments
+- [Multitask launcher environment race](../bugfixes/bugfix-2014-multitask-launcher-env-race.md) - Why the multitask launcher tests pass the profile variables as arguments
