@@ -92,7 +92,7 @@ Skill: *activates automatically*
 - Tag with appropriate labels
 - Add unique IDs, keywords, and file metadata
 
-### Phase 3.5: Post-Audit Validation [NEW]
+### Phase 3.5: Post-Audit Validation
 
 - Scan merged PRs from last 30 days (configurable)
 - Calculate confidence scores for PR-issue matches
@@ -127,8 +127,8 @@ This workflow ruthlessly applies:
 - **Module Size Limits**: Target <300 LOC per module
 - **Single Responsibility**: One purpose per brick
 - **Zero-BS / Zero-Stubs**: No stubs, no TODOs, no dead code — see below
-- **Anti-Fallback** (#2805, #2810): Detect silent degradation and error swallowing patterns
-- **Structural Analysis** (#2809): Flag oversized files, deeply nested code, and tangled dependencies
+- **Anti-Fallback**: Detect silent degradation and error swallowing patterns
+- **Structural Analysis**: Flag oversized files, deeply nested code, and tangled dependencies
 
 ### Zero-Stubs Policy (MANDATORY)
 
@@ -211,11 +211,11 @@ Cycle 3: SEEK (deepest) → VALIDATE → FIX → decision
 - Maximum **6 cycles** (safety valve)
 - Each cycle: fresh eyes, dig deeper, challenge prior findings
 - Fixes use the **fix-agent** which delegates to the full 22-step **DEFAULT_WORKFLOW** via Skill(skill="default-workflow")
-- **Fix-all-per-cycle rule (#2842):** Every confirmed finding in a cycle MUST be
+- **Fix-all-per-cycle rule:** Every confirmed finding in a cycle MUST be
   fixed before the cycle is complete. No partial cycles. No deferring findings to
   "follow-up issues" or "next cycle". If SEEK finds issues, FIX must address ALL
   of them.
-- **Loop decision based on NEW findings (#2842):** The decision to continue is
+- **Loop decision based on NEW findings:** The decision to continue is
   based on whether the current cycle discovered NEW issues, not whether old issues
   remain unfixed (they shouldn't — the fix-all rule prevents that).
 - **Fix verification step:** After fixes, a verification step compares confirmed
@@ -235,7 +235,7 @@ amplihack recipe run quality-audit-cycle \
 
 Override defaults via recipe context or environment:
 
-**Structured Inputs (recipe context, per #2843)**:
+**Structured Inputs (recipe context)**:
 
 | Input                  | Default         | Description                                     |
 | ---------------------- | --------------- | ----------------------------------------------- |
@@ -246,7 +246,7 @@ Override defaults via recipe context or environment:
 | `validation_threshold` | `2`             | Min validators that must agree (out of 3)       |
 | `severity_threshold`   | `medium`        | Minimum severity to report                      |
 | `module_loc_limit`     | `300`           | Flag modules exceeding this LOC                 |
-| `fix_all_per_cycle`    | `true`          | Must fix ALL findings before next cycle (#2842) |
+| `fix_all_per_cycle`    | `true`          | Must fix ALL findings before next cycle         |
 | `categories`           | (all)           | Comma-separated list of categories to check     |
 
 **Available Categories**: `security`, `reliability`, `dead_code`, `silent_fallbacks`,

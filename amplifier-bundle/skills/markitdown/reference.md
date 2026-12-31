@@ -4,7 +4,6 @@ Model IDs in these examples are configuration placeholders. Replace `<configured
 
 **Source**: https://github.com/microsoft/markitdown
 **Version**: Based on microsoft/markitdown main branch
-**Last Updated**: 2026-02-14
 
 ## Table of Contents
 

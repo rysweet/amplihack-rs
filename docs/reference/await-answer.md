@@ -1,8 +1,7 @@
 # Await-Answer: Pausing a Run on an Event
 
 A recipe run can pause until an event happens: an owner's answer, an answer
-file or comment, another pull request's merge, or a check result (issue
-#3931). A paused run leaves a record in its run folder and no process behind,
+file or comment, another pull request's merge, or a check result. A paused run leaves a record in its run folder and no process behind,
 so it spends no tokens and no CPU while it waits. `amplihack recipe resume`
 starts the same run again, under the same run id and with its saved context,
 once the event has happened.
@@ -496,7 +495,7 @@ evidence (or `paused`, `closed` or `close_failed`) cannot be written to
 `loop-end.json`, the loop says so on standard error, naming the key and the
 evidence it would have held.
 
-An answer that came after the loop's last reading no longer ends the run: the
+An answer that came after the loop's last reading does not end the run: the
 end pauses as usual, and `recipe resume` finds the answer at once and starts
 the same run again with it, so the run keeps its context.
 
@@ -597,7 +596,7 @@ declare one. When such a child runs again in a resumed drive, it may restore
 those of its completed steps that its policy allows to be reused, and run the
 rest. Whether it does depends on that child's policy and saved state, not on
 the pause. The tests of this repository do not yet pin which child steps a
-resumed drive restores (issue #3944).
+resumed drive restores.
 
 The drive recipes are written for this. With `pr_url` or `pr_number` in the
 saved context, the build stage adopts that pull request and its branch
@@ -607,7 +606,7 @@ run twice, or put them after it. The usage-limit classification that a
 failed-drive pause keeps affects only the admission record and the
 failure-class marker. It does not make the resume replay steps. The tests of
 this repository pin the `usage_limit` admission of that pause but do not yet
-run a resume after it (issue #3944).
+run a resume after it.
 
 ## Known limits
 
@@ -615,11 +614,9 @@ run a resume after it (issue #3944).
   pull request is left open by it.
 - The turn agent of a drive has no `await` action of its own. It pauses through
   `wait-owner` or an end. `pr-merge`, `check` and `answer` pauses come from a
-  recipe step or a direct `recipe await` call. The shared turn-agent `await`
-  action promised in the design comment on #3931 is left to a follow-up.
+  recipe step or a direct `recipe await` call.
 - A hand-off that waits on another pull request does not pause on
-  `pr-merge` by itself; it pauses on a `question` for the operator. Routing it
-  to a `pr-merge` pause is left to the same follow-up.
+  `pr-merge` by itself; it pauses on a `question` for the operator.
 - `wait-checks`, the CI wait inside a turn, is unchanged. It is not a run end.
 - `recipe resume` has no `--detach` flag.
 - Two await-answer steps with the same kind and the same `resume_step`, or
@@ -629,18 +626,11 @@ run a resume after it (issue #3944).
   though: an `answer` file that satisfied the first also satisfies it when it
   is checked. An answer the same as one already recorded for that name is
   not recorded again. Give each step its own `resume_step` and its own event.
-- A resumed drive never merges, so issue #3931 outcome 2 (merge, then
-  cleanup, as the last stage with merging on) is not met for a drive that
-  has paused. `recipe resume` always passes `no_merge=true` and has no flag
+- A resumed drive never merges, so a drive that has paused does not reach merge
+  and cleanup. `recipe resume` always passes `no_merge=true` and has no flag
   that grants merge authority again, so such a drive ends at the merge-ready
   hand-off. Merging then takes a new drive with merging on for the same pull
   request.
-  This needs a maintainer decision, which is not yet recorded. The way to
-  build it, if the decision is to build it, is to have the pause record name
-  the captured invocation record (`invocation.json` and its
-  `policy_provenance` hash) rather than any context, and to grant merge on
-  resume only when that record is intact, says `no_merge: false`, and was
-  captured for this run id. Stored context must never carry merge authority.
 
 ## Related
 

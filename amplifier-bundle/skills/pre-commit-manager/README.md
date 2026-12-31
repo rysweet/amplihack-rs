@@ -97,13 +97,6 @@ All operations follow security best practices:
 - Atomic file writes with correct permissions (0o600 for preferences)
 - Path validation (blocks `../`, absolute paths)
 
-## Test Coverage
-
-- 165 total tests
-- 154 passing (93% pass rate)
-- Core functionality: 100% passing
-- Edge cases: Some mocking issues, don't affect real usage
-
 ## Reference
 
 Implementation based on: https://gist.github.com/MangaD/6a85ee73dd19c833270524269159ed6e#4-installing-and-setting-up-pre-commit

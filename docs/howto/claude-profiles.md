@@ -174,8 +174,8 @@ They never stop a launch, an `add`, a `switch`, a `login` or a rotate.
 
 ### Moving an existing profile's sessions into the shared store
 
-Profiles made before sessions were shared have real `projects/`,
-`file-history/` and `session-env/` directories. The first launch, `switch` or
+A profile can have real `projects/`, `file-history/` and `session-env/`
+directories instead of links. The first launch, `switch` or
 `login` of such a profile merges them into `~/.claude` and replaces each with
 a link. The merge runs before `claude` starts. It prints
 `amplihack: profile work: merging session history into ~/.claude (one-time; may take a while)`
@@ -327,8 +327,8 @@ rather than a profile.
 
 All profiles also share one `session-env/`. If you keep accounts separate
 for trust reasons, for example a client's account next to your own, create
-`.no-shared-sessions` in that profile before its first launch after the
-upgrade (see [Stop sharing for one profile](#stop-sharing-for-one-profile)).
+`.no-shared-sessions` in that profile before its first launch
+(see [Stop sharing for one profile](#stop-sharing-for-one-profile)).
 
 ### When nothing is linked
 
@@ -602,7 +602,7 @@ recorded profile root /home/you/.claude-profiles in /home/you/.amplihack/profile
 
 Later `add`s never change it.
 
-If you created profiles before this feature existed, save the root once from a
+If you have profiles but no saved root, save it once from a
 shell that has the variable:
 
 ```bash
@@ -828,7 +828,7 @@ use `--utc`. The cells then read `MM-DD HH:MMZ`:
 amplihack profile usage --utc
 ```
 
-To see the older table, with Claude's own reset text for a profile read
+To see a plain table, with Claude's own reset text for a profile read
 with `/usage` (`Oct 16, 4:50pm (America/Los_Angeles)`), use `--table`:
 
 ```bash
@@ -1155,8 +1155,8 @@ team
 
 amplihack finds the profile from a rotator's ledger:
 `<root>/.auto-switch.d/rotate/ledger.json` for `profile rotate`, or
-`<root>/.rotator/ledger.json` for an external rotator such as the tmux
-prototype. If both exist, the one updated more recently decides, so moving
+`<root>/.rotator/ledger.json` for an external rotator. If both exist, the one updated more recently decides,
+so moving
 from one rotator to the other needs no clean-up. Without a ledger it looks
 for the one profile with no login whose account matches the account in
 `~/.claude.json`; if you do not use a rotator, there is no ledger and nothing
@@ -1469,8 +1469,8 @@ installed  work     (wrapped existing status line)
 The command prints the root it acts on. If that root has no profiles, it
 warns that `AMPLIHACK_CLAUDE_PROFILE_ROOT` may be unset. Running it again
 changes nothing: every `settings.json` stays byte-identical. It covers every
-profile under the root, including ones you created before auto-switch
-existed, edits only each profile's own `settings.json`, and never touches
+profile under the root, edits only each profile's own `settings.json`, and
+never touches
 `~/.claude`. New profiles do not get the wrapper automatically: run
 `install` again after `profile add`. `auto-switch on` and `status` list any
 profile that is still missing it.
@@ -1692,7 +1692,7 @@ waits for the limit to reset and runs once more, as described in
 that wait turned off, the last attempt's output and exit code are passed
 back, and the recipe run stops with the usual usage-limit message. With the
 switch off, the wait still applies; with both off, a usage limit ends the
-run as it did before either existed.
+run.
 
 The rerun happens inside the step's own `amplihack claude -p` launch, not
 in the recipe runner, so only the failed step runs again; finished steps
@@ -1849,7 +1849,7 @@ If you cannot tell which account a file belongs to, run
 ### Check it with two real accounts
 
 The in-session swap relies on two things Claude Code is expected to do,
-which have not yet been confirmed by a live test:
+which no live test has confirmed:
 Claude reloads `.credentials.json` when its modification time changes, and
 it re-reads the file after taking its own refresh lock
 (`.oauth_refresh.lock`). Before relying on in-session swaps, check them once:
@@ -2007,11 +2007,8 @@ marked or not. `overflow add` warns about it and the rotator logs
 `ALERT: home_key`. See
 [API-key login check](../reference/profile-command.md#api-key-login-check).
 
-If you upgraded from a release that used API-key profiles without a mark,
-run `amplihack profile overflow add <api-key-profile>` to keep that
-behaviour. Nothing is marked for you. If an unmarked API-key profile is
-live in `~/.claude` at the upgrade, it stays live, billed per token, until a
-plan login has capacity or is a plan-room target (room below 100% on both
+If an unmarked API-key profile is live in `~/.claude`, it stays live, billed
+per token, until a plan login has capacity or is a plan-room target (room below 100% on both
 windows, week at or below `--target-week-max`), or a credit profile can take over;
 `rotate status` shows
 it as `platform_not_marked` meanwhile. To avoid that, mark it or move
@@ -2037,8 +2034,7 @@ When accounts run out of quota, work moves in this order:
 
 Credit profiles are billed too, so they wait until no measured plan login
 has room. Only the API key also waits for a plan login that could not be
-measured (a session on it, or a failed probe), with an ALERT that names it. Earlier releases used them as soon as every plan login had reached
-its threshold.
+measured (a session on it, or a failed probe), with an ALERT that names it.
 
 [Auto-switch](#switch-accounts-automatically) and the
 [rotator](claude-profile-rotation.md#use-an-api-key-as-the-last-resort)
@@ -2155,7 +2151,7 @@ It applies to the `amplihack claude -p` launch of a recipe step
 (`amplihack recipe run` sets `AMPLIHACK_NONINTERACTIVE=1`), without
 `--profile`, `--docker` or `--auto`. Interactive sessions and launches typed
 at a terminal never wait. `CI` does not turn the wait off: a step under
-`CI=true` waits like any other (issue #2911). A failure that is not a usage
+`CI=true` waits like any other. A failure that is not a usage
 limit is passed back at once.
 
 ### What happens
@@ -2240,14 +2236,14 @@ Three things follow, and all of them apply only to a step that runs on
   keyed to the account name the rotator records, which names the login in the
   log. A step has no count of waits and no mark per login, so a rotator that
   swaps back to an account the step has already waited on starts a wait like
-  any other. Since issue #3754 this holds during a wait too: a swap onto a
+  any other. This holds during a wait too: a swap onto a
   login the rotator records with no room ends the wait for the old login
   with `end reason=login full`, and a wait for the new login starts at once.
 
 - **A move onto an overflow login is a move onto a login with room**, unless
   it met a limit in the cycle that made the move. A credit-backed overflow
   login in use often reads 100% of its plan week, so the rotator records its
-  room from that cycle's limits and not from those figures (issue #3754).
+  room from that cycle's limits and not from those figures.
   Such a move ends a waiting step's wait, and the step runs again on the
   overflow login.
 
@@ -2259,11 +2255,6 @@ Three things follow, and all of them apply only to a step that runs on
   near or days away, ends at the reset. A wait whose limit stated no usable
   reset waits for a login with room or a login change, however long that
   takes. `amplihack profile switch <profile>` makes that change by hand.
-
-
-Before this, such a step slept until its **own** account's reset, however
-many accounts with room the rotator moved through `~/.claude` in the
-meantime.
 
 An organisation spend limit with no reset also waits on this kind of host.
 Nothing lifts that limit for the account that hit it, but the next account the
@@ -2300,7 +2291,7 @@ On a host where every login is nearly spent, this is what keeps a step from
 running again onto a full login. Stopping the rotator with
 `amplihack profile rotate stop`, which records no cycle, does not end a wait.
 A swap onto a login at 98% of its session does not run the step again either,
-but it is not ignored (issue #3754). The wait for the old login ends with
+but it is not ignored. The wait for the old login ends with
 `end reason=login full`, which earns no retry, and a wait for the login now
 live starts at once. In the run's recipe log it names that login in
 `account=`, and the limit the rotator's swap record read on it in `limit=`:
@@ -2318,7 +2309,7 @@ amplihack.recipe.usage_limit_wait end reason=rotator capacity
 The new wait keeps the old wait's deadline. It ends at that deadline, when
 a cycle that has capacity records that the login in `~/.claude` has room,
 or when the rotator moves in a login with room. At the deadline kept from
-the old wait it ends `end reason=inherited deadline` (issue #3757), and a
+the old wait it ends `end reason=inherited deadline`, and a
 limit on the retry that follows is not logged as a re-entry. A swap onto
 another full login repeats this. Only then does the step run again.
 
@@ -2331,16 +2322,16 @@ Some waits and hosts are not held to this rule, such as a wait for a spend
 limit and a step that does not use `~/.claude`. The reference lists each one
 with its reason, under
 [What is not gated](../reference/profile-command.md#what-is-not-gated). To read
-what the rotator last recorded, and to restart a rotator that predates the
-field, see
+what the rotator last recorded, and to restart a rotator that does not record
+the field, see
 [Steps that wait on a usage limit](claude-profile-rotation.md#steps-that-wait-on-a-usage-limit).
 
 ### A limit right after a wait
 
 A wait can end on a signal that turns out to be wrong. The rotator said a login
 had room, or the reset time passed, and the first attempt after the wait meets
-a usage limit or a `429` anyway. Before, that attempt ended the step as an
-indeterminate failure. Now the step waits again and says so once. Its
+a usage limit or a `429` anyway. The step then waits again and says so
+once. Its
 standard error reads, leaving out the sentence written after each
 `until=none` line:
 
@@ -2376,14 +2367,14 @@ other, and a limit on that retry starts another wait. There is no refusal, no
 retry count and no budget; the chain is paced by each wait lasting until its
 reset or an event.
 A stop signal and the end of the session are different: each of those ends the
-step. The step timeout does not cut a wait (issue #3037). See
+step. The step timeout does not cut a wait. See
 [What ends a step and what does not](../reference/usage-limit-waits.md#what-ends-a-step-and-what-does-not).
 
 
 A `429` counts only when it is the harness's own error line, on standard error
 or as the last line of the output. The same words inside the model's answer do
 not start a wait, and everywhere else a `429` is a short-lived fault that the
-[recipe runner](../reference/transient-failure-retry.md) retries as before. The
+[recipe runner](../reference/transient-failure-retry.md) retries. The
 [reference](../reference/profile-command.md#a-limit-after-a-wait) has the exact
 phrases and the plan for each kind of limit.
 
@@ -2481,7 +2472,7 @@ A usage limit always starts a wait. The run ends with no wait only when:
 A piped prompt is copied aside in memory and replayed to every retry, an
 `--input-format` channel included, so no step ends on a limit for want of a
 copy. A prompt still arriving when the retry is due is fed to the retry as it
-arrives, and the retry starts at once (issue #3036). A
+arrives, and the retry starts at once. A
 step whose copy cannot be set up, which happens only to a process out of file
 descriptors or threads, is not run.
 
@@ -2593,9 +2584,8 @@ steps on one machine hit their limits together, they all read the same spare
 login at the same poll and all move onto it; none of them excludes the
 others, so the line above is not what contention between waiting steps looks
 like. What it looks like instead is several steps sharing one login that may
-not have room for all of them, and a step that meets a second limit there has
-already spent its one wait for that login. That consequence is tracked in
-[Issue #2733](https://github.com/rysweet/amplihack-rs/issues/2733).
+not have room for all of them, and a step that meets a second limit there
+waits again.
 
 A wait for another login has `wait=capacity` on its `start` line. A weekly
 limit is still waited for to its reset, so its `until=` is that reset plus two
@@ -2639,10 +2629,9 @@ when the limit lifts), and an end line saying how the wait ended. When the first
 again, one more line, `reentered met=usage_limit` or `reentered met=rate_limit`,
 comes between the two waits; see
 [A limit right after a wait](#a-limit-right-after-a-wait). The `progress`
-lines stay on the step's standard error. Before this,
-the recipe log showed only the runner's `working (Ns elapsed)` heartbeat, so
-a step that slept for hours looked hung and runs were stopped on that
-reading. To watch for it, use the path `recipe run --detach` printed as
+lines stay on the step's standard error. These two lines tell a waiting step
+from a hung one, which the runner's `working (Ns elapsed)` heartbeat cannot
+do. To watch for a wait, use the path `recipe run --detach` printed as
 `log:` when it started the run:
 
 ```bash
@@ -2710,10 +2699,10 @@ With the wait off, a limit ends the step at once with
 There is no setting for how long a wait lasts. A wait for a stated reset ends
 at the reset plus two minutes, however far away; a weekly limit is waited for
 once, to its reset. A wait whose limit stated no usable reset ends when a
-login has room or the login changes. `recipe.usage_limit_max_wait_secs` has
-been removed: a config file that still sets it gets an `unknown key` warning,
-and `AMPLIHACK_USAGE_LIMIT_MAX_WAIT_SECS` is no longer read. Delete both from
-your files and shell profile. See
+login has room or the login changes. There is no
+`recipe.usage_limit_max_wait_secs` key: a config file that sets it gets an
+`unknown key` warning, and `AMPLIHACK_USAGE_LIMIT_MAX_WAIT_SECS` is not
+read. Delete both from your files and shell profile. See
 [A wait has no length setting](../reference/usage-limit-waits.md#a-wait-has-no-length-setting).
 
 The key is listed in the
@@ -2791,8 +2780,8 @@ and the variable in
 - On Unix, launches require the profile directory to be owned by the current
   user with no group/other permission mode bits (`mode & 0o077 == 0`, so
   `0700` passes and `0755`, `0750` and `0705` are rejected). This checks mode
-  bits; filesystem ACL entries are not inspected. Profiles created by older
-  versions with `0755` need `chmod go-rwx <profile-directory>`. Only the
+  bits; filesystem ACL entries are not inspected. A profile directory with
+  `0755` needs `chmod go-rwx <profile-directory>`. Only the
   profile directory is checked, not its parents; the profile root is created
   `0700`. The check is Unix-only.
 - The seeded `hooks`, `statusLine` and `permissions` keys are code-execution
@@ -2818,8 +2807,8 @@ and the variable in
 - A first launch that merges a large `projects/` held on another filesystem
   copies every file, so it can take a while. One line is printed when it
   starts and the results when it finishes; free space is checked before each file, and it happens once.
-- No token vault or token refresh exists by design. Usage is checked only
-  when you run `amplihack profile usage`, which asks Claude itself. Automatic
+- amplihack keeps no token vault, by design. `profile usage` and the rotator
+  may refresh an expired token and save it where it was read from. Automatic
   switching is opt-in and only moves logins between your own profiles; see
   [Switch accounts automatically](#switch-accounts-automatically).
 

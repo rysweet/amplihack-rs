@@ -249,13 +249,7 @@ Console.WriteLine(response.Content);
 
 ## Versioning & Releases
 
-Current version: **0.1.0-preview** (as of 2025-11-15)
-
-**Release Cadence**: Monthly preview releases, quarterly stable releases (planned)
-
-**Breaking Changes**: Expect API changes during preview phase. Semantic versioning after 1.0.0.
-
-**Migration Path**: Upgrade guides provided for each release with breaking changes.
+These examples target **0.1.0-preview**. Preview APIs may change. Check the release notes and migration guidance before upgrading.
 
 ## License
 

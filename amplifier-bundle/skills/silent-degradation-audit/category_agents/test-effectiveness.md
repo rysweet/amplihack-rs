@@ -263,12 +263,12 @@ A finding is valid if:
 - Third-party library error paths (test integration, not library internals)
 - Error paths explicitly marked as unreachable with comments
 
-## Battle-Tested Insights (from CyberGym ~250 bug audit)
+## Audit priorities
 
-1. **Most common**: Happy path tests only (60% of findings)
-2. **Most dangerous**: Exception handlers with no tests (25%)
-3. **Most overlooked**: Async error handling not tested (10%)
-4. **Most fixable**: Add error case test for each happy path test (70% quick wins)
+1. **Check**: Happy path tests only
+2. **High risk**: Exception handlers with no tests
+3. **Also check**: Async error handling not tested
+4. **Remedy**: Add error case test for each happy path test
 
 ## Red Flags
 

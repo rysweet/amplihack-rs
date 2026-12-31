@@ -1,33 +1,32 @@
 ---
 title: How a Test's Rotator Ends with Its Test
 type: explanation
-updated: 2026-11-09
-related: issue #2095, issue #1690, issue #1592
 ---
 
 # How a Test's Rotator Ends with Its Test
 
 Some integration tests start a real rotator with
-`amplihack profile rotate start`. That rotator is detached with `setsid`, so
-before #2095 it outlived a test process that was killed. This page explains
-why it leaked, how the test harness now ties the rotator to the test process,
-and why the other options were rejected. For the steps a contributor follows,
+`amplihack profile rotate start`. That rotator is detached with `setsid`, so on
+its own it would outlive a test process that is killed. This page explains how
+that leak happens, how the test harness ties the rotator to the test process,
+and why other options were rejected.
+For the steps a contributor follows,
 see [Keep Tests from Leaking Rotator Daemons](../howto/keep-tests-from-leaking-rotator-daemons.md#tie-a-started-rotator-to-the-test).
 
 ## Contents
 
-- [Where the leak came from](#where-the-leak-came-from)
+- [How a rotator can leak](#how-a-rotator-can-leak)
 - [The lifetime pipe](#the-lifetime-pipe)
 - [When the pipe is armed](#when-the-pipe-is-armed)
 - [What the watcher does when the pipe closes](#what-the-watcher-does-when-the-pipe-closes)
 - [What the fixture does on drop](#what-the-fixture-does-on-drop)
 - [Why not PDEATHSIG, a subreaper or a fake spawner](#why-not-pdeathsig-a-subreaper-or-a-fake-spawner)
-- [What does not change](#what-does-not-change)
+- [What the pipe does not affect](#what-the-pipe-does-not-affect)
 - [Tests](#tests)
 
-## Where the leak came from
+## How a rotator can leak
 
-Three test files start a real rotator:
+Several integration test files start a real rotator, among them:
 
 - `issue_1592_daemon.rs`
 - `issue_1746_daily_archive_rotator.rs`
@@ -38,13 +37,13 @@ Each runs `profile rotate start`. The call path is `daemon::start` →
 `amplihack profile rotate watch --spawned` in a new session with `setsid`.
 The watcher's parent becomes PID 1, so nothing ties it to the test.
 
-| How the test ends | Does the watcher leak? | Why |
+| How the test ends | Without the pipe, does the watcher leak? | Why |
 |-------------------|------------------------|-----|
 | The test completes | No | The test runs `profile rotate stop` itself. |
 | The test panics | No, with one exception | A `Guard` or `Reaper` stops the watcher during unwinding. In `issue_1592_root_rotator.rs` there is a gap between `start` and the creation of its `Guard`; a panic there leaks. |
 | SIGKILL, `abort`, or a cancelled `cargo test` | Yes | No destructor runs, so nothing stops the watcher. |
 
-The leak check from #1690 (`scripts/check-leaked-rotators.sh`) reports such
+The leak check (`scripts/check-leaked-rotators.sh`) reports such
 a watcher after the run. It does not prevent one.
 
 ## The lifetime pipe
@@ -108,8 +107,8 @@ opened itself. A probe child that inherits the variable but not the fd could
 otherwise find an unrelated pipe at the same number and take ownership of it.
 
 If any condition fails, `arm()` returns without doing anything. It does not
-print, log, panic or exit, and the watcher behaves exactly as it did before
-#2095. Values such as `""`, `"x"`, `"-1"`, `"2"`, `" 5"` and
+print, log, panic or exit, and the watcher runs as it would without the pipe.
+Values such as `""`, `"x"`, `"-1"`, `"2"`, `" 5"` and
 `"99999999999"` are all ignored, as is a guard of `0` or `true`.
 
 Because a failed arming check is silent, nothing in the rotate log shows
@@ -144,13 +143,13 @@ Setting `stop` and then writing to the stop pipe is what the SIGTERM handler
 does, in the same order, so the `Waker` wait ends at once rather than at the
 next ledger event or `--interval`. No timer or polling loop is involved. The watcher then
 leaves by its normal path: in-flight probes are cancelled,
-`finish_refreshes` runs and `rotate.pid` is removed. No log line, flag,
-default or exit code was added, so the rotate log reads the same as after a
+`finish_refreshes` runs and `rotate.pid` is removed. The pipe adds no log line,
+flag, default or exit code, so the rotate log reads the same as after a
 `profile rotate stop`.
 
 ## What the fixture does on drop
 
-`Fixture` now implements `Drop`. It sends no signal, and it never panics:
+`Fixture` implements `Drop`. It sends no signal, and it never panics:
 
 1. It drops the write end. This must come before any wait, or the wait would
    never end.
@@ -189,8 +188,6 @@ The wait has no timeout. A watcher that does not exit
 hangs the test, and the CI job timeout is the backstop; a timer would hide
 the bug instead of reporting it.
 
-The existing `Reaper`, `Guard` and `stop_until_gone` helpers are unchanged.
-
 ## Why not PDEATHSIG, a subreaper or a fake spawner
 
 | Option | Why it was rejected |
@@ -203,15 +200,14 @@ The existing `Reaper`, `Guard` and `stop_until_gone` helpers are unchanged.
 A pipe owned by the test process ends with that process in every case,
 because the kernel closes the write end.
 
-## What does not change
+## What the pipe does not affect
 
 - `profile rotate start`, `rotate autostart`, launch autostart and
-  `daemon::spawn` behave exactly as before: same flags, defaults, log lines
-  and detach model.
+  `daemon::spawn` keep their flags, defaults, log lines and detach model.
 - A production rotator never sees the variable or the guard, so `arm()`
   always returns without effect.
-- The tests for surviving the starter's exit and an endpoint outage run
-  unchanged on armed fixtures. Their starter is the `start` command, which
+- The tests for surviving the starter's exit and an endpoint outage run on
+  armed fixtures. Their starter is the `start` command, which
   exits while the test process, and so the write end, stays alive.
 - Only `an_unarmed_rotator_outlives_its_starter` uses `Fixture::unarmed()`,
   because it needs a rotator that outlives the test process itself.

@@ -1442,7 +1442,7 @@ Domain-specific framework for analyzing events through physics lens:
 **Step 7 - Anthropogenic CO2 Increase**:
 
 - Pre-industrial CO2: ~280 ppm (from ice cores)
-- Current (2024): ~420 ppm
+- 2024: ~420 ppm
 - Increase: 50%
 - **Source**: Fossil fuel combustion, deforestation
 - **Confirmation**: Atmospheric CO2 isotopes (C-13/C-12 ratio) match fossil fuel signature

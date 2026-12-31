@@ -1221,8 +1221,6 @@ Domain-specific framework for analyzing events through political science lens:
 - Organized sections by subfield
 - Teaching resources
 
-**2025 Status**: Active with November 2025 publications
-
 **Sources**:
 
 - [APSA](https://apsanet.org/)
@@ -1244,8 +1242,6 @@ Domain-specific framework for analyzing events through political science lens:
 **History**: Published continuously since 1906
 
 **Publisher**: Cambridge University Press on behalf of APSA
-
-**Editorial Team (2024-2028)**: Monika Nalepa and John Gerring
 
 **Access**: https://www.cambridge.org/core/journals/american-political-science-review
 

@@ -6,10 +6,9 @@ stdout**. Stdout keeps carrying tracing, banners, progress heartbeats, and ANSI
 colour — the "firehose" a human reads. The clean channel carries only what the
 child chose to write as its result, captured **verbatim**.
 
-It exists to end a recurring antipattern: downstream consumers (Simard
-distillation, merge-verdict evaluation, and the in-repo orchestration patterns)
-having to strip ANSI, brace-scan, and `serde`-parse a stream of interleaved logs
-just to recover one agent's answer. When one agent's output feeds another, the
+It exists so that consumers (merge-verdict evaluation and the orchestration
+patterns, for example) need not strip ANSI, brace-scan, and `serde`-parse a
+stream of interleaved logs just to recover one agent's answer. When one agent's output feeds another, the
 handoff should be semantic and clean.
 
 Structured output is **not** required. The channel carries free text. The only
@@ -39,7 +38,7 @@ for byte.
 
 ## The problem it replaces
 
-Today an agent's answer is embedded in `ProcessResult.output` — the child's full
+Without the channel, an agent's answer is embedded in `ProcessResult.output`, the child's full
 stdout. To recover the answer, consumers reach for helpers like `extract_json`
 (`crates/amplihack-cli/src/commands/orch.rs`): try ```` ```json ```` fences,
 then untagged fences, then a left-to-right balanced-brace scan with `serde_json`.
@@ -96,8 +95,8 @@ flowchart LR
    failure, prompt-write failure, or timeout) it emits a `ProcessResult::err`
    with `result == None` and never reads the sink.
 
-stdout capture is completely unchanged. `output` and `stderr` mean exactly what
-they meant before this feature existed.
+stdout capture is not affected. `output` and `stderr` mean the same whether or
+not the caller opts in.
 
 ---
 
@@ -141,14 +140,14 @@ The public surface lives in the `amplihack-orchestration` crate.
 
 ### `RunOptions.result_sink`
 
-`RunOptions` gains one optional, additive field:
+`RunOptions` has an optional field:
 
 | Field         | Type               | Default | Meaning                                                        |
 | ------------- | ------------------ | ------- | -------------------------------------------------------------- |
 | `result_sink` | `Option<PathBuf>`  | `None`  | When `Some(path)`, enable the clean channel for this run.      |
 
-- `RunOptions::new(prompt, process_id)` sets `result_sink: None`. **Existing
-  callers are unchanged** — the field defaults off.
+- `RunOptions::new(prompt, process_id)` sets `result_sink: None`, so the field
+  defaults off.
 - `RunOptions::with_result_sink(path)` is a builder method that returns the
   options with the sink enabled:
 
@@ -156,12 +155,9 @@ The public surface lives in the `amplihack-orchestration` crate.
   let opts = RunOptions::new(prompt, id).with_result_sink(sink_path);
   ```
 
-All previously existing fields (`prompt`, `process_id`, `timeout`, `model`,
-`working_dir`) keep their exact prior semantics.
-
 ### `ProcessResult.result`
 
-`ProcessResult` gains one optional, additive field:
+`ProcessResult` has an optional field:
 
 | Field       | Type              | Default | Meaning                                                          |
 | ----------- | ----------------- | ------- | ---------------------------------------------------------------- |
@@ -173,10 +169,8 @@ Semantics:
 - `None` — the caller did not opt in, **or** the child did not write the sink,
   **or** the contents were not valid UTF-8 (see [Verbatim guarantee](#verbatim-guarantee)).
 
-All existing fields (`exit_code`, `output`, `stderr`, `duration`, `process_id`)
-are unchanged. The constructors `ProcessResult::ok(...)` and
-`ProcessResult::err(...)` both initialise `result` to `None`, so callers that go
-through those constructors compile without changes. Code that builds a
+The constructors `ProcessResult::ok(...)` and
+`ProcessResult::err(...)` both initialise `result` to `None`. Code that builds a
 `ProcessResult` via a **struct literal** (e.g. the runner's own success arm)
 adds `result` explicitly — see [Implementation notes](#implementation-notes).
 
@@ -234,8 +228,7 @@ allocate sinks themselves or that build child commands manually.
 **Read by:** the spawned agent / recipe step
 
 When present and non-empty, the child should write its final answer to this
-path. When absent or empty, the child behaves exactly as before (answer on
-stdout only). The runner captures the file's contents verbatim into
+path. When absent or empty, the child puts its answer on stdout only. The runner captures the file's contents verbatim into
 `ProcessResult.result` after the child exits.
 
 Important runner behaviours:
@@ -256,7 +249,7 @@ See also [Environment Variables — Reference](./environment-variables.md#amplih
 ## The invocation contract
 
 The clean channel is defined as a small, stable contract so that consumers
-outside this crate — the external `recipe-runner-rs` binary and Simard — can
+outside this crate, such as the external `recipe-runner-rs` binary, can
 honour it without linking against `amplihack-orchestration`:
 
 1. **Runner side.** If a step requests the clean channel, the runner:
@@ -276,8 +269,7 @@ honour it without linking against `amplihack-orchestration`:
 
 3. **Consumer side.** A consumer reads the step's `result`. If `result` is
    present it is authoritative and requires **no** post-processing. If `result`
-   is absent, the consumer falls back to scraping `output` exactly as it does
-   today.
+   is absent, the consumer falls back to scraping `output`.
 
 The contract is intentionally minimal: one env var, one file, verbatim capture.
 There is no schema, no framing, no handshake, and no dependency direction from
@@ -307,8 +299,8 @@ string:
   (consumers fall back to `output`). This prevents a hostile or runaway child
   from forcing an unbounded allocation.
 - **UTF-8.** `result` is a `String`; non-UTF-8 sink bytes yield `None` rather
-  than a lossy replacement. (Answers are text; binary payloads are out of
-  scope for v1.)
+  than a lossy replacement. (Answers are text; binary payloads are not
+  supported.)
 
 Empty file vs. unwritten file: an existing zero-length sink is treated as "not a
 meaningful answer" and reported as `None`, so a child that opts out by simply not
@@ -320,21 +312,21 @@ deliberately the same signal, and no consumer needs to distinguish them.
 
 ## Fallback and back-compatibility
 
-The feature is strictly additive and opt-in. The compatibility matrix:
+The channel is opt-in. The compatibility matrix:
 
 | Caller opts in? | Child writes sink? | `result`        | `output`        | Consumer behaviour                     |
 | --------------- | ------------------ | --------------- | --------------- | -------------------------------------- |
-| No              | —                  | `None`          | stdout (as before) | Legacy: scrape `output`.            |
+| No              | —                  | `None`          | stdout          | Scrapes `output`.                      |
 | Yes             | No                 | `None`          | stdout          | Falls back to scraping `output`.       |
 | Yes             | Yes                | `Some(answer)`  | stdout          | Reads `result`; no scraping needed.    |
 
 Guarantees:
 
-- Existing recipes and steps that read stdout keep working unchanged.
-- Existing `ProcessResult` / `RunOptions` constructors compile unchanged
-  (`result` and `result_sink` default off).
-- The `extract_json` / brace-scan helpers are **not** removed or deprecated;
-  they remain the fallback path for the "no clean channel" case.
+- Recipes and steps that read stdout need no change.
+- The `ProcessResult` / `RunOptions` constructors leave `result` and
+  `result_sink` off.
+- The `extract_json` / brace-scan helpers are the fallback path for the "no
+  clean channel" case.
 
 The recommended consumer idiom always degrades safely:
 
@@ -416,10 +408,9 @@ async fn run_delivered_command(
   or timeout failure) uses `ProcessResult::err`, which leaves `result = None`, so
   a failed run never touches the sink — matching the
   [error-path semantics](#how-it-works) above.
-- **Additive fields.** `ProcessResult.result` and `RunOptions.result_sink` both
+- **Defaults.** `ProcessResult.result` and `RunOptions.result_sink` both
   default to `None` in `ProcessResult::ok` / `ProcessResult::err` and
-  `RunOptions::new`, so existing constructors and call sites compile and behave
-  unchanged.
+  `RunOptions::new`.
 - **Concurrency falls out naturally.** The sink is per invocation of
   `run_delivered_command`, so each parallel `run()` in `debate` / `n_version` /
   `expert_panel` gets its own channel as long as callers allocate a distinct
@@ -439,7 +430,7 @@ The clean channel is designed so that opting in never widens the trust boundary.
 | SEC-5  | `result` is treated as **untrusted** child output — same trust level as `output`. Consumers must not `eval`/execute it. |
 | SEC-6  | The runner creates the run's runtime directory owner-only (`0700` on Unix), keeping every sink inside it private to the owner. The child writes the sink file itself; the runner sets no mode on the file, relying on the owner-only directory to keep it private. |
 | SEC-10 | When the caller does not opt in, the runner `env_remove`s any inherited `AMPLIHACK_RESULT_SINK` so a stale ancestor value can never redirect capture. |
-| SEC-12 | The capability is additive and opt-in; the default path (no sink) is byte-identical to prior behaviour.     |
+| SEC-12 | The capability is opt-in; without a sink, only stdout and stderr are captured.                              |
 | SEC-13 | The reader **refuses a symlinked sink**: `read_sink_verbatim` `lstat`s the path and returns `None` for a symlink rather than following it, so a sink swapped for a symlink can never redirect the runner into reading an arbitrary file (e.g. a secret) and handing it back as the "clean" answer. |
 
 The sink carries a *free-text answer*, not code or a command. It is data, and
@@ -454,27 +445,19 @@ No. The channel is free text. JSON, a single verdict word, prose, or a diff are
 all fine — whatever the child writes is returned verbatim.
 
 **What if the child crashes before writing the sink?**
-`result` is `None` and the consumer falls back to `output`. No regression versus
-today.
+`result` is `None` and the consumer falls back to `output`.
 
 **Can I use a file descriptor instead of a path?**
-Not in v1. FDs are cross-platform-fragile and cannot be consumed by a pinned-git
-library dependency. A runner-allocated file path is the contract; FD transport is
-explicitly out of scope.
+No. FDs are cross-platform-fragile and cannot be consumed by a pinned-git
+library dependency. A runner-allocated file path is the contract.
 
 **Does this change the recipe schema?**
-No. v1 requires no recipe-schema change. If a per-step opt-in flag is added
-later it will be `#[serde(default)]` and remain back-compatible.
+No.
 
 **Where does the sink file live?**
 Under the run's runtime directory (see
 [`AMPLIHACK_RUNTIME_ROOT`](./environment-variables.md#amplihack_runtime_root)),
 allocated by the runner with owner-only permissions.
-
-**Downstream consumers.** After this ships, pinned consumers (Simard
-distillation, merge-verdict evaluation) can bump their `amplihack-rs` dependency
-and read `ProcessResult.result` / the `AMPLIHACK_RESULT_SINK` contract instead of
-scraping stdout. See the PR body for the exact pinned-rev bump.
 
 ---
 

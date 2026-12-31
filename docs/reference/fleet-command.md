@@ -1,6 +1,6 @@
 # amplihack fleet — CLI Reference
 
-Full reference for the `fleet` subcommand introduced in **v0.5.0**.
+Full reference for the `fleet` subcommand.
 
 `amplihack fleet` has two operating modes:
 
@@ -326,16 +326,16 @@ amplihack fleet watch <VM_NAME> <SESSION_NAME> [--lines <N>]
 Enqueue a new task into the fleet task queue for dispatch by the admiral.
 
 ```
-amplihack fleet add-task <PROMPT> [--repo <URL>] [--priority high|medium|low] [--agent claude|copilot|codex] [--mode auto|code|ask] [--max-turns <N>] [--protected]
+amplihack fleet add-task <PROMPT> [--repo <URL>] [--priority critical|high|medium|low] [--agent claude|amplifier|copilot] [--mode auto|ultrathink] [--max-turns <N>] [--protected]
 ```
 
 | Flag          | Type   | Default    | Description                                                  |
 | ------------- | ------ | ---------- | ------------------------------------------------------------ |
 | `PROMPT`      | string | (required) | Task description given to the agent                          |
 | `--repo`      | URL    | (none)     | Repository to clone on the VM before starting the session    |
-| `--priority`  | enum   | `medium`   | Queue priority: `high`, `medium`, or `low`                   |
-| `--agent`     | enum   | `claude`   | Agent binary: `claude`, `copilot`, or `codex`                |
-| `--mode`      | enum   | `auto`     | Launch mode: `auto`, `code`, or `ask`                        |
+| `--priority`  | enum   | `medium`   | Queue priority: `critical`, `high`, `medium`, or `low`       |
+| `--agent`     | enum   | `claude`   | Agent binary: `claude`, `amplifier`, or `copilot`            |
+| `--mode`      | enum   | `auto`     | Launch mode: `auto` or `ultrathink`                          |
 | `--max-turns` | u32    | 20         | Maximum agent turns before the admiral considers escalation   |
 | `--protected` | bool   | false      | Mark task as protected (admiral will not auto-restart it)    |
 
@@ -354,8 +354,8 @@ amplihack fleet add-task \
 
 ### `fleet setup`
 
-Initialise the fleet home directory (`~/.claude/runtime/fleet/`) and create the
-default task queue file.  Safe to run repeatedly (idempotent).
+Check for `azlin` and the `az` CLI.  It installs nothing and exits `1` when
+`azlin` is missing.  Safe to run repeatedly.
 
 ```
 amplihack fleet setup
@@ -552,8 +552,8 @@ Two background threads run independently of the render loop:
 
 | Thread | Interval | Source                       | Message type                    | Shutdown                                       |
 | ------ | -------- | ---------------------------- | ------------------------------- | ---------------------------------------------- |
-| T4     | 500 ms   | `~/.claude/runtime/locks/`   | `RefreshMsg::Sessions`          | Exits when receiver is dropped (`send()` → `Err`) |
-| T5     | 5 s      | `tmux capture-pane`          | `RefreshMsg::CaptureUpdate` | Exits on channel close, or immediately if `tmux` is absent |
+| Sessions | 500 ms | `~/.claude/runtime/locks/`   | `RefreshMsg::Sessions`          | Exits when receiver is dropped (`send()` → `Err`) |
+| Capture | 5 s     | `tmux capture-pane`          | `RefreshMsg::CaptureUpdate` | Exits on channel close, or immediately if `tmux` is absent |
 
 Neither thread blocks the keyboard input loop.  Both self-exit without
 panicking when the main thread drops the `mpsc` receiver — the `send()`
@@ -673,9 +673,9 @@ any code path that a user or the fleet orchestration loop can reach.
 
 ### What the `no_python_probe` tests enforce
 
-The test suite includes a module tagged `no_python_probe` in the `fleet`
-crate.  These tests verify, at the Rust unit-test level, that no `fleet`
-code path spawns a subprocess named `python` or `python3`.
+The integration tests in `tests/integration/no_python_probe_test.rs` run the
+built binary with no Python interpreter available, including
+`amplihack fleet --help`.
 
 **What the guarantee covers:**
 
@@ -685,10 +685,10 @@ code path spawns a subprocess named `python` or `python3`.
 - The LLM reasoner backend subprocess is always `claude` (or the binary at
   `AMPLIHACK_FLEET_REASONER_BINARY_PATH`) — never a Python script.
 
-**What would cause a `no_python_probe` test to fail:**
+**What breaks the guarantee:**
 
 - Adding a `Command::new("python")` or `Command::new("python3")` call anywhere
-  in `src/commands/fleet.rs` or its dependencies.
+  in `src/commands/fleet/` or its dependencies.
 - Adding a helper script that the fleet command calls via `Command::new("sh")`
   where the script itself invokes Python.
 - Using a Rust crate that spawns a Python subprocess as part of its
@@ -698,14 +698,14 @@ code path spawns a subprocess named `python` or `python3`.
 
 ```sh
 # Run only no_python_probe tests:
-cargo test -p fleet no_python_probe
+cargo test -p amplihack --test integration no_python_probe
 
 # Run the full smoke probe (also validates at runtime with Python stripped
 # from PATH):
 ./scripts/probe-no-python.sh
 ```
 
-Both must pass on every PR that touches `src/commands/fleet.rs`.
+Both must pass on every PR that touches `src/commands/fleet/`.
 
 See [Validate No-Python Compliance](../howto/validate-no-python.md) for the
 full probe workflow and CI integration instructions.
@@ -749,7 +749,7 @@ remains intact because `rename(2)` was not reached.
 
 ## Security requirements for contributors
 
-Every pull request that modifies `src/commands/fleet.rs` or any file under
+Every pull request that modifies any file under
 `src/commands/fleet/` must satisfy the following checklist before merge.
 
 ### Pre-merge checklist

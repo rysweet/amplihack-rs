@@ -93,7 +93,7 @@ amplihack eval run --analyze --score-threshold 0.6
 #   failure_mode -> affected_component -> prompt_template
 ```
 
-### Phase 3: RESEARCH (New)
+### Phase 3: RESEARCH
 
 The critical thinking step that prevents blind changes. For each proposed
 improvement:

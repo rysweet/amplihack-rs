@@ -226,8 +226,8 @@ The next-action agent always invokes `autodrive-completion-write`. It selects
 writes `evaluate` with a reason, including for missing or unreadable records.
 Only failure of the writer itself stops selection without a decision.
 Absent `.minor` or `.severity` sidecars do not prevent `CLEAN` completion.
-See the [completion contract](autodrive-crusty-completion.md) for dispatch and
-follow-up requirements.
+Dispatch: [module](../../crates/amplihack-cli/src/commands/orch/autodrive_completion/README.md);
+follow-ups: [Minor review findings](autodrive-goal-loop.md#minor-review-findings).
 
 ## Recovery and cleanup
 

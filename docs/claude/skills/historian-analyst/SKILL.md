@@ -957,10 +957,6 @@ _Differences_:
 
 **Description**: "Oldest professional association of historians in United States and largest in the world"
 
-**Membership**: 11,000 (2025)
-
-**2025 President**: Ben Vinson III
-
 **Website**: https://www.historians.org/
 
 **Sources**:
@@ -982,10 +978,10 @@ _Differences_:
 
 **Access**: https://academic.oup.com/ahr
 
-**2025 Content Examples**:
+**Examples of topics covered**:
 
-- June: Opium, slavery terminology, counterrevolution
-- September: Korean atomic bomb survivors, Jamaican socialists, naturalized citizens in China
+- Opium, slavery terminology, counterrevolution
+- Korean atomic bomb survivors, Jamaican socialists, naturalized citizens in China
 
 **Sources**:
 

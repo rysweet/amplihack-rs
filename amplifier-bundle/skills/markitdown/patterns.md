@@ -1,6 +1,6 @@
 # MarkItDown Production Patterns
 
-Production-tested patterns, anti-patterns, and optimization strategies for using MarkItDown at scale.
+Patterns, anti-patterns, and optimization strategies for using MarkItDown at scale.
 
 ## Table of Contents
 
@@ -834,4 +834,4 @@ converter = MonitoredConverter()
 
 ---
 
-All patterns have been production-tested. Choose patterns based on your scale, security requirements, and infrastructure.
+Choose patterns based on your scale, security requirements, and infrastructure.

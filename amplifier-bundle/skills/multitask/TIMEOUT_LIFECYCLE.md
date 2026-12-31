@@ -1,287 +1,112 @@
 # Multitask Timeout & Lifecycle
 
-The multitask orchestrator tracks every workstream through a well-defined lifecycle state machine. When a workstream exceeds its time budget or is interrupted, its state is preserved so work can be resumed later — no progress is lost.
-
-## Lifecycle States
-
-```
-                         ┌─────────────────────────┐
-                         │         pending          │
-                         └────────────┬────────────┘
-                                      │ launch
-                                      ▼
-                         ┌─────────────────────────┐
-                         │         running          │
-                         └──┬──────┬───────────┬───┘
-                            │      │           │
-                    success  │  failure     timeout / interrupt
-                            │      │           │
-                            ▼      ▼           ▼
-                      completed   ┌───────────────────────┐
-                                  │ does checkpoint exist? │
-                                  └──────────┬────────────┘
-                                        yes  │  no
-                                   ┌─────────┴──────────┐
-                                   ▼                    ▼
-                          failed_resumable      failed_terminal
-                  (resume later; workdir kept)  (cleanup eligible)
-
-      timeout ──────────────────────────────► timed_out_resumable
-      interrupt ────────────────────────────► interrupted_resumable
-      abandoned ────────────────────────────► abandoned
-```
-
-### State Descriptions
-
-| State | Meaning | Cleanup Eligible |
-|---|---|---|
-| `pending` | Not yet launched | No |
-| `running` | Subprocess active | No |
-| `completed` | Exited 0 — all done | **Yes** |
-| `failed_resumable` | Non-zero exit with saved progress | No |
-| `failed_terminal` | Non-zero exit, no saved progress | **Yes** |
-| `timed_out_resumable` | Time budget exceeded; workdir preserved | No |
-| `interrupted_resumable` | Ctrl+C or explicit interrupt; workdir preserved | No |
-| `abandoned` | Explicitly marked abandoned | **Yes** |
-
-**Resumable states** (`failed_resumable`, `timed_out_resumable`, `interrupted_resumable`) are never cleaned up automatically. Their workdirs and state files remain on disk so work can continue.
-
-**Cleanup-eligible states** (`completed`, `failed_terminal`, `abandoned`) are safe to remove from disk. The orchestrator will not delete working trees in resumable states even when cleanup is requested.
-
----
-
-## Timeout Policies
-
-Every workstream has a `timeout_policy` that controls what happens when `max_runtime` is exceeded.
-
-### `interrupt-preserve` (default)
-
-Sends SIGTERM → waits 10 s → SIGKILL to the subprocess, then saves the workstream state as `timed_out_resumable`. The workdir and all partial output are preserved.
-
-```
-Workstream timed out after 7200s
-→ subprocess terminated (SIGTERM / SIGKILL)
-→ lifecycle_state = "timed_out_resumable"
-→ state file written, workdir kept
-→ resume later with same issue number
-```
-
-### `continue-preserve`
-
-Does **not** terminate the subprocess. Marks the orchestrator's view of the workstream as `timed_out_resumable` so it no longer counts against the monitor's budget, but the subprocess runs to completion in the background. State is written so any future `add()` with the same issue can observe the final result.
-
-```
-Workstream timed out after 7200s
-→ subprocess continues running
-→ lifecycle_state = "timed_out_resumable" (persisted)
-→ orchestrator moves on; subprocess finishes when it finishes
-```
-
-Use `continue-preserve` when the workstream task must not be interrupted (e.g., a long running deploy or eval pass) but you want the orchestrator to stop waiting for it.
-
-### Configuring the Policy
-
-**Per workstream** — in the JSON config:
-
-```json
-{
-  "issue": 123,
-  "branch": "feat/my-feature",
-  "task": "...",
-  "timeout_policy": "continue-preserve",
-  "max_runtime": 10800
-}
-```
-
-**Global default** — via environment variable (applies to every workstream that does not set its own policy):
-
-```
-AMPLIHACK_TIMEOUT_POLICY=continue-preserve
-```
-
-**In code** via `add()`:
-
-```python
-orch.add(
-    issue=123,
-    branch="feat/my-feature",
-    description="...",
-    task="...",
-    timeout_policy="continue-preserve",
-    max_runtime=10800,
-)
-```
-
-If an unrecognised value is supplied, a `warnings.warn` is emitted and the default policy (`interrupt-preserve`) is used.
-
----
-
-## `max_runtime`
-
-Maximum wall-clock seconds a workstream may run before the timeout policy fires.
-
-| Setting | Value |
-|---|---|
-| **Default** | `7200` (2 hours) |
-| **Minimum** | `0` (fires immediately — useful for testing) |
-| **Override (global)** | `AMPLIHACK_MAX_RUNTIME` env var (seconds) |
-| **Override (per workstream)** | `max_runtime` field in JSON config or `add()` kwarg |
-| **Invalid value** | Falls back to default, warning emitted |
-
----
-
-## Resumption
-
-Any workstream in a resumable state can be relaunched. The orchestrator restores:
-
-- `worktree_path` — the existing checkout (no re-clone needed)
-- `checkpoint_id` — the last successfully completed recipe step
-- `resume_checkpoint` — forwarded to the Recipe Runner so it skips completed steps
-- `resume_context` — arbitrary key/value dict stored in the state file by the workstream itself
-
-### Automatic Resume on `add()` with `"TBD"` Issue
-
-If you pass `issue="TBD"` and a matching saved state exists (same `branch` + `description`), the orchestrator automatically reuses the saved workstream rather than creating a new GitHub issue:
-
-```python
-orch.add(
-    issue="TBD",          # ← triggers saved-state search
-    branch="feat/my-feature",
-    description="JWT auth",
-    task="...",
-)
-# If a prior timed_out_resumable state exists for that branch+description,
-# the prior issue number is reused and work resumes from checkpoint.
-```
-
-### Manual Resume
-
-```python
-orch = ParallelOrchestrator(repo_url=REPO_URL)
-orch.setup()
-orch.add(issue=123, branch="feat/my-feature", description="...", task="...")
-# The state file at /tmp/amplihack-workstreams/state/ws-123.json is read
-# automatically; if it is in a resumable state the checkpoint is restored.
-orch.launch_all()
-orch.monitor()
-```
-
----
-
-## State Files
-
-Every workstream writes two files under `/tmp/amplihack-workstreams/state/`:
-
-| File | Purpose |
-|---|---|
-| `ws-<issue>.json` | Primary state: lifecycle, checkpoint, worktree path, runtime config |
-| `ws-<issue>.progress.json` | Sidecar: current recipe step, incremental progress emitted by the workstream |
-
-Both files are written atomically (write to `.tmp`, then `rename`) and permissions are set to `0o600` so only the owning user can read them.
-
-### State File Schema (`ws-<issue>.json`)
-
-```json
-{
-  "issue": 123,
-  "branch": "feat/my-feature",
-  "description": "JWT auth",
-  "lifecycle_state": "timed_out_resumable",
-  "cleanup_eligible": false,
-  "checkpoint_id": "implement-changes",
-  "worktree_path": "/tmp/amplihack-workstreams/ws-123/worktrees/feat/my-feature",
-  "work_dir": "/tmp/amplihack-workstreams/ws-123",
-  "max_runtime": 7200,
-  "timeout_policy": "interrupt-preserve",
-  "attempt": 1,
-  "last_step": "implement-changes",
-  "resume_context": {}
-}
-```
-
----
-
-## Log Management
-
-Each workstream writes stdout and stderr to `log-<issue>.txt` in `tmp_base`. Log growth is capped to prevent `/tmp` exhaustion.
-
-| Setting | Default | Override |
-|---|---|---|
-| Max log size | `100 MB` | `AMPLIHACK_MAX_LOG_BYTES` env var |
-
-When a log reaches the cap, writes stop and a truncation notice is written to stderr. The subprocess continues running.
-
----
-
-## Security
-
-### Delegate Injection Prevention
-
-Subprocess delegates are validated against a frozenset allowlist before any process is spawned:
-
-```
-VALID_DELEGATES = {"amplihack claude", "amplihack copilot", "amplihack amplifier"}
-```
-
-Any value not in this set (from `AMPLIHACK_DELEGATE` env var or auto-detection) is rejected and the orchestrator falls back to the next candidate. This prevents injection of arbitrary executables via environment variables.
-
-### Path Sanitisation
-
-All paths derived from `issue_id` (a user-supplied integer) are sanitised before use:
-
-1. `_SAFE_ID_RE` strips non-alphanumeric characters (allows only `[a-zA-Z0-9_-]`)
-2. The resolved candidate path is verified to be inside `state_dir` using `str.startswith`
-3. Any path that escapes `state_dir` raises `ValueError`
-
-### Shell Argument Quoting
-
-All values injected into generated shell scripts (`run.sh`) use `shlex.quote()`. No `shell=True` subprocess calls exist in the orchestrator.
-
-### Subprocess Call Form
-
-All subprocess invocations use list-form args (`["cmd", "arg1", "arg2"]`), never string form with `shell=True`.
-
----
-
-## Environment Variables Reference
-
-| Variable | Default | Description |
-|---|---|---|
-| `AMPLIHACK_TIMEOUT_POLICY` | `interrupt-preserve` | Default timeout policy for all workstreams |
-| `AMPLIHACK_MAX_LOG_BYTES` | `104857600` (100 MB) | Per-workstream log size cap |
-| `AMPLIHACK_DELEGATE` | *(auto-detected)* | Override the subprocess delegate binary |
-| `AMPLIHACK_MAX_DEPTH` | `3` | Max recursion depth passed to launched agents |
-| `AMPLIHACK_MAX_SESSIONS` | `10` | Max concurrent sessions passed to launched agents |
-
----
-
-## Quick Reference
+## Set a time budget
+
+Run from the repository with a [workstreams JSON file](reference.md#json-config-format).
+Each child's clock starts when it launches. The default budget is 7200 seconds
+(two hours) and the default policy is `continue-preserve`.
 
 ```bash
-# Multitask parallel orchestration via CLI
-amplihack multitask orchestrate \
-  --repo-url "https://github.com/org/repo"
-
-# Add workstreams with custom timeouts
-amplihack multitask add \
-  --issue 100 \
-  --branch "feat/fast-task" \
-  --description "Fast task" \
-  --task "..." \
-  --timeout-policy "interrupt-preserve" \
-  --max-runtime 3600   # 1 hour
-
-amplihack multitask add \
-  --issue 101 \
-  --branch "feat/long-task" \
-  --description "Long task" \
-  --task "..." \
-  --timeout-policy "continue-preserve" \
-  --max-runtime 14400  # 4 hours
-
-amplihack multitask launch-all
-amplihack multitask monitor   # blocks; each ws has its own budget
-amplihack multitask report
+amplihack multitask run workstreams.json --max-runtime 3600 --timeout-policy interrupt-preserve
 ```
 
-See also: [`reference.md`](reference.md) for the full API, [`examples.md`](examples.md) for worked examples.
+The options set defaults for the run. To give one workstream a different
+budget or policy, set `max_runtime` or `timeout_policy` in its JSON entry.
+For example, the linked entry keeps its 10800-second budget and continues
+running despite the command options above. Saved values for the same issue
+take precedence over both.
+
+The command rejects an unknown `--timeout-policy`. The JSON reader accepts
+any policy string, but only the exact string `interrupt-preserve` enables
+interruption. Supply the budget as a nonnegative integer in seconds.
+A quoted number fails JSON configuration parsing. Zero makes the workstream
+eligible for timeout at the first monitor check.
+
+## Timeout policies
+
+The monitor checks timeouts before collecting status, then waits 10 seconds
+between passes. When a verified child reaches its budget, the monitor
+records `timed_out_resumable` in the state file and applies the policy.
+
+- **`continue-preserve`** leaves the child running. Use it for work that
+  should continue past the budget.
+- **`interrupt-preserve`** checks that the child belongs to the workstream
+  and that its log has been idle for at least `AMPLIHACK_IDLE_TIMEOUT_SECS`
+  (default 300 seconds). If both checks pass, the monitor kills only the
+  direct child and waits for it to exit. A recipe step's shell and its
+  command can keep running in the work directory. A recent log update
+  or a failed log check leaves the child running.
+
+For either policy, the status check counts a live, verified child as
+`running` again. Monitoring continues even if the saved state says
+`timed_out_resumable`. The monitor stops counting a child when it exits
+or when it can no longer verify the process against the saved workstream
+and process details. A process record older than `max_runtime + 3600`
+seconds no longer passes verification. Expiry alone does not stop the child.
+
+## Lifecycle states
+
+| State | Meaning |
+| --- | --- |
+| `pending` | Prepared for launch |
+| `running` | Child launched |
+| `completed` | Normal completion with exit code zero |
+| `failed_resumable` | Nonzero exit with a checkpoint ID |
+| `failed_terminal` | Nonzero exit without a checkpoint ID |
+| `timed_out_resumable` | Budget reached, possibly with a live child |
+| `interrupted_resumable` | Reserved for shutdown cleanup, which the command does not reach |
+| `abandoned` | Marked for cleanup |
+
+On exit, the monitor retains an `interrupt-preserve` timeout. Otherwise it
+records completion or failure. Ctrl+C does not stop the monitor. A terminal
+also sends it to the children, and a child that it ends is recorded by its
+exit status like any other. Without a checkpoint ID that is `failed_terminal`,
+and the monitor then removes the work directory. Save any work you need
+from that directory before you press Ctrl+C.
+
+## State and resumption
+
+Run `amplihack multitask status` to read saved state. Use `--base-dir DIR`
+to inspect a different artifact directory. The command reads saved files
+and does not check for live processes.
+
+Before resuming, check the work directory for a live child or recipe step
+and stop any processes from the previous run that are still working there.
+If you resume the same issue while a step is still running, the two
+runs can write to the same files in the shared work directory.
+
+To resume, run `amplihack multitask run workstreams.json` with the same
+issue number. The orchestrator restores saved fields including the branch,
+description, worktree path, attempt count and timeout settings. It reuses
+the existing work directory if the saved state is ineligible for cleanup.
+In recipe mode a saved `checkpoint_id` becomes `resume_checkpoint` in
+the recipe context. The recipe determines how to use it.
+
+Look under `amplihack-workstreams` in the system temporary directory.
+
+- `state/ws-<issue>.json` holds the lifecycle state, `current_step`,
+  checkpoint, paths and process details. The orchestrator writes a temporary
+  file and renames it into place. New state files use mode `0600` on Unix.
+- `state/ws-<issue>.progress.json` is the path supplied to the recipe for
+  progress updates. The status command skips these files.
+- `log-<issue>.txt` captures the child's standard output. Set
+  `AMPLIHACK_MAX_LOG_BYTES` to change the 104857600-byte (100 MiB) limit.
+  Lines that do not fit still go to the console. When capture ends, the
+  log records how many bytes were discarded. A capped log can appear idle
+  even while the child produces output.
+
+## Cleanup
+
+After an exit, the monitor removes work directories eligible for automatic
+cleanup (`completed`, `failed_terminal` or `abandoned`) and keeps the logs.
+It leaves resumable directories in place.
+
+```bash
+amplihack multitask cleanup workstreams.json --dry-run
+amplihack multitask cleanup workstreams.json
+```
+
+Preview the list first. Explicit cleanup checks the pull request for each
+configured branch with `gh`. If it has merged and the work directory exists,
+cleanup removes that directory and its state file regardless of lifecycle
+state. Logs remain separate.

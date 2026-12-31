@@ -1,7 +1,6 @@
 ---
 title: Dev-Orchestrator Routing Contract
 description: Deterministic routing rules for smart-orchestrator task and workstream execution.
-last_updated: 2026-10-29
 review_schedule: quarterly
 owner: amplihack
 doc_type: reference

@@ -1,6 +1,6 @@
 # Silent Degradation Audit
 
-Multi-wave audit system for detecting code that fails silently in production.
+Find silent failures in production code.
 
 ## Quick Start
 
@@ -15,14 +15,15 @@ cat .silent-degradation-findings.json
 
 ## What It Detects
 
-6 categories of silent degradation:
+7 categories are available.
 
 1. **Dependency Failures**: Import errors, missing modules, API fallbacks
 2. **Config Errors**: Missing env vars, bad defaults, silent config failures
-3. **Background Work**: Async task failures, queue processing errors
-4. **Test Effectiveness**: Happy path tests that miss error cases
+3. **Background Work**: Async task and queue failures
+4. **Test Effectiveness**: Untested error cases
 5. **Operator Visibility**: Missing logs, metrics, alerts
 6. **Functional Stubs**: Empty implementations, ignored parameters
+7. **Resource Accumulation** includes unbounded caches and leaked handles
 
 ## How It Works
 
@@ -98,10 +99,6 @@ quality-audit-workflow → Phase 2 → silent-degradation-audit
 ## Supported Languages
 
 Python, JavaScript, TypeScript, Rust, Go, Java, C#, Ruby, PHP
-
-## Battle-Tested
-
-Used on CyberGym codebase, found ~250 bugs across all 6 categories.
 
 ## Documentation
 

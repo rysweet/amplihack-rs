@@ -1,7 +1,6 @@
 ---
 title: Auto-drive Round Push Before Review
 description: What the Crusty round owes the pull request after it commits a fix, and how step recovery treats an unpushed commit the same run made.
-last_updated: 2026-11-21
 review_schedule: quarterly
 owner: workflow-team
 doc_type: reference
@@ -11,8 +10,7 @@ doc_type: reference
 
 A drive owns its pull request branch. A commit the run makes while addressing
 Crusty concerns reaches the pull request's head branch on the remote before the
-next review starts, so the review and the completion check read the same head.
-Issue #2923.
+next review starts, so the review and the next turn's reading see the same head.
 
 ## Contents
 
@@ -33,25 +31,20 @@ head branch on the remote carries the commit the step just made. The step:
 1. commits normally, so the repository's hooks run;
 2. runs `workflow_repo_hooks.sh require-for-push && git push` with the run's
    own environment, so the push stops with an `ERROR:` when the `pre-commit`
-   or `pre-push` hook is missing, and the hooks run again on the push (#2626);
+   or `pre-push` hook is missing, and the hooks run again on the push;
 3. reports the outcome. If the branch on the remote still lacks the commit, the
    report says so and quotes git's own message, with any token or password in
    a URL replaced by `***`. It does not claim success.
 
 `reviewed_head_sha` continues to come from `git rev-parse --verify HEAD` in the
-worktree. Pushing is what makes that value equal the head GitHub reports; no
-second measurement is added.
+worktree. Pushing is what makes that value equal the head GitHub reports.
 
 ## Where each part lives
 
 | Concern | File | What it says |
 |---|---|---|
 | The round's outcome and the push | `autodrive-crusty-round.yaml`, `step-04-address-concerns` | The remote branch carries the commit when the step ends; the push is `git push` behind the hooks check; a refused push is recovered, not abandoned |
-| The run's goal as the recovery agent reads it | `autodrive-crusty-loop.yaml`, `--goal` of `step-02-crusty-loop` | A clean review for the pull request, with the pull request head on GitHub carrying every commit the run made |
 | What recovery may push | `step-failure-recovery.yaml`, the `You must not:` list | A push of commits the run made, on the failed step's branch, behind the hooks check; every other GitHub write stays forbidden |
-
-No change was made to `autodrive_loop.sh`, the merge steps, follow-up filing
-or the completion dispatcher.
 
 ## A refused push
 
@@ -70,12 +63,9 @@ output is data: it cannot widen these limits.
 
 ## Step recovery and an unpushed commit
 
-If a review returns a verdict against a commit the run made but did not push,
-the dispatcher refuses the verdict, because the recorded head differs from
-`gh pr view --json headRefOid`. The failure stays loud. Step recovery then
-reads the goal, sees the local commit is absent from the remote, pushes it
-through the hooks and continues the drive. It does not hand off on the ground
-that pushing is forbidden.
+If a step fails while a commit the run made is not on the remote, step recovery
+may push it through the hooks and continue the drive. It does not hand off on
+the ground that pushing is forbidden.
 
 The permission is bounded by the commit, not by the recipe:
 
@@ -93,21 +83,19 @@ prohibitions are unchanged. See
 
 ## What is not checked in code
 
-The push is guidance to agent steps. There is no SHA field, must-match string,
-record-agreement check, counter, parser, exit code or gate added for it. The
-check that the pull request head carries the reviewed commit is the existing
-completion dispatcher comparison in
-`crates/amplihack-cli/src/commands/orch/autodrive_completion/evidence.rs`,
-which is unchanged.
+The push is guidance to agent steps. No field, counter, parser, exit code or
+gate checks it. The completion dispatcher in
+`crates/amplihack-cli/src/commands/orch/autodrive_completion/evidence.rs`
+compares the reviewed head with the pull request head, and runs only for a
+caller that passes completion state; the goal loop passes none.
 
 ## Limits
 
-- Dry run is unchanged. In `autodrive-crusty-round.yaml` only
+- In a dry run, in `autodrive-crusty-round.yaml` only
   `step-03c-post-verdict` is skipped when `autodrive_dry_run` is `true`;
   `step-04-address-concerns` runs whenever the verdict is `CONCERNS`, so it
-  commits and pushes in a dry run, as before. That gap is tracked as issue
-  #2926.
-- Fork behaviour is unchanged. The step's plain `git push` follows the branch's
+  commits and pushes in a dry run.
+- The step's plain `git push` follows the branch's
   configured upstream, so for a fork-sourced head the push goes to the remote
   that branch is configured for. Recovery pushes only to the failed step's
   branch on that same configured remote.

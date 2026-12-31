@@ -359,20 +359,13 @@ interactions.
 
 ### Mermaid on Azure DevOps (native rendering; else local image or fenced source)
 
-Azure DevOps historically did **not** render mermaid in PR descriptions or PR
-comments — only in markdown file previews, the PR file-diff view, and Wiki pages
-(Sprint 246–259, 2024–2025). As of **Sprint 274 (May 2026)**, ADO added native
-` ```mermaid ` rendering in **PR descriptions, comments, and wikis** (rolling out
-across organizations).
+**Preferred (native).** Verify support in the target organization or its
+release notes. When Azure DevOps renders Mermaid in PR descriptions, comments
+and wikis, keep the native ` ```mermaid ` fence as on GitHub.
 
-**Preferred (native).** When the target ADO organization renders mermaid
-natively (Sprint 274+), keep the native ` ```mermaid ` fence — exactly like
-GitHub, no conversion. Verify against the organization / current release notes,
-since the rollout may not have reached every tenant.
-
-**Fallback (older / not-yet-enabled tenants).** If the organization does not yet
-render mermaid natively in PR descriptions/comments, check for `mmdc` on `PATH`
-first. If `mmdc` is on `PATH`, render each diagram to an **image** and embed it
+**Fallback.** If the organization does not render mermaid natively in
+PR descriptions or comments, check for `mmdc` on `PATH` first.
+If `mmdc` is on `PATH`, render each diagram to an **image** and embed it
 instead of a fenced code block, using the steps below. If `mmdc` is not on
 `PATH`, do not make an image: apply the keep-as-source rule below the table.
 

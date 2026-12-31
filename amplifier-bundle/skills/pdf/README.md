@@ -2,7 +2,7 @@
 
 ## Overview
 
-The PDF skill provides comprehensive PDF manipulation capabilities for Claude Code, enabling text and table extraction, PDF creation, document merging/splitting, and form handling. This is the first Office skill integrated into amplihack, establishing the foundation for the broader Office skills integration.
+The PDF skill provides comprehensive PDF manipulation capabilities for Claude Code, enabling text and table extraction, PDF creation, document merging/splitting, and form handling.
 
 ## Capabilities
 
@@ -32,7 +32,7 @@ The PDF skill follows amplihack's brick philosophy:
 ## Quick Start
 
 1. Install dependencies (see [DEPENDENCIES.md](DEPENDENCIES.md))
-2. Verify installation: `bash ../../scripts/check-skills-no-missing-helpers.sh`
+2. Run the [dependency checks](DEPENDENCIES.md#verification)
 3. Use the skill in Claude Code conversations
 
 Example conversation:
@@ -48,7 +48,6 @@ Claude: [Uses PDF skill to extract tables with pdfplumber and saves to .xlsx]
 - **README.md**: This file - amplihack-specific integration notes
 - **DEPENDENCIES.md**: Complete dependency documentation with installation instructions
 - **examples/**: Practical usage examples
-- **tests/**: Verification tests that skip gracefully if dependencies missing
 
 ## Dependencies
 
@@ -73,14 +72,7 @@ See [DEPENDENCIES.md](DEPENDENCIES.md) for detailed installation instructions.
 
 ## Testing
 
-Run tests to verify the skill:
-
-```bash
-cd .claude/skills/pdf
-pytest tests/ -v
-```
-
-Tests will skip gracefully if dependencies are not installed, showing which features are available.
+Run the [dependency checks](DEPENDENCIES.md#verification) for the packages and tools your workflow uses.
 
 ## Usage Examples
 
@@ -120,9 +112,9 @@ This integration follows amplihack's core principles:
 
 **ImportError for dependencies:**
 
-1. Run verification script: `bash ../../scripts/check-skills-no-missing-helpers.sh`
+1. Run the [package checks](DEPENDENCIES.md#python-packages)
 2. Install missing dependencies from DEPENDENCIES.md
-3. Re-run tests to confirm
+3. Repeat the package checks to confirm the imports work
 
 **OCR not working:**
 
@@ -149,15 +141,12 @@ This skill is sourced from Anthropic's official skills repository. For issues:
 - [SKILL.md](SKILL.md) - Official skill documentation
 - [DEPENDENCIES.md](DEPENDENCIES.md) - Complete dependency list
 - [examples/example_usage.md](examples/example_usage.md) - Usage examples
-- tests/test_pdf_skill.py - Verification tests
 - [Anthropic Skills Repository](https://github.com/anthropics/skills/tree/main/document-skills/pdf)
 
 ## License
 
-The PDF skill is provided by Anthropic under their proprietary license. See SKILL.md and Anthropic's LICENSE.txt for complete terms. The amplihack integration code (this README, DEPENDENCIES.md, tests, examples) follows amplihack's license.
+The PDF skill is provided by Anthropic under their proprietary license. See SKILL.md and Anthropic's LICENSE.txt for complete terms. The amplihack integration code (this README, DEPENDENCIES.md, examples) follows amplihack's license.
 
 ---
 
-**Integration Status**: Complete (PR #1)
-**Last Updated**: 2025-11-08
 **Maintained By**: amplihack project

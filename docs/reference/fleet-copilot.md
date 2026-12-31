@@ -1,162 +1,89 @@
-<!-- Ported from upstream amplihack. Rust-specific adaptations applied where applicable. -->
+# Fleet Co-Pilot: Autonomous Lock Mode
 
-# Fleet Co-Pilot — Autonomous Lock Mode
-
-!!! note "Upstream Reference"
-    File paths in this document reference the upstream Python implementation of
-    amplihack. The amplihack-rs Rust implementation may use different paths and
-    module structures. See the [fleet command reference](fleet-command.md) for
-    Rust-specific details.
-
-The fleet co-pilot merges lock mode with SessionCopilot reasoning into a single
-feature. When you tell Claude to work autonomously, it formulates a goal,
-enables lock mode, and uses LLM reasoning to stay on track until the goal is
-achieved.
+The fleet co-pilot is lock mode with a written goal. When you use the
+`fleet-copilot` skill, the agent formulates a goal, records it, enables lock
+mode and starts working. See the [fleet command reference](fleet-command.md)
+for the `fleet` subcommands.
 
 ## Quick Start
 
-Tell Claude what you want done using natural language:
-
-```
-/amplihack:lock fix the auth bug, make sure all tests pass, then create a PR
-```
-
-Or use the fleet-copilot skill:
+Use the skill and say what you want done:
 
 ```
 /fleet-copilot implement OAuth2 login with PKCE flow and add integration tests
 ```
 
-Claude will:
+The skill tells Claude to:
 
 1. Formulate a goal and definition of done from your words
 2. Write the goal to `.claude/runtime/locks/.lock_goal`
-3. Enable lock mode
+3. Enable lock mode with `amplihack lock`
 4. Start working immediately
+
+To lock without a goal file, use `/amplihack:lock`. Text typed after it becomes
+the message the agent sees when it tries to stop:
+
+```
+/amplihack:lock fix the auth bug, make sure all tests pass, then create a PR
+```
 
 ## CLI Commands
 
 ### fleet setup
 
-Check prerequisites and install azlin if missing. Run on a new machine:
+Check for `azlin` and the `az` CLI. It reports a missing `azlin` and does not
+install it:
 
 ```
-fleet setup
+amplihack fleet setup
 ```
 
 ### fleet copilot-status
 
-Show whether the co-pilot is active, the current goal, and lock state:
+Show whether lock mode is active, and the current goal:
 
 ```
-fleet copilot-status
+amplihack fleet copilot-status
 ```
 
 ### fleet copilot-log
 
-View the co-pilot's decision history (what it decided and why):
+View the decisions recorded in the decision log (what was decided and why).
+The Stop hook does not write to this log:
 
 ```
-fleet copilot-log
-fleet copilot-log --tail 5     # last 5 decisions
+amplihack fleet copilot-log
+amplihack fleet copilot-log --tail 5     # last 5 decisions
 ```
 
 ## How It Works
 
-Two hooks work together:
+While `.lock_active` exists, the Stop hook blocks each attempt to stop, up to
+that threshold, and gives the agent a continuation prompt. It takes the prompt from the first
+usable source:
 
-### LockModeHook (provider:request)
+1. `.claude/runtime/locks/.lock_message`
+2. `.claude/runtime/locks/.continuation_prompt`
+3. A default telling the agent to continue until the task is complete
 
-Injects the goal as a system directive on every LLM call so the agent always
-has context about what it's working toward. Passive — no reasoning here.
+Without a session state root the hook approves at once and leaves the lock in
+place. It does not read the goal file or judge progress towards it.
 
-### Stop Hook (on stop)
+## Ending Lock Mode
 
-When the agent tries to stop, the Stop hook:
+Lock mode ends when:
 
-1. Reads the goal file
-2. Calls `SessionCopilot.suggest()` which:
-   - Reads the full session transcript
-   - Builds rich context (first user message + summarized middle + recent entries)
-   - Reasons about progress toward the goal
-3. Based on the suggestion:
-   - **send_input** (confidence >= 0.6): Blocks stop with specific next-step guidance
-   - **wait**: Blocks stop with a generic "keep working toward goal" prompt
-   - **mark_complete**: Auto-disables lock, tells agent to summarize completed work
-   - **escalate**: Auto-disables lock, tells agent to ask the user for help
-
-Every decision is logged to `.claude/runtime/copilot-decisions/decisions.jsonl`
-for debugging and auditing. View logs with `fleet copilot-log` or in the TUI
-Copilot Log tab.
-
-## Smart Transcript Reading
-
-The co-pilot uses `build_rich_context()` to give the LLM the best possible
-context for reasoning:
-
-1. **First user message**: Always included — this is the original intent
-2. **Summarized middle**: For long sessions, the middle section is summarized
-   (tool counts, file list, error summary) rather than included verbatim
-3. **Recent entries**: The last 500 entries are included in full — no truncation
-
-This means even in a 10-hour session with thousands of entries, the co-pilot
-knows what you originally asked for, what happened along the way, and exactly
-what's happening right now.
-
-## Auto-Disable
-
-Lock mode automatically disables when:
-
-- **Goal achieved**: SessionCopilot returns `mark_complete`
-- **Needs human help**: SessionCopilot returns `escalate`
-- **Manual unlock**: User runs `/amplihack:unlock`
-
-When auto-disabled, the lock and goal files are removed and the agent is told
-to either summarize completed work or explain why it needs help.
+- **You unlock it**: run `/amplihack:unlock` or `amplihack unlock`
+- **The safety valve trips**: the 50th attempt to stop is approved by default
+  (`AMPLIHACK_MAX_LOCK_ITERATIONS`), and the Stop hook removes the lock and
+  goal files
 
 ## Files
 
-!!! note "Upstream Paths"
-    The file paths below reference the upstream Python implementation. In
-    amplihack-rs, equivalent functionality is provided by Rust crates. See the
-    crate documentation for Rust-specific paths.
-
-| File                                                             | Purpose                                  |
-| ---------------------------------------------------------------- | ---------------------------------------- |
-| `.claude/runtime/locks/.lock_active`                             | Lock state (exists = locked)             |
-| `.claude/runtime/locks/.lock_goal`                               | Goal + definition of done                |
-| `.claude/runtime/copilot-decisions/decisions.jsonl`              | Copilot decision log                     |
-| `amplihack lock`, `amplihack unlock`, `amplihack lock-status`      | CLI: lock/unlock/check                   |
-| `amplifier-bundle/tools/amplihack/hooks/stop.py`                 | Stop hook (delegates to copilot handler) |
-| `amplifier-bundle/tools/amplihack/hooks/copilot_stop_handler.py` | Copilot reasoning + decision logging     |
-| `amplifier-bundle/modules/hook-lock-mode/`                       | Provider:request hook for goal injection |
-| `crates/amplihack-fleet/`                           | SessionCopilot engine                    |
-| `crates/amplihack-fleet/`              | LLM system prompt                        |
-| `crates/amplihack-fleet/`         | Goal injection template                  |
-| `crates/amplihack-fleet/`                              | All configurable thresholds              |
-
-## Examples
-
-### Simple task
-
-```
-/amplihack:lock fix the failing test in test_auth.py
-```
-
-Goal formulated: "Fix the failing test in test_auth.py. Definition of Done: test_auth.py passes, no regressions."
-
-### Multi-step task
-
-```
-/amplihack:lock implement user profile page with avatar upload, write tests, create PR
-```
-
-Goal formulated: "Implement user profile page with avatar upload. Definition of Done: profile page renders, avatar upload works, tests cover happy path and errors, PR created on GitHub."
-
-### Keep going
-
-```
-/amplihack:lock keep going until all the TODOs are done
-```
-
-Goal formulated: "Complete all pending TODO items. Definition of Done: no remaining TODO items in task list, tests pass."
+| File or command | Purpose |
+| --- | --- |
+| `.claude/runtime/locks/.lock_active` | Lock state (exists = locked) |
+| `.claude/runtime/locks/.lock_goal` | Goal and definition of done |
+| `.claude/runtime/copilot-decisions/decisions.jsonl` | Decision log read by `fleet copilot-log` |
+| `amplihack lock`, `amplihack unlock`, `amplihack lock-status` | Lock, unlock and check |
+| `crates/amplihack-hooks/src/stop/lock.rs` | Lock handling in the Stop hook |

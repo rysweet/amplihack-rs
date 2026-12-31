@@ -178,7 +178,7 @@ For efficiency, validation panel can process findings in batches:
 
 Each wave:
 
-1. Category agents find new issues (6 agents in parallel)
+1. Up to 7 built-in category agents scan in parallel
 2. Validation panel reviews findings (3 agents in parallel)
 3. Validated findings counted toward convergence
 4. Process repeats until convergence

@@ -857,6 +857,5 @@ To run any example:
 ## Additional Resources
 
 - **SKILL.md**: Complete skill documentation
-- **DEPENDENCIES.md**: Installation instructions
+- [Installation](../DEPENDENCIES.md) and [checks](../DEPENDENCIES.md#dependency-verification)
 - **README.md**: Integration overview
-- **tests/**: Test examples for verification
