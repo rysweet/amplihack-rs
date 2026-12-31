@@ -1,23 +1,15 @@
 # MCP Manager Quickstart Guide
 
-Get started managing MCP (Model Context Protocol) servers in Claude Code in under 5 minutes.
+Use this walkthrough to check an implementation of the [MCP Manager example](README.md).
+This directory contains documentation and a [sample configuration](tests/fixtures/sample_config.json).
+The inputs below illustrate operations and expected results. They are not shell commands.
 
-## What is MCP Manager?
+## Example session
 
-MCP Manager helps you configure, enable, and disable MCP servers through simple commands or natural conversation with Claude.
+### 1. Start with an empty server list
 
-**Two ways to use it:**
-
-1. **Conversational** (recommended): "List my MCPs", "Enable the filesystem server"
-2. **CLI**: Direct commands for scripts and automation
-
-## Quick Start (CLI)
-
-### 1. List Your Current MCPs
-
-```bash
-cd .claude/scenarios
-python3 -m mcp-manager.cli list
+```text
+list
 ```
 
 **Output:**
@@ -30,8 +22,8 @@ No MCP servers configured
 
 Let's add the filesystem MCP server:
 
-```bash
-python3 -m mcp-manager.cli add filesystem npx -- -y @modelcontextprotocol/server-filesystem
+```text
+add filesystem npx -- -y @modelcontextprotocol/server-filesystem
 ```
 
 **Output:**
@@ -43,8 +35,8 @@ Successfully added server: filesystem (enabled)
 
 ### 3. List Servers Again
 
-```bash
-python3 -m mcp-manager.cli list
+```text
+list
 ```
 
 **Output:**
@@ -59,8 +51,8 @@ python3 -m mcp-manager.cli list
 
 ### 4. Show Server Details
 
-```bash
-python3 -m mcp-manager.cli show filesystem
+```text
+show filesystem
 ```
 
 **Output:**
@@ -77,8 +69,8 @@ Environment Variables: (none)
 
 ### 5. Disable a Server
 
-```bash
-python3 -m mcp-manager.cli disable filesystem
+```text
+disable filesystem
 ```
 
 **Output:**
@@ -90,8 +82,8 @@ Successfully disabled server: filesystem
 
 ### 6. Re-enable a Server
 
-```bash
-python3 -m mcp-manager.cli enable filesystem
+```text
+enable filesystem
 ```
 
 **Output:**
@@ -103,8 +95,8 @@ Successfully enabled server: filesystem
 
 ### 7. Remove a Server
 
-```bash
-python3 -m mcp-manager.cli remove filesystem --force
+```text
+remove filesystem --force
 ```
 
 **Output:**
@@ -116,9 +108,9 @@ Successfully removed server: filesystem
 
 ---
 
-## Quick Start (Conversational)
+## Example conversation
 
-Just talk to Claude naturally:
+A conversational interface could support the same operations.
 
 ```
 You: "List all my MCPs"
@@ -134,34 +126,32 @@ You: "Show me the filesystem MCP details"
 Claude: [Displays server configuration]
 ```
 
-**The skill automatically activates when you mention "MCP" or related keywords.**
-
 ---
 
 ## Common MCP Servers
 
 ### Filesystem MCP
 
-```bash
-python3 -m mcp-manager.cli add filesystem npx -- -y @modelcontextprotocol/server-filesystem
+```text
+add filesystem npx -- -y @modelcontextprotocol/server-filesystem
 ```
 
 ### GitHub MCP
 
-```bash
-python3 -m mcp-manager.cli add github npx -- -y @modelcontextprotocol/server-github
+```text
+add github npx -- -y @modelcontextprotocol/server-github
 ```
 
 ### Puppeteer MCP (Browser Automation)
 
-```bash
-python3 -m mcp-manager.cli add puppeteer npx -- -y @modelcontextprotocol/server-puppeteer
+```text
+add puppeteer npx -- -y @modelcontextprotocol/server-puppeteer
 ```
 
 ### Azure MCP (with environment variables)
 
-```bash
-python3 -m mcp-manager.cli add azure npx -- -y @modelcontextprotocol/server-azure \
+```text
+add azure npx -- -y @modelcontextprotocol/server-azure \
   --env AZURE_SUBSCRIPTION_ID=your-sub-id \
   --env AZURE_TENANT_ID=your-tenant-id
 ```
@@ -170,30 +160,30 @@ python3 -m mcp-manager.cli add azure npx -- -y @modelcontextprotocol/server-azur
 
 ## Key Commands Reference
 
-| Command    | Purpose          | Example                                                     |
-| ---------- | ---------------- | ----------------------------------------------------------- |
-| `list`     | Show all servers | `python3 -m mcp-manager.cli list`                           |
-| `add`      | Add new server   | `python3 -m mcp-manager.cli add <name> <command> <args...>` |
-| `enable`   | Enable server    | `python3 -m mcp-manager.cli enable <name>`                  |
-| `disable`  | Disable server   | `python3 -m mcp-manager.cli disable <name>`                 |
-| `show`     | Show details     | `python3 -m mcp-manager.cli show <name>`                    |
-| `remove`   | Remove server    | `python3 -m mcp-manager.cli remove <name>`                  |
-| `validate` | Check config     | `python3 -m mcp-manager.cli validate`                       |
-| `export`   | Export config    | `python3 -m mcp-manager.cli export backup.json`             |
-| `import`   | Import config    | `python3 -m mcp-manager.cli import backup.json`             |
+| Command    | Purpose          | Example                                |
+| ---------- | ---------------- | -------------------------------------- |
+| `list`     | Show all servers | `list`                                 |
+| `add`      | Add new server   | `add <name> <command> <args...>`       |
+| `enable`   | Enable server    | `enable <name>`                        |
+| `disable`  | Disable server   | `disable <name>`                       |
+| `show`     | Show details     | `show <name>`                          |
+| `remove`   | Remove server    | `remove <name>`                        |
+| `validate` | Check config     | `validate`                             |
+| `export`   | Export config    | `export backup.json`                   |
+| `import`   | Import config    | `import backup.json`                   |
 
 ---
 
 ## Safety Features
 
-Every modification:
+Each modification should meet these requirements.
 
 - **Creates automatic backup** (timestamped)
 - **Uses atomic writes** (no partial updates)
 - **Validates configuration** before writing
 - **Rolls back on errors** (restores from backup)
 
-**Backups are stored in:** `~/.amplihack/.claude/backups/settings_backup_*.json`
+Use a separate backup directory for the example so it cannot overwrite your settings.
 
 ---
 
@@ -201,8 +191,3 @@ Every modification:
 
 - **Full documentation**: See [README.md](./README.md)
 - **Developer guide**: See [HOW_TO_CREATE_YOUR_OWN.md](./HOW_TO_CREATE_YOUR_OWN.md)
-- **Examples**: See examples/basic_usage.py
-
----
-
-**Ready to manage your MCPs! Start with:** `python3 -m mcp-manager.cli list`

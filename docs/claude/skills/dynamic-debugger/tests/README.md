@@ -1,6 +1,8 @@
 # Dynamic Debugger Test Suite
 
-Comprehensive test suite for the dynamic-debugger Claude Code skill, following the testing pyramid (60% unit, 30% integration, 10% E2E).
+Run `bash amplifier-bundle/skills/dynamic-debugger/tests/test_e2e.sh` from the repository root for the shipped smoke check. See [MCP testing](MCP_TESTING.md) for a live session.
+
+The following examples describe a separate test harness. The bundle does not ship the Python tests or their fixtures.
 
 ## Test Structure
 
@@ -9,21 +11,13 @@ tests/
 ├── conftest.py                    # Pytest fixtures and configuration
 ├── pytest.ini                     # Pytest settings and coverage config
 ├── requirements-test.txt          # Test dependencies
-├── test_language_detection.py     # Unit tests for language detection (18 tests)
-├── test_config_generation.py      # Unit tests for config generation (18 tests)
-├── test_session_monitoring.py     # Unit tests for session monitoring (18 tests)
-├── test_integration.py            # Integration tests (9 tests)
-├── test_e2e.sh                    # End-to-end shell tests (3 tests)
+├── test_language_detection.py     # Unit tests for language detection
+├── test_config_generation.py      # Unit tests for config generation
+├── test_session_monitoring.py     # Unit tests for session monitoring
+├── test_integration.py            # Integration tests
+├── test_e2e.sh                    # End-to-end shell tests
 └── fixtures/                      # Test fixtures (auto-generated via conftest.py)
 ```
-
-## Testing Pyramid Distribution
-
-| Test Type   | Count | Percentage | Coverage                         |
-| ----------- | ----- | ---------- | -------------------------------- |
-| Unit        | ~54   | 60%        | Individual functions and modules |
-| Integration | ~9    | 30%        | Multi-component workflows        |
-| E2E         | ~3    | 10%        | Complete debugging scenarios     |
 
 ## Prerequisites
 
@@ -124,11 +118,11 @@ pytest test_config_generation.py::TestTemplateLoading
 pytest -k "python"
 ```
 
-## Test Coverage by Module
+## Suggested Coverage by Module
 
-### test_language_detection.py (18 unit tests)
+### test_language_detection.py
 
-**Manifest Detection (6 tests)**
+**Manifest Detection**
 
 - Python (requirements.txt, pyproject.toml)
 - JavaScript (package.json)
@@ -136,7 +130,7 @@ pytest -k "python"
 - Rust (Cargo.toml)
 - C++ (CMakeLists.txt)
 
-**Extension Analysis (6 tests)**
+**Extension Analysis**
 
 - Python files
 - Mixed languages (Python dominant)
@@ -145,7 +139,7 @@ pytest -k "python"
 - TypeScript files
 - C++ files (multiple extensions)
 
-**Edge Cases (6 tests)**
+**Edge Cases**
 
 - Non-existent directory
 - Empty directory
@@ -154,9 +148,9 @@ pytest -k "python"
 - Confidence score bounds
 - Unknown language handling
 
-### test_config_generation.py (18 unit tests)
+### test_config_generation.py
 
-**Template Loading (6 tests)**
+**Template Loading**
 
 - Python (debugpy)
 - JavaScript/TypeScript (node)
@@ -164,7 +158,7 @@ pytest -k "python"
 - C++ (gdb)
 - Missing template error handling
 
-**Variable Substitution (6 tests)**
+**Variable Substitution**
 
 - Project directory substitution
 - Default port substitution
@@ -173,7 +167,7 @@ pytest -k "python"
 - Recursive nested dict substitution
 - List substitution
 
-**Validation (6 tests)**
+**Validation**
 
 - Complete config validation
 - Missing name field
@@ -182,9 +176,9 @@ pytest -k "python"
 - Empty config
 - Extra fields handling
 
-### test_session_monitoring.py (18 unit tests)
+### test_session_monitoring.py
 
-**Process Info (6 tests)**
+**Process Info**
 
 - Valid PID with psutil
 - Invalid PID handling
@@ -193,7 +187,7 @@ pytest -k "python"
 - Memory units (MB)
 - Exception handling
 
-**Monitoring Session (6 tests)**
+**Monitoring Session**
 
 - Missing PID file
 - Invalid PID file content
@@ -202,7 +196,7 @@ pytest -k "python"
 - Memory limit exceeded
 - Timeout exceeded
 
-**JSON Output (6 tests)**
+**JSON Output**
 
 - Error message structure
 - Warning message structure
@@ -211,27 +205,27 @@ pytest -k "python"
 - Warnings list format
 - JSON parseability
 
-### test_integration.py (9 integration tests)
+### test_integration.py
 
-**Full Workflows (4 tests)**
+**Full Workflows**
 
 - Python: detect → config → validate
 - JavaScript: detect → config → validate
 - Multi-language project
 - C++: detect → GDB config → validate
 
-**Server Lifecycle (3 tests)**
+**Server Lifecycle**
 
 - Complete lifecycle (start → status → stop)
 - Cleanup workflow
 - Status checking
 
-**Error Recovery (2 tests)**
+**Error Recovery**
 
 - Missing dap-mcp handling
 - Stale PID file recovery
 
-### test_e2e.sh (3 E2E tests)
+### test_e2e.sh
 
 **Complete Scenarios**
 

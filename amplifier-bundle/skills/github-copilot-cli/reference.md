@@ -2,8 +2,6 @@
 
 Complete technical reference for GitHub Copilot CLI.
 
-**Last Updated**: 2026-01-25
-
 ---
 
 ## Table of Contents
@@ -619,11 +617,9 @@ Run `/login` in interactive mode, or set `GH_TOKEN` or `GITHUB_TOKEN` (see [Auth
 
 ## Version Information
 
-**Current Status**: Public Preview (with data protection)
 **Repository**: https://github.com/github/copilot-cli
 **Documentation**: https://docs.github.com/en/copilot/concepts/agents/about-copilot-cli
 
 ---
 
 **Maintainer**: amplihack framework
-**Last Review**: 2026-01-25

@@ -1,11 +1,10 @@
-//! Issue #3157, ruling B of round 11: the shared folder read again after a
-//! cycle's usage reads and before its confirming read. Wired from
-//! `shared_live.rs`, for its line budget.
+//! The shared folder before confirmation and during locked revalidation.
 
 use super::{AGAIN, read};
 use crate::commands::profile::ProfileError;
 use crate::commands::profile::rotate::cycle::Ctx;
-use crate::commands::profile::rotate::decide::Decision;
+use crate::commands::profile::rotate::decide::target_seen::Extra;
+use crate::commands::profile::rotate::decide::{Decision, Measured, Reason};
 use crate::commands::profile::rotate::observe::{Measurement, Snap, decide_with};
 
 /// Ruling B of round 11: after the cycle's usage reads, the live step
@@ -37,4 +36,39 @@ pub fn read_again(ctx: &Ctx, snap: &Snap, mut m: Measurement) -> Result<Measurem
     again.fresh_lines = std::mem::take(&mut m.fresh_lines);
     again.fresh_lines.push(AGAIN.to_string());
     Ok(again)
+}
+
+/// Update the locked decision only when the target became live elsewhere.
+/// Keep the target in the ranking. For an upgrade, affinity needs the
+/// new record even without a confirmed alternative so it can keep the
+/// current login. For other moves the original target is the fallback.
+pub fn before_swap(ctx: &Ctx, m: &Measurement) -> Option<Extra> {
+    let Decision::Swap { to, reason } = &m.decision else {
+        return None;
+    };
+    ctx.settings.shared_live.dir()?;
+    let now = read(ctx);
+    let extra = &m.seen.extra;
+    if extra.live_elsewhere.contains(to) || !now.contains(to) {
+        return None;
+    }
+    let (_, probes) = m.probed.as_ref()?;
+    let mut updated = extra.clone();
+    updated.live_elsewhere = now;
+    let mut alternative = false;
+    for (name, p) in probes {
+        if name == to {
+            continue;
+        }
+        if extra.confirmed.contains(name)
+            && !updated.live_elsewhere.contains(name)
+            && Measured::new(name.clone(), &p.for_models(ctx.settings.models))
+                .with_room(&ctx.settings)
+        {
+            alternative = true;
+        } else {
+            updated.rejected.insert(name.clone());
+        }
+    }
+    (alternative || *reason == Reason::Upgrade).then_some(updated)
 }

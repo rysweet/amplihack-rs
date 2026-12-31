@@ -1,7 +1,6 @@
 ---
 title: Verify runtime asset resolution
 description: Confirm native amplihack asset resolution for helper, session, hooks, and multitask assets.
-last_updated: 2026-11-05
 review_schedule: as-needed
 owner: amplihack-maintainers
 doc_type: howto

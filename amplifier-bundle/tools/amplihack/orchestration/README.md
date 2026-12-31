@@ -13,20 +13,10 @@ This module provides the core building blocks for orchestrating Claude processes
 
 ## Module Structure
 
-```
-crates/amplihack-orchestration/
-├── src/
-│   ├── lib.rs              # Public exports
-│   ├── claude_process.rs   # Core process management
-│   ├── execution.rs        # Execution strategies
-│   ├── session.rs          # Session management
-│   └── patterns/
-│       └── mod.rs          # Reusable patterns (future)
-├── examples/
-│   └── usage.rs            # Comprehensive usage examples
-└── docs/
-    └── README.md           # This file
-```
+In `crates/amplihack-orchestration/src/`, `claude_process.rs` manages the
+subprocess, `execution.rs` schedules processes and `session.rs` coordinates
+a session. The `patterns` module exposes `n_version`, `debate`, `cascade` and
+`expert_panel`.
 
 ## Core Components
 
@@ -258,46 +248,14 @@ let result = run_with_fallback(strategies, Some(Duration::from_secs(300)));
 
 ## Regeneration
 
-This module can be regenerated from:
-
-1. This README (specification)
-2. auto_mode.rs (proven subprocess patterns)
-3. Project philosophy (PHILOSOPHY.md)
-
-Key extraction points from auto_mode.rs:
-
-- Subprocess mechanics with PTY
-- PTY setup and Command::new()
-- Thread-based output capture
-- PTY stdin feeding
-
-## Future Extensions
-
-Potential additions (not implemented yet):
-
-1. **Pattern Library**: Pre-built orchestration patterns
-2. **Result Aggregation**: Structured result combination
-3. **Progress Tracking**: Real-time progress monitoring
-4. **Resource Management**: CPU/memory limits per process
-5. **Retry Logic**: Configurable retry strategies
-6. **Output Filtering**: Selective output capture
+Use this specification and PHILOSOPHY.md. Check the subprocess and output
+capture behavior against `claude_process.rs`, then verify the execution
+strategies and patterns from the repository root.
 
 ## Testing
 
-To test the infrastructure:
-
 ```bash
-# Run tests
-cargo test -p amplihack-orchestration
-
-# Run examples
-cargo run --example usage
-
-# Check logs
-ls -la .claude/runtime/logs/
-
-# Verify specific session
-cat .claude/runtime/logs/<session_id>/session.log
+cargo test -p amplihack-orchestration --test execution_behavior --test patterns_behavior
 ```
 
 ## Integration
@@ -360,7 +318,3 @@ The orchestration infrastructure is designed to be integrated with:
 - Input: Vec<ClaudeProcess>, batch_size: usize, optional pass_output: bool
 - Output: Vec<ProcessResult> in batch completion order
 - Guarantees: Batches process in order, batch outputs can pass to next batch
-
-## License
-
-Part of the Microsoft Hackathon 2025 Agentic Coding Framework.

@@ -108,8 +108,8 @@ pub struct Extra {
     /// Kept spent weeks and their resets for usage history only (issue #3717).
     pub(in crate::commands::profile::rotate) spent:
         BTreeMap<ProfileName, crate::commands::profile::usage_history::Spent>,
-    /// Issue #3157: the logins other rotators record as live, read once a cycle (`shared_live::read`)
-    /// and again for a swap (`read_again`); each ranks after every login of its kind with room.
+    /// Logins live elsewhere, listed before usage reads and, for a swap, before confirmation
+    /// (`read_again`) and under the lock (`before_swap`). They rank after free logins of their kind with room.
     pub live_elsewhere: BTreeSet<ProfileName>,
     /// Issue #4026: the candidates whose read for the host's models gave no
     /// figure this cycle (`fresh_model.rs`).

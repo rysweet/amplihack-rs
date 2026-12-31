@@ -1,18 +1,19 @@
 //! Step 6 of a rotate cycle (issue #1721): under the lock, compare a fresh
 //! snapshot with the one the cycle measured from, on only what the decision
 //! depends on. Read the state once more when `~/.claude.json` held no
-//! account, and reconsider a swap once when its target changed or its
-//! usage evidence became stale. See
+//! account, and reconsider a swap once when its target changed, became
+//! live elsewhere or its usage evidence became stale. See
 //! "Rotate revalidation" in docs/reference/profile-command.md.
 //!
-//! Nothing here writes: no file, ledger or log line. The cycle acts on the
-//! [`Checked`] result.
+//! The cycle acts on the [`Checked`] result. The shared folder reader
+//! reports unreadable records through its usual log.
 
 use super::cycle::Ctx;
-use super::decide::Decision;
+use super::decide::{Decision, Reason};
 use super::fresh::{self, Reread};
 use super::identify::{Account, Skip};
 use super::observe::{Measurement, Snap, decide_with, snapshot};
+use super::prelude::shared_live;
 use crate::commands::profile::ProfileError;
 use crate::commands::profile::auto_switch::kit::{State, exists};
 use crate::commands::profile::name::ProfileName;
@@ -61,8 +62,7 @@ impl Changed {
     }
 
     /// The reason in the [`reconsidered`] line, for a target change only.
-    /// The unchanged-snapshot path does not use this; it passes the fixed
-    /// reason `stale reading`.
+    /// An unchanged snapshot uses the stale reading or shared record line.
     fn retry_reason(&self) -> Option<&'static str> {
         match self {
             Self::Target(why) => Some(target_reason(*why)),
@@ -185,9 +185,9 @@ pub fn changed(first: &Snap, fresh: &Snap, decision: &Decision, journal: bool) -
 pub enum Verdict {
     /// Nothing the decision depends on changed.
     Proceed,
-    /// The target changed, and a re-decision on the same probes chose
-    /// another fresh candidate. `m` replaces the measurement, `fresh` the
-    /// snapshot, and `line` is the [`reconsidered`] log line.
+    /// Reusing the probes selected another target or kept the current
+    /// login instead of upgrading. Use `m` and `fresh` for the rest of
+    /// the cycle and log `line` to explain the decision.
     Reconsidered {
         m: Box<Measurement>,
         fresh: Box<Snap>,
@@ -296,15 +296,19 @@ fn reconsider(
 ) -> Result<Verdict, ProfileError> {
     let unchanged = why.is_empty();
     let gated = fresh::gated(m, &fresh::credit_logins(first)).is_some(); // #3778
-    let (old, reason) = match (&m.decision, why.as_slice()) {
-        (Decision::Swap { to, .. }, []) if gated => (to.clone(), "stale reading"),
+    let (old, kind, reason) = match (&m.decision, why.as_slice()) {
+        (Decision::Swap { to, reason }, []) => (to, *reason, "stale reading"),
         (_, []) => return Ok(Verdict::Proceed),
-        (Decision::Swap { to, .. }, [only]) => match only.retry_reason() {
-            Some(reason) => (to.clone(), reason),
+        (Decision::Swap { to, reason: kind }, [only]) => match only.retry_reason() {
+            Some(reason) => (to, *kind, reason),
             None => return Ok(Verdict::Skip(why)),
         },
         _ => return Ok(Verdict::Skip(why)),
     };
+    let updated = shared_live::before_swap(ctx, m);
+    if unchanged && !gated {
+        return Ok(Verdict::Proceed);
+    }
     // A stub that built the measurement by hand kept no probes: no retry.
     let Some((probe, probes)) = &m.probed else {
         return Ok(if unchanged {
@@ -318,20 +322,31 @@ fn reconsider(
         .filter(|(n, _)| still_eligible(first, &fresh, n))
         .cloned()
         .collect();
-    // The retry uses the stored probes and restores the count, so its
-    // `failed` equals the count already stored; `cycle.rs` relies on this
-    // (see the `Reconsidered` arm).
+    // Reusing the live probe must leave the failure count unchanged.
     let counted = std::mem::replace(&mut ctx.failed_live, failed_before);
-    // Issue #2910: the cycle's own `Extra`, so the retry decides on the same
-    // last good readings and rejections.
+    // Keep the cycle's evidence, including the identities of the logins
+    // it confirmed before the lock.
     let retry = decide_with(
         ctx,
         &fresh,
         probe.clone(),
         probes,
         m.measured_at,
-        &m.seen.extra,
+        updated.as_ref().unwrap_or(&m.seen.extra),
     );
+    // An upgrade can stay on the current login. For every other move,
+    // keep the original target if no replacement qualifies, subject to freshness.
+    let shared_upgrade = unchanged && updated.is_some() && kind == Reason::Upgrade;
+    let retry = retry.map(|r| {
+        if unchanged && let Some(extra) = &updated {
+            let replacement = matches!(&r.decision, Decision::Swap { to, .. }
+                if extra.confirmed.contains(to) && !extra.live_elsewhere.contains(to));
+            if !replacement && !shared_upgrade {
+                return m.clone();
+            }
+        }
+        r
+    });
     // Issue #1870: no read under the lock; a stale retry target is unknown.
     let retry = retry.and_then(|r| fresh::gate(ctx, &fresh, r, Reread::Never));
     ctx.failed_live = counted;
@@ -340,17 +355,27 @@ fn reconsider(
         retry.failed, m.failed,
         "a revalidation retry must count failed live probes as the first decision did"
     );
-    match &retry.decision {
-        Decision::Swap { .. } if unchanged && retry.decision == m.decision => Ok(Verdict::Proceed),
-        Decision::Swap { to, .. } if still_eligible(first, &fresh, to) => {
-            Ok(Verdict::Reconsidered {
-                m: Box::new(retry),
-                fresh: Box::new(fresh),
-                line: reconsidered(&old, reason),
-            })
+    let line = match &retry.decision {
+        Decision::Stay if shared_upgrade => {
+            format!("revalidate: upgrade target {old} now live elsewhere; staying")
         }
-        _ => Ok(Verdict::Skip(why)),
-    }
+        Decision::Swap { .. } if unchanged && retry.decision == m.decision => {
+            return Ok(Verdict::Proceed);
+        }
+        Decision::Swap { to, .. } if still_eligible(first, &fresh, to) => {
+            if unchanged && updated.is_some() {
+                format!("revalidate: target {old} now live elsewhere; reconsidered")
+            } else {
+                reconsidered(old, reason)
+            }
+        }
+        _ => return Ok(Verdict::Skip(why)),
+    };
+    Ok(Verdict::Reconsidered {
+        m: Box::new(retry),
+        fresh: Box::new(fresh),
+        line,
+    })
 }
 
 /// `skip: state changed during measurement (<labels>)`; the bare

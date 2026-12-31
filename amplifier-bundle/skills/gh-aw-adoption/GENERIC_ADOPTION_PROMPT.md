@@ -3,8 +3,6 @@
 This is a **repository-agnostic prompt** that can be used in any codebase to adopt GitHub Agentic Workflows. Copy this entire file and run it in your repository's Claude Code session.
 
 **Version**: 1.0.0
-**Last Updated**: 2026-02-15
-**Source**: Based on cybergym5 adoption session (17 workflows, 2 hours, 100% success rate)
 
 ---
 
@@ -648,7 +646,7 @@ Your gh-aw adoption is successful when:
 
 ---
 
-**This prompt has been tested in production environments with 100% success rate. Follow the phases methodically for best results.**
+**Follow the phases methodically for best results.**
 
 ```
 
@@ -664,11 +662,8 @@ Your gh-aw adoption is successful when:
 
 ## Expected Results
 
-Based on real production usage:
-
-- **Time**: 2-3 hours total
 - **Workflows**: 15-20 production-ready workflows
-- **Success rate**: ~100% (all workflows functional)
+- **Validation**: Verify that each workflow runs successfully
 - **Value**: Immediate automation of repetitive tasks
 - **Maintenance**: Minimal (quarterly updates recommended)
 
@@ -684,5 +679,5 @@ This prompt is intentionally generic. Customize for your repository by:
 
 ---
 
-**Version**: 1.0.0 | **Tested**: cybergym5 (.NET microservices, 17 workflows, 2 hours)
+**Version**: 1.0.0
 ```

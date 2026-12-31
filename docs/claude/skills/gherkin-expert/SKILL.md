@@ -43,7 +43,7 @@ This skill delegates to the `gherkin-expert` agent which has knowledge of:
 2. **BDD methodology** — discovery workshops, living documentation, specification by example
 3. **Scenario design** — single-behavior focus, declarative style, avoiding implementation details
 4. **Domain modeling** — ubiquitous language, bounded contexts expressed through scenarios
-5. **AI prompt improvement** — using Gherkin specs as prompt context for better code generation (empirically validated: +26% over English-only)
+5. **AI prompt improvement** — using Gherkin specs as prompt context for better code generation
 
 ## When Gherkin Adds Value (Judgment Call)
 
@@ -85,6 +85,4 @@ Gherkin is a tool, not a rule. Use judgment:
 
 ## Key Resources
 
-- Gherkin experiment results: `experiments/hive_mind/gherkin_v2_recipe_executor/`
-- Issue #3939: Formal specification integration roadmap
 - Gherkin reference: https://cucumber.io/docs/gherkin/reference/

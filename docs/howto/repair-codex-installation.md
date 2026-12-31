@@ -2,7 +2,6 @@
 title: Repair a Codex installation
 description: Recover from Codex startup rejection caused by an incomplete installation.
 type: howto
-updated: 2026-11-10
 ---
 
 # Repair a Codex installation

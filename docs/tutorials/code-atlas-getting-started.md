@@ -1,7 +1,6 @@
 ---
 type: tutorial
 skill: code-atlas
-updated: 2026-03-16
 ---
 
 # Getting Started with Code Atlas

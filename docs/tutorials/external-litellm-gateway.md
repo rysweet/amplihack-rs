@@ -1,7 +1,6 @@
 ---
 title: Route an Agent Through an External LiteLLM Gateway
 description: Configure environment routing and launch Claude Code or GitHub Copilot CLI through an existing LiteLLM gateway.
-last_updated: 2026-09-02
 review_schedule: quarterly
 owner: amplihack-maintainers
 doc_type: tutorial

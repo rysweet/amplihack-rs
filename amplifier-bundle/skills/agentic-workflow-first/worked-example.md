@@ -372,9 +372,8 @@ it, and this prompt does not state it. So the agent is not deciding identity fro
 branch name, and the "none found" that the script passes over quietly is a loud failure here with the
 remedies attached. Nor did the readiness check soften: the agent must read the state
 back before it reports, and a merged pull request is reported rather than mutated, which
-is what the script does too. The precedent is
-`workflow-terminal-adjudication.yaml` (#1268), which already treats a scope match as a
-cheap signal behind an agent judgment.
+is what the script does too. `workflow-terminal-adjudication.yaml` also treats a scope
+match as evidence for the agent to judge.
 
 Both tool steps above capture every call that can fail into a file and report a typed
 status, so an infrastructure failure reaches an agent as evidence rather than ending the

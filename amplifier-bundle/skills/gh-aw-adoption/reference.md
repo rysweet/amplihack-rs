@@ -2,7 +2,6 @@
 
 This file contains comprehensive technical documentation for gh-aw adoption, including CLI commands, workflow schema, security patterns, and architecture details.
 
-**Last Updated**: 2026-02-15
 **gh-aw Version**: v0.42.17+
 **Source**: https://github.com/github/gh-aw
 
@@ -744,15 +743,6 @@ This section documents common workflow failures discovered in production and the
 **Root Cause**: MCP servers configured in `.mcp.json` that cannot run in GitHub Actions
 environment (e.g., `docker-mcp` requires Docker which isn't available in the AWF container).
 
-> **Real-world case**: PR [#3136](https://github.com/rysweet/amplihack/pull/3136) failed
-> because `.mcp.json` contained `docker-mcp` without `"disabled": true`. The agent itself
-> completed successfully ("Repo Guardian - Passed"), but the "Parse agent logs" step
-> reported `ERR_API: MCP server(s) failed to launch: docker-mcp` and marked the job as
-> failed. Filed as issue [#3137](https://github.com/rysweet/amplihack/issues/3137).
->
-> **Fix applied**: Removed `docker-mcp` from `.mcp.json` and added `"disabled": true` to
-> `workiq`. A pre-commit hook (`check-mcp-config`) now prevents re-introduction.
-
 **Solution**:
 
 1. **Remove incompatible MCP servers** from `.mcp.json` (or add `"disabled": true`):
@@ -783,7 +773,7 @@ environment (e.g., `docker-mcp` requires Docker which isn't available in the AWF
    uvx docker-mcp  # If this fails, it will fail in CI too
    ```
 
-4. **Pre-commit hook catches this automatically** (since PR #3143):
+4. **If the repository defines `check-mcp-config`, run it before committing:**
    ```bash
    # The check-mcp-config hook in .pre-commit-config.yaml will flag:
    # "MCP server 'docker-mcp' is enabled but CI-incompatible"
@@ -1737,6 +1727,5 @@ gh aw --version
 
 ---
 
-**Last Updated**: 2026-02-15
 **Maintainer**: amplihack framework
 **Sources**: GitHub gh-aw repository, documentation, and production usage

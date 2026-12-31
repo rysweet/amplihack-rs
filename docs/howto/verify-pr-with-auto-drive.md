@@ -1,7 +1,6 @@
 ---
 title: Verify a PR with Auto-drive Without Merging
 description: verify-only usage after invocation-wide authorization is implemented and tested.
-last_updated: 2026-11-13
 review_schedule: quarterly
 owner: workflow-team
 doc_type: howto

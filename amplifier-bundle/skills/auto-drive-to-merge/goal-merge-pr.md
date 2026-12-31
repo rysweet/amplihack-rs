@@ -16,10 +16,10 @@ Guidance can narrow what you do. It never widens merge authority.
    repository requires an up-to-date branch. Use a merge commit only; never rebase and
    never force-push. Resolve any conflict and push with
    `bash "$AMPLIHACK_HOME/amplifier-bundle/tools/workflow_repo_hooks.sh" require-for-push && git push`,
-   never a bare `git push` (#2626). A branch that is only behind, with no
+   never a bare `git push`. A branch that is only behind, with no
    strict checks, needs no base merge. The repository requires an up-to-date
    branch when `repository.strict_status_checks` is true. `merge_state_behind`
-   alone does not show that (#3141). When `strict_status_checks` is null the
+   alone does not show that. When `strict_status_checks` is null the
    policy could not be read and `strict_unreadable` says why: read it another
    way, or let GitHub's answer to a merge show it. A `wait` whose result is
    `base-conflict` means GitHub states that the PR conflicts with its base and

@@ -1,7 +1,5 @@
 # Knowledge Triplets: Python asyncio basics and event loop fundamentals
 
-Generated: 2025-10-18 14:34:34
-
 ## Overview
 
 This file contains 3 knowledge triplets extracted from the question-answer pairs.
