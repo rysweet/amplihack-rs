@@ -41,6 +41,16 @@ n="$RECORD_DIR/claude-run.$$"
 exec "$(dirname "$0")/claude-real" "$@"
 "#;
 
+/// [`RECORDING_CLAUDE`], where every start other than `--version` first
+/// sleeps `delay_secs` seconds, so it writes its record that much later.
+fn recording_claude(delay_secs: u32) -> String {
+    if delay_secs == 0 {
+        return RECORDING_CLAUDE.to_string();
+    }
+    let delay = format!("#!/bin/sh\ncase \"$1\" in --version) ;; *) sleep {delay_secs} ;; esac\n");
+    RECORDING_CLAUDE.replacen("#!/bin/sh\n", &delay, 1)
+}
+
 fn access(p: &str) -> String {
     format!("SENTINEL-ACCESS-{p}")
 }
@@ -725,6 +735,11 @@ impl Setup {
         fs::write(self.f.canned.join(format!("{}.slow", email(p))), "").unwrap();
     }
 
+    /// Makes `claude` slow to start: see [`recording_claude`].
+    fn late_start(&self, secs: u32) {
+        write_executable(&self.f.tools.join("claude"), recording_claude(secs), 0o755);
+    }
+
     /// The `-p /usage` starts among the recorded `claude` runs.
     fn usage_runs(&self) -> usize {
         self.claude_runs()
@@ -962,7 +977,21 @@ fn sixteen_credits_on_profiles_start_no_claude_by_default() {
 /// `not_probed`), and no child is left behind.
 #[test]
 fn spend_probes_of_a_slow_claude_end_at_the_probe_timeout() {
+    slow_claude_ends_at_the_timeout(false);
+}
+
+/// Issue #4223: the same where `claude` takes longer than the probe timeout
+/// to run its first line, as it can on a busy host.
+#[test]
+fn spend_probes_end_at_the_probe_timeout_when_claude_is_slow_to_start() {
+    slow_claude_ends_at_the_timeout(true);
+}
+
+fn slow_claude_ends_at_the_timeout(late_start: bool) {
     let s = credits_on();
+    if late_start {
+        s.late_start(3);
+    }
     let four = ["p01", "p02", "p03", "p04"];
     for p in four {
         s.slow(p);

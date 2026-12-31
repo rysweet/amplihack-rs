@@ -157,6 +157,13 @@ impl Endpoint {
     pub(super) fn identity(&self, who: &str, answer: serde_json::Value) {
         self.identities.lock().unwrap().insert(who.into(), answer);
     }
+
+    /// A connection to the stand-in on which nothing is ever sent. The
+    /// caller holds it while a command runs.
+    pub(super) fn silent_connection(&self) -> std::net::TcpStream {
+        let address = self.base.strip_prefix("http://").unwrap();
+        std::net::TcpStream::connect(address).unwrap()
+    }
 }
 
 impl Drop for Endpoint {
