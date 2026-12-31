@@ -6,7 +6,7 @@
 //! check sleeps, polls or retries: each runs at most one `gh` command or one
 //! configured command and returns.
 
-use std::io::Read;
+use std::io::{Read, Write};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -14,6 +14,7 @@ use std::process::{Command, Stdio};
 use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
 
+use super::limit::{GitHubLimit, is_limit};
 use super::record::current_euid;
 use super::sources;
 use crate::run_guidance::fs_safety::{DirState, dir_state};
@@ -45,7 +46,8 @@ pub(crate) struct CheckCtx<'a> {
     pub guidance_mark: &'a str,
     /// The check is the one `recipe await` makes before it writes the pause
     /// record. A `question`'s `pr_end` that `gh` cannot read is then "not
-    /// yet", so the run still pauses; in `recipe resume` it stays an error.
+    /// yet", and so is any GitHub read that meets the allowance's limit, so
+    /// the run still pauses; in `recipe resume` both stay errors.
     pub pausing: bool,
 }
 
@@ -63,14 +65,54 @@ pub(crate) fn check_once(kind: &str, params: &Value, ctx: &CheckCtx<'_>) -> Resu
     if !params.is_object() {
         bail!("event params must be a JSON object");
     }
-    match kind {
+    let outcome = match kind {
         "question" => question(params, ctx),
         "answer" => answer(params),
         "pr-merge" => pr_merge(params),
         "check" => check_run(params),
         other if valid_kind_name(other) => sources::check(other, params),
         other => bail!("unknown event kind {other:?}"),
+    };
+    match outcome {
+        Err(error) if ctx.pausing && error.is::<GitHubLimit>() => {
+            Ok(unread_is_not_yet(kind, params, &error))
+        }
+        other => other,
     }
+}
+
+/// The check before a pause when GitHub's limit stopped its read: says so, and
+/// takes it as "not yet".
+pub(crate) fn unread_is_not_yet(kind: &str, params: &Value, error: &anyhow::Error) -> Outcome {
+    report_unread(&read_of(kind, params), error);
+    Outcome::NotYet
+}
+
+/// What the check of `kind` reads on GitHub, for a line about it.
+fn read_of(kind: &str, params: &Value) -> String {
+    match kind {
+        "pr-merge" => {
+            repo_and_number(params).map(|(repo, pr)| format!("https://github.com/{repo}/pull/{pr}"))
+        }
+        "check" => repo_of(params).and_then(|repo| {
+            git_ref(params).map(|r| format!("https://github.com/{repo}/commit/{r}"))
+        }),
+        _ => Ok(params["comment_on"]
+            .as_str()
+            .unwrap_or_default()
+            .to_string()),
+    }
+    .unwrap_or_default()
+}
+
+/// Says that a read before the pause failed and the run pauses all the same.
+fn report_unread(what: &str, error: &anyhow::Error) {
+    eprintln!(
+        "{}",
+        crate::run_guidance::sanitize::sanitize_line(&format!(
+            "recipe await: the state of {what} could not be read ({error:#}); the run pauses, and recipe resume reads it again"
+        ))
+    );
 }
 
 /// Checks that `params` suit `kind` before a run pauses on it, so a bad
@@ -173,12 +215,7 @@ fn question(params: &Value, ctx: &CheckCtx<'_>) -> Result<Outcome> {
         )),
         Ok(None) => Ok(Outcome::NotYet),
         Err(error) if ctx.pausing => {
-            eprintln!(
-                "{}",
-                crate::run_guidance::sanitize::sanitize_line(&format!(
-                    "recipe await: the state of {url} could not be read ({error:#}); the run pauses, and recipe resume reads it again"
-                ))
-            );
+            report_unread(url, &error);
             Ok(Outcome::NotYet)
         }
         Err(error) => Err(error),
@@ -252,13 +289,25 @@ fn pr_comments(comment_on: &str) -> Result<Vec<Value>> {
 /// the pull request (0 when it has none), so only a comment written after
 /// the pause answers it. The pull request always holds the run's own and
 /// bot comments, which must not count. Other params are returned as given.
-pub(crate) fn answer_mark_now(kind: &str, params: &Value) -> Result<Value> {
+///
+/// When the comments cannot be read for GitHub's limit, the params are
+/// returned as given with that failure: the run pauses without reading them
+/// again, and [`mark_missing`] marks the pause with its time.
+pub(crate) fn answer_mark_now(
+    kind: &str,
+    params: &Value,
+) -> Result<(Value, Option<anyhow::Error>)> {
     let text = |key: &str| params.get(key).and_then(Value::as_str).unwrap_or_default();
     let unmarked = matches!(params.get("after"), None | Some(Value::Null));
     if kind != "answer" || !text("path").is_empty() || text("comment_on").is_empty() || !unmarked {
-        return Ok(params.clone());
+        return Ok((params.clone(), None));
     }
-    let newest = pr_comments(text("comment_on"))?
+    let comments = match pr_comments(text("comment_on")) {
+        Ok(comments) => comments,
+        Err(error) if error.is::<GitHubLimit>() => return Ok((params.clone(), Some(error))),
+        Err(error) => return Err(error),
+    };
+    let newest = comments
         .iter()
         .filter_map(|c| c.get("id").and_then(Value::as_u64))
         .max()
@@ -267,7 +316,16 @@ pub(crate) fn answer_mark_now(kind: &str, params: &Value) -> Result<Value> {
     if let Some(map) = marked.as_object_mut() {
         map.insert("after".to_string(), json!(newest));
     }
-    Ok(marked)
+    Ok((marked, None))
+}
+
+/// The mark of a pause whose comments could not be read: `after` is
+/// `paused_at`, the time of the pause, and `mark_missing` says so.
+pub(crate) fn mark_missing(params: &mut Value, paused_at: &str) {
+    if let Some(map) = params.as_object_mut() {
+        map.insert("after".to_string(), json!(paused_at));
+        map.insert("mark_missing".to_string(), json!(true));
+    }
 }
 
 /// Whether `comment` was written by `author` (case-insensitive, as GitHub
@@ -512,9 +570,11 @@ pub(crate) fn gh_json_pages(args: &[&str]) -> Result<Vec<Value>> {
         .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::inherit())
+        .stderr(Stdio::piped())
         .spawn()
         .context("cannot run gh")?;
+    let stderr = child.stderr.take().context("gh stderr")?;
+    let stderr = std::thread::spawn(move || pass_on(stderr));
     let mut out = Vec::new();
     child
         .stdout
@@ -523,16 +583,37 @@ pub(crate) fn gh_json_pages(args: &[&str]) -> Result<Vec<Value>> {
         .take(MAX_GH_OUTPUT)
         .read_to_end(&mut out)?;
     let status = child.wait()?;
+    let stderr = stderr.join().unwrap_or_default();
     if !status.success() {
-        bail!(
-            "gh {} failed ({status})",
-            args.first().copied().unwrap_or_default()
-        );
+        let command = args.first().copied().unwrap_or_default().to_string();
+        if is_limit(status, &stderr) {
+            return Err(GitHubLimit { command, status }.into());
+        }
+        bail!("gh {command} failed ({status})");
     }
     serde_json::Deserializer::from_slice(&out)
         .into_iter::<Value>()
         .collect::<Result<Vec<_>, _>>()
         .context("gh printed something that is not JSON")
+}
+
+/// Copies `from` to this process's standard error as it arrives and returns
+/// all of it.
+fn pass_on(mut from: impl Read) -> Vec<u8> {
+    let mut kept = Vec::new();
+    let mut chunk = [0; 4096];
+    loop {
+        match from.read(&mut chunk) {
+            Ok(0) => return kept,
+            Ok(n) => {
+                // A closed standard error is no reason to lose the reading.
+                let _ = std::io::stderr().write_all(&chunk[..n]);
+                kept.extend_from_slice(&chunk[..n]);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(_) => return kept,
+        }
+    }
 }
 
 #[cfg(test)]
