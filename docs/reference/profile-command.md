@@ -12175,8 +12175,11 @@ both checks, in one call:
   invalid or passed reset uses seven days. Plan and credit logins both get
   ordinary bounded records, with nothing written for the whole login and no
   ALERT.
-  The login counts as without room for the rest of the cycle,
-  and the cycle decides again on the same readings. One line:
+  The login counts as without room for the rest of the cycle, and the cycle
+  decides again. When the watch had stopped early because the live login
+  cannot run, it goes on with the plan logins left unread, as
+  [Rotate wake](#rotate-wake) describes. Otherwise it decides on the same
+  readings. The log shows the refusal.
 
   ```
   2026-12-13T07:25:01Z model entry: login login-b not entered this cycle; a call naming Fable met a limit; no room for Fable until 2026-12-20T07:25:01Z

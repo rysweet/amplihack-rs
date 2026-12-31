@@ -6,6 +6,7 @@ use super::*;
 use crate::commands::profile::rotate::decide::target_seen::Extra;
 use crate::commands::profile::rotate::log::wake_msg;
 use crate::commands::profile::rotate::measure::ProbeLabel;
+use std::collections::HashMap;
 use std::sync::Arc;
 
 #[derive(Debug, Clone)]
@@ -63,11 +64,27 @@ pub(in crate::commands::profile::rotate) fn resume_walk(
     walk.walked.entries = std::mem::take(&mut extra.model_entry);
     walk.walked.model_unread = std::mem::take(&mut extra.model_unread);
     // A model read adds its weeks to the original usage reading.
+    let mut probes: HashMap<_, _> = probes.into_iter().collect();
     for (name, probe) in &mut walk.got {
-        if let Some((_, p)) = probes.iter().find(|(n, _)| n == name) {
-            probe.clone_from(p);
+        if let Some(p) = probes.remove(name) {
+            *probe = p;
         }
     }
+    // A change in the shared live records can send the gate to a queued
+    // login. Only untouched, carried readings (or no reading) still need
+    // a walk read. Keep the gate's answers and failure labels instead.
+    walk.labels = std::mem::take(&mut extra.labels).into_iter().collect();
+    walk.queue.retain(|name| {
+        let rejected =
+            walk.walked.rejected.contains(name) || walk.walked.entries.refused.contains(name);
+        let probe = probes.remove(name);
+        if !rejected && probe.as_ref().is_none_or(|p| p.carried) {
+            return true;
+        }
+        walk.got
+            .push((name.clone(), probe.unwrap_or_else(Probed::failed)));
+        false
+    });
     // The first batch may have already confirmed a second target.
     let confirmed = walk
         .got
@@ -194,5 +211,12 @@ impl Walk {
             decide_now = (confirmed.is_some() && (!due || blocked && plan_login))
                 || (plan_login && plan_done(&self.queue));
         }
+    }
+}
+
+#[cfg(test)]
+impl Pending {
+    pub(super) fn expire(&mut self) {
+        Arc::make_mut(&mut self.1).deadline = Some(Instant::now());
     }
 }
