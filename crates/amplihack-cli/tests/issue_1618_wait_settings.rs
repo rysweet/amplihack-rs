@@ -4,8 +4,9 @@
 //! no length setting (issue #2911): `recipe.usage_limit_max_wait_secs` is an
 //! unknown key and `AMPLIHACK_USAGE_LIMIT_MAX_WAIT_SECS` is not read.
 //!
-//! Disabled, an unprofiled step behaves exactly as before (D7): one
-//! invocation, the original exit code, no wait line. `CI=true` does not turn
+//! Disabled, an unprofiled step runs once (D7) and ends as a turned-away
+//! launch: one invocation, exit status 83, one `skipped reason=disabled`
+//! line and the reason line. `CI=true` does not turn
 //! the wait off (issue #2911); only the key or its variable does. Invalid
 //! values warn without being quoted. ST5: no account identity reaches a wait
 //! line. See `issue_1618_fixture`.
@@ -20,10 +21,17 @@ const MAX_VAR: &str = "AMPLIHACK_USAGE_LIMIT_MAX_WAIT_SECS";
 /// deadline, so it is the wait on which a length setting would show.
 const NO_RESET_TEXT: &str = "You've hit your session limit · try again later";
 
+/// The step a disabled wait leaves: one invocation, no wait, and the status
+/// and reason line of a turned-away launch.
 fn assert_today(f: &Fixture, out: &std::process::Output) {
-    assert_eq!(out.status.code(), Some(1), "{}", describe(out));
+    assert_eq!(out.status.code(), Some(83), "{}", describe(out));
     assert_eq!(f.count("0"), 1, "one invocation, as before");
-    assert!(wait_lines(out).is_empty(), "{:?}", wait_lines(out));
+    assert_eq!(wait_lines(out), vec!["skipped reason=disabled"]);
+    assert!(
+        text(&out.stderr).contains("amplihack.launch.turned_away reason=usage_limit "),
+        "{}",
+        describe(out)
+    );
 }
 
 fn assert_waited(f: &Fixture, out: &std::process::Output) {
@@ -32,6 +40,11 @@ fn assert_waited(f: &Fixture, out: &std::process::Output) {
     assert_eq!(
         events(out).last().map(String::as_str),
         Some("resume attempt=2")
+    );
+    assert!(
+        !text(&out.stderr).contains("amplihack.launch.turned_away"),
+        "a step that waited was not turned away: {}",
+        describe(out)
     );
 }
 

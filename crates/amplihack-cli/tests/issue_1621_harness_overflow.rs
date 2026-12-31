@@ -560,3 +560,32 @@ fn a_failed_step_whose_answer_mentions_a_login_does_not_overflow() {
     assert!(!has(&lines, &[("event", "overflow")]), "{lines:?}");
     assert_eq!(r.records()[0]["harness"], "claude");
 }
+
+/// Once the launcher's own overflow has launched an attempt for a step, the
+/// step does not end as turned away, so no caller moves it a second time.
+/// With no attempt launched, it does.
+#[test]
+fn a_step_the_launcher_moved_is_not_reported_as_turned_away() {
+    const LINE: &str = "amplihack.launch.turned_away ";
+    let stderr = |out: &std::process::Output| String::from_utf8_lossy(&out.stderr).into_owned();
+
+    let r = Run::new();
+    let mut c = r.step("1");
+    c.env("LIMIT_MESSAGE", NOT_LOGGED_IN)
+        .env("AMPLIHACK_OVERFLOW_HARNESSES", "codex")
+        .env("CODEX_LIMIT_MESSAGE", CODEX_CREDITS);
+    let out = r.fx.run(&mut c);
+    assert_eq!(r.codex_count(), 1, "{}", describe(&out));
+    assert_eq!(out.status.code(), Some(1), "{}", describe(&out));
+    assert!(!stderr(&out).contains(LINE), "{}", describe(&out));
+
+    let r = Run::new();
+    fs::remove_file(r.fx.home.join(".codex").join("auth.json")).unwrap();
+    let mut c = r.step("1");
+    c.env("LIMIT_MESSAGE", NOT_LOGGED_IN)
+        .env("AMPLIHACK_OVERFLOW_HARNESSES", "codex");
+    let out = r.fx.run(&mut c);
+    assert_eq!(r.codex_count(), 0, "{}", describe(&out));
+    assert_eq!(out.status.code(), Some(83), "{}", describe(&out));
+    assert!(stderr(&out).contains(LINE), "{}", describe(&out));
+}

@@ -472,8 +472,9 @@ fn issue_3896_every_attempt_of_a_supervised_home_step_is_marked() {
 fn issue_3896_an_unsupervised_step_drops_an_inherited_marker() {
     let f = Fixture::new();
     let mut c = f.step();
+    // Not a recipe step, so the wait does not apply to it.
     c.env_remove("CLAUDE_CONFIG_DIR")
-        .env("AMPLIHACK_USAGE_LIMIT_WAIT", "0")
+        .env_remove("AMPLIHACK_NONINTERACTIVE")
         .env("AMPLIHACK_STEP_SUPERVISED", "1");
     let out = f.run(&mut c);
     assert_eq!(out.status.code(), Some(1), "{}", describe(&out));

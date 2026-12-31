@@ -833,6 +833,11 @@ mod issue_3757_inherited_deadline;
 #[path = "issue_3769_credit_switch.rs"]
 mod issue_3769_credit_switch;
 
+// Issue #4219: a turned-away launch ends with exit status 83 and one reason
+// line.
+#[path = "issue_4219_turned_away.rs"]
+mod issue_4219_turned_away;
+
 // Issue #3988: the credit link's steps stopped at each abort point, then
 // settled by the next rotate run.
 #[path = "issue_3988_link_recovery.rs"]

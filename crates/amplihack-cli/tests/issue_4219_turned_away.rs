@@ -1,0 +1,237 @@
+//! A launch that was turned away ends with exit status 83 and writes one
+//! `amplihack.launch.turned_away` line on stderr. A turn that ran and failed
+//! keeps its own status and writes no such line.
+//!
+//! The real `amplihack` binary runs against stand-in client programs; see
+//! `issue_1618_fixture`, whose clock is `TEST_NOW`.
+
+#![cfg(unix)]
+
+use crate::issue_1618_fixture::{
+    Fixture, LIMIT_TEXT, SPEND_TEXT, WEEKLY_TEXT, claude_stdout, describe, text, wait_lines,
+};
+use std::process::Output;
+
+const PREFIX: &str = "amplihack.launch.turned_away ";
+const STATUS: i32 = 83;
+const NOT_LOGGED_IN: &str = "Not logged in · Please run /login";
+const RATE_429: &str = r#"API Error: 429 {"type":"error","error":{"type":"rate_limit_error","message":"This request would exceed your account's rate limit."}}"#;
+
+/// The reason lines on stderr, prefix removed.
+fn reasons(out: &Output) -> Vec<String> {
+    text(&out.stderr)
+        .lines()
+        .filter_map(|l| l.strip_prefix(PREFIX))
+        .map(str::to_string)
+        .collect()
+}
+
+/// A recipe step whose first attempt prints `message` on stderr and exits
+/// `exit`, with the wait `wait`.
+fn step(f: &Fixture, message: &str, wait: &str, exit: &str) -> Output {
+    let mut c = f.step();
+    c.env("AMPLIHACK_USAGE_LIMIT_WAIT", wait)
+        .env("LIMIT_MESSAGE", message)
+        .env("LIMIT_EXIT", exit);
+    f.run(&mut c)
+}
+
+fn assert_turned_away(f: &Fixture, out: &Output, reason: &str) {
+    assert_eq!(out.status.code(), Some(STATUS), "{}", describe(out));
+    assert_eq!(reasons(out), vec![reason], "{}", describe(out));
+    assert_eq!(f.count("0"), 1, "one launch: {}", describe(out));
+}
+
+/// The turn's own status `code`, and no reason line.
+fn assert_own_status(f: &Fixture, out: &Output, code: i32) {
+    assert_eq!(out.status.code(), Some(code), "{}", describe(out));
+    assert!(reasons(out).is_empty(), "{}", describe(out));
+    assert_eq!(f.count("0"), 1, "one launch: {}", describe(out));
+}
+
+#[test]
+fn each_limit_sentence_with_the_wait_off_is_turned_away() {
+    // The sentence, and the reason line's fields after `reason=usage_limit `.
+    // `None` for a reset: the line states one, whose instant the sentence
+    // gives relative to the fixture's clock.
+    let cases: &[(&str, &str, Option<&str>)] = &[
+        (LIMIT_TEXT, "session", Some("2026-10-18T15:30:00Z")),
+        (
+            "You've hit your 5-hour limit · resets 8:30am (America/Los_Angeles)",
+            "session",
+            Some("2026-10-18T15:30:00Z"),
+        ),
+        (WEEKLY_TEXT, "weekly", None),
+        (
+            "You've hit your Opus limit · resets 8:30am (America/Los_Angeles)",
+            "session",
+            Some("2026-10-18T15:30:00Z"),
+        ),
+        (
+            "You've hit your Sonnet limit · resets 8:30am (America/Los_Angeles)",
+            "session",
+            Some("2026-10-18T15:30:00Z"),
+        ),
+        (
+            "You've hit your Fable limit · resets 8:30am (America/Los_Angeles)",
+            "session",
+            Some("2026-10-18T15:30:00Z"),
+        ),
+        (SPEND_TEXT, "spend", Some("")),
+        (
+            "Your workspace is out of credits. Add credits to continue.",
+            "credits",
+            Some(""),
+        ),
+        (
+            "usage limit reached. You've reached your usage limit",
+            "session",
+            Some(""),
+        ),
+        ("You've hit your usage limit.", "session", Some("")),
+        (
+            "service rate limit; retry later or check account quota",
+            "session",
+            Some(""),
+        ),
+        (
+            "Gemini usage limit (session): quota exceeded · resets 2026-10-18T15:30:00Z",
+            "session",
+            Some("2026-10-18T15:30:00Z"),
+        ),
+        (
+            "agy usage limit (weekly): quota exhausted · resets 2026-10-20T00:00:00Z",
+            "weekly",
+            Some("2026-10-20T00:00:00Z"),
+        ),
+    ];
+    for &(sentence, kind, reset) in cases {
+        let f = Fixture::new();
+        let out = step(&f, sentence, "0", "1");
+        assert_eq!(
+            out.status.code(),
+            Some(STATUS),
+            "{sentence}: {}",
+            describe(&out)
+        );
+        assert_eq!(f.count("0"), 1, "{sentence}: {}", describe(&out));
+        let lines = reasons(&out);
+        assert_eq!(lines.len(), 1, "{sentence}: {}", describe(&out));
+        let head = format!("reason=usage_limit kind={kind}");
+        match reset {
+            Some("") => assert_eq!(lines[0], head, "{sentence}"),
+            Some(at) => assert_eq!(lines[0], format!("{head} reset={at}"), "{sentence}"),
+            None => assert!(
+                lines[0].starts_with(&format!("{head} reset=2026-")),
+                "{sentence}: {}",
+                lines[0]
+            ),
+        }
+        assert_eq!(
+            wait_lines(&out),
+            vec!["skipped reason=disabled"],
+            "{sentence}"
+        );
+        assert!(
+            text(&out.stderr).lines().any(|l| l == sentence),
+            "{}",
+            describe(&out)
+        );
+        assert_eq!(claude_stdout(&out), "attempt 1 output\n", "{sentence}");
+    }
+}
+
+#[test]
+fn a_limit_is_turned_away_whatever_status_the_client_gave() {
+    let f = Fixture::new();
+    let out = step(&f, LIMIT_TEXT, "0", "7");
+    assert_turned_away(
+        &f,
+        &out,
+        "reason=usage_limit kind=session reset=2026-10-18T15:30:00Z",
+    );
+}
+
+#[test]
+fn a_missing_program_is_turned_away_once_from_a_supervised_step() {
+    let f = Fixture::new();
+    let mut c = f.step();
+    c.env("AMPLIHACK_CLAUDE_BINARY_PATH", f.root.join("absent"));
+    let out = f.run(&mut c);
+    assert_eq!(out.status.code(), Some(STATUS), "{}", describe(&out));
+    assert_eq!(reasons(&out), vec!["reason=program_unavailable"]);
+    assert_eq!(f.count("0"), 0);
+}
+
+#[test]
+fn a_missing_program_is_turned_away_for_another_program() {
+    let f = Fixture::new();
+    let mut c = f.cmd(&["copilot", "--subprocess-safe", "--", "-p", "step"]);
+    c.env("AMPLIHACK_COPILOT_BINARY_PATH", f.root.join("absent"))
+        .env("COPILOT_BINARY_PATH", f.root.join("absent"));
+    let out = f.run(&mut c);
+    assert_eq!(out.status.code(), Some(STATUS), "{}", describe(&out));
+    assert_eq!(reasons(&out), vec!["reason=program_unavailable"]);
+    assert!(text(&out.stderr).contains("error: "), "{}", describe(&out));
+}
+
+#[test]
+fn a_rejected_sign_in_is_turned_away_with_the_wait_on_and_off() {
+    for wait in ["1", "0"] {
+        let f = Fixture::new();
+        let out = step(&f, NOT_LOGGED_IN, wait, "1");
+        assert_turned_away(&f, &out, "reason=sign_in_rejected");
+    }
+}
+
+#[test]
+fn a_rate_limit_is_turned_away_only_with_the_wait_off() {
+    let f = Fixture::new();
+    let out = step(&f, RATE_429, "0", "1");
+    assert_turned_away(&f, &out, "reason=rate_limit");
+
+    let f = Fixture::new();
+    let out = step(&f, RATE_429, "1", "1");
+    assert_own_status(&f, &out, 1);
+}
+
+#[test]
+fn a_turn_that_ran_and_failed_keeps_its_own_status() {
+    for wait in ["1", "0"] {
+        let f = Fixture::new();
+        let out = step(&f, "error: the tests failed", wait, "7");
+        assert_own_status(&f, &out, 7);
+    }
+}
+
+#[test]
+fn an_answer_that_mentions_a_usage_limit_is_not_turned_away() {
+    let f = Fixture::new();
+    let mut c = f.step();
+    c.env("AMPLIHACK_USAGE_LIMIT_WAIT", "0")
+        .env(
+            "STDOUT_TEXT",
+            "I documented the usage limit.\nThen the tests failed.",
+        )
+        .env("LIMIT_MESSAGE", "error: the tests failed")
+        .env("LIMIT_EXIT", "7");
+    let out = f.run(&mut c);
+    assert_own_status(&f, &out, 7);
+}
+
+/// The runner launches a step with stand-ins with the launcher's own
+/// overflow off.
+#[test]
+fn with_overflow_off_a_limit_is_turned_away() {
+    let f = Fixture::new();
+    f.write_config("[agent]\noverflow_harnesses = [\"codex\"]\n");
+    let mut c = f.step();
+    c.env("AMPLIHACK_USAGE_LIMIT_WAIT", "0")
+        .env("AMPLIHACK_OVERFLOW_HARNESSES", "off");
+    let out = f.run(&mut c);
+    assert_turned_away(
+        &f,
+        &out,
+        "reason=usage_limit kind=session reset=2026-10-18T15:30:00Z",
+    );
+}

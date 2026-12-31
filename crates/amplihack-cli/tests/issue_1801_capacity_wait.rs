@@ -730,7 +730,8 @@ fn issue_3037_a_step_timeout_does_not_end_a_capacity_wait() {
 /// Issues #2911 and #3037 took away the endings this test used to reach, a
 /// maximum of `0` and then the step's own timeout: a limit never ends a
 /// step now. What is left is an operator turning the wait off, which passes
-/// the limited attempt's result straight up, and its code untouched.
+/// the limited attempt's result straight up: a limit as a turned-away launch,
+/// whatever the client's status, and any other failure with its own status.
 #[test]
 fn the_exit_code_passes_through_unchanged() {
     let f = with_profiles();
@@ -740,13 +741,23 @@ fn the_exit_code_passes_through_unchanged() {
     c.env("AMPLIHACK_USAGE_LIMIT_WAIT", "0")
         .env("LIMIT_EXIT", "7");
     let out = f.run(&mut c);
-    assert_eq!(out.status.code(), Some(7), "{}", describe(&out));
+    assert_eq!(out.status.code(), Some(83), "{}", describe(&out));
     assert_eq!(f.count("0"), 1, "no retry with the wait turned off");
     assert!(
         events(&out).iter().all(|e| !e.starts_with("start ")),
         "no wait was started: {}",
         describe(&out)
     );
+
+    let f = with_profiles();
+    x_is_live(&f);
+    let _rotator = rotator_running(&f);
+    let mut c = home_step(&f);
+    c.env("AMPLIHACK_USAGE_LIMIT_WAIT", "0")
+        .env("LIMIT_MESSAGE", "error: the tests failed")
+        .env("LIMIT_EXIT", "7");
+    let out = f.run(&mut c);
+    assert_eq!(out.status.code(), Some(7), "{}", describe(&out));
 }
 
 /// The `start` lines of `ev`, in order.
@@ -1075,14 +1086,7 @@ fn a_default_pointer_that_is_not_the_live_profile_still_waits() {
     assert_waited_then_retried(&f, &out, "reset_too_far", 2);
 }
 
-/// A step with no inherited profile and the wait off is not supervised, so
-/// it runs once and writes no wait line at all.
-fn assert_ran_once_unsupervised(f: &Fixture, out: &Output) {
-    assert_eq!(out.status.code(), Some(1), "{}", describe(out));
-    assert_eq!(f.count("0"), 1, "no rerun");
-    assert!(wait_lines(out).is_empty(), "{:?}", wait_lines(out));
-}
-
+/// With the wait off a limited step runs once and is turned away.
 #[test]
 fn the_wait_turned_off_refuses_first() {
     let f = with_profiles();
@@ -1090,7 +1094,9 @@ fn the_wait_turned_off_refuses_first() {
     let mut c = home_step(&f);
     c.env("AMPLIHACK_USAGE_LIMIT_WAIT", "0");
     let out = f.run(&mut c);
-    assert_ran_once_unsupervised(&f, &out);
+    assert_eq!(out.status.code(), Some(83), "{}", describe(&out));
+    assert_eq!(f.count("0"), 1, "no rerun");
+    assert_eq!(wait_lines(&out), vec!["skipped reason=disabled"]);
 }
 
 /// Issue #2911: `CI` used to refuse the wait as `skipped reason=ci` before
