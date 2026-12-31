@@ -28,7 +28,7 @@ amplihack multitask run <CONFIG> [OPTIONS]
 | `--mode <MODE>` | string | `recipe` | Execution mode: `recipe` (uses recipe runner) or `classic` (direct execution). |
 | `--recipe <NAME>` | string | `default-workflow` | Recipe name for recipe mode. Ignored in classic mode. |
 | `--max-runtime <SECS>` | integer | — | Override workstream runtime budget in seconds. When reached, the timeout policy applies. |
-| `--timeout-policy <POLICY>` | string | — | What to do when `--max-runtime` is exceeded: `interrupt-preserve` (stop and keep artifacts) or `continue-preserve` (let active work finish, keep artifacts). |
+| `--timeout-policy <POLICY>` | string | `continue-preserve` | Continue running past timeout and remove the work directory on exit. `interrupt-preserve` stops idle children and keeps the directory. |
 | `--dry-run` | bool | `false` | Show what would be executed without launching any workstreams. |
 
 ### cleanup

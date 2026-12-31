@@ -190,19 +190,19 @@ Notes:
 
 `enforce_timeouts` never kills purely because `elapsed >= max_runtime`.
 
-- Default policy is **`continue-preserve`**: the run continues; elapsed runs are
-  marked resumable but are not killed.
-- Under **`interrupt-preserve`**, a child is killed **only** when
-  `file_idle_since(ws.log_file, idle)` is `true` — i.e., its log file has stopped
-  growing for the idle window.
-- In **both** policies the run is still marked `timed_out_resumable` once
-  `elapsed >= max_runtime`, so state is preserved for resume regardless of
-  whether the child is killed.
+Both [timeout policies](./resumable-workstream-timeouts.md) mark the workstream
+`timed_out_resumable` when it reaches its runtime limit.
+
+- **`continue-preserve`** lets the child run. When it exits, the timeout mark
+  expires and the orchestrator removes the work directory.
+- **`interrupt-preserve`** keeps the mark and directory. It stops the child
+  only after verifying ownership and checking that the log has been idle
+  for the full idle window.
 
 | Constant                 | Value                | Meaning                                             |
 | ------------------------ | -------------------- | --------------------------------------------------- |
 | `DEFAULT_MAX_RUNTIME`    | `7200`               | Marks a run resumable after this many seconds.      |
-| `DEFAULT_TIMEOUT_POLICY` | `continue-preserve`  | Preserves state and keeps the child running. |
+| `DEFAULT_TIMEOUT_POLICY` | `continue-preserve`  | Keeps the child running past the limit. |
 
 ### Site 5: adapter timeout propagation
 

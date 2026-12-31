@@ -82,7 +82,7 @@ contains a runtime or policy, that value takes precedence on resume.
 | `failed_resumable`      | The process failed and the saved state holds a `checkpoint_id`. Nothing writes that field, so a failure ends as `failed_terminal`. | No |
 | `timed_out_resumable`   | The runtime budget expired. Under `continue-preserve` this lasts only until the process exits. | No |
 | `interrupted_resumable` | Reserved for shutdown cleanup. No signal or command sets it. | No |
-| `abandoned`             | Operator intentionally marked the workstream disposable.               | Yes              |
+| `abandoned`             | Listed for cleanup but never set. | Yes |
 
 Ctrl+C does not preserve a run. In a terminal it also reaches the child
 processes, and a workstream stopped that way normally ends as
@@ -113,7 +113,7 @@ This example uses `/tmp` as the system temporary directory.
   "cleanup_eligible": false,
   "attempt": 2,
   "last_pid": 424242,
-  "last_exit_code": -15,
+  "last_exit_code": -1,
   "current_step": "unknown",
   "checkpoint_id": "",
   "work_dir": "/tmp/amplihack-workstreams/ws-4032",

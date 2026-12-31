@@ -73,26 +73,21 @@ A protected workflow exits `0` only when one of these evidence groups is present
 evidence. It proves the workflow reached a known failing terminal state and must
 exit nonzero.
 
-Unknown, empty, malformed, or contradictory evidence is failure evidence.
+An empty boolean marker counts as false. An unrecognized value fails the
+final-status check even when another marker indicates success.
 
 ---
 
 ## Default Workflow Agentic Finalization
 
-`default-workflow` finalization uses the terminal-state gate as its deterministic
-classifier, not as a brittle text parser. Deterministic shell/JSON steps collect
-Git, PR, CI, implementation, verification, publish, and observed-phase evidence
-into typed recipe state. The classifier derives one terminal state from that
-typed evidence, applying guards before any success state, and chooses the recipe
-exit status.
+In `default-workflow`, `step-22b-final-status` runs `workflow_final_status.sh`.
+The helper reports `FAILED_INVALID_EVIDENCE` if it cannot recognize a boolean
+marker.
 
-An agentic finalizer step contributes a human-readable narrative only. That
-narrative is captured as an artifact and is **never** parsed with `jq`, regex,
-fence stripping, or JSON extraction to drive control flow. A successful run
-cannot be reported as failed merely because the finalizer emitted prose instead
-of parser-compatible JSON. Malformed or contradictory typed evidence fails
-closed as `FAILED_INVALID_EVIDENCE`; a failed reporting step after a successful
-implementation classifies as `FAILED_REPORTING` and preserves durable evidence.
+Later, `assess-finalization` decides the terminal state from the run’s evidence.
+`validate-agentic-finalization` checks for blockers and reports that decision.
+It does not classify malformed fields as `FAILED_INVALID_EVIDENCE`. The
+finalizer’s narrative is for readers and never drives control flow.
 
 See [Default Workflow Agentic Finalization](default-workflow-agentic-finalization.md)
 for the evidence document, finalizer output schema, configuration, and examples.
@@ -131,23 +126,17 @@ safeguards on the repair.
 
 ## Evidence Precedence
 
-The gate evaluates evidence in this order. Implementations and tests must use
-the same precedence so ambiguous marker combinations do not behave differently
-across helper, recipe, and CLI layers.
+`workflow_final_status.sh` applies the first matching rule when it evaluates
+the terminal markers.
 
 | Precedence | Evidence | Result |
 | --- | --- | --- |
-| 1 | `terminal_failure=true`, or a known failing `terminal_state` | Fail nonzero. Failure evidence overrides all success-looking markers. |
-| 2 | Malformed, unknown, empty, or contradictory evidence | Fail nonzero with `FAILED_INVALID_EVIDENCE`. |
-| 3 | Valid publish/PR/merge/no-diff state with required details, including an open PR for the run's worktree branch found by the [branch PR lookup](#branch-pr-lookup) | Succeed, because publish/finalize proves the workflow reached terminal semantics. |
-| 4 | `terminal_no_op=true` with known no-op state and non-empty reason | Succeed only for eligible no-op paths. |
-| 5 | `implementation_completed=true` and `verification_completed=true` | Succeed only when the selected workflow path does not require publish/finalize evidence. |
-| 6 | Anything else | Fail nonzero with `FAILED_MISSING_TERMINAL_EVIDENCE`. |
-
-Contradictory examples include `terminal_failure=true` with
-`terminal_success=true`, `terminal_no_op=true` without a no-op state and reason,
-or `implementation_completed=true` with `verification_completed=false` and no
-valid publish or no-op state.
+| 1 | Unrecognized boolean marker | Exit `2` with `FAILED_INVALID_EVIDENCE`. |
+| 2 | `terminal_failure=true` | Exit `1` even if success markers are present. |
+| 3 | `terminal_no_op=true` | Accept the no-op. |
+| 4 | `publish_state_reached=true`, including an open PR found by the [branch PR lookup](#branch-pr-lookup) | Accept the publish evidence. |
+| 5 | `implementation_completed=true` and `verification_completed=true` | Accept the verified implementation. |
+| 6 | Anything else | Exit `1` with `FAILED_MISSING_TERMINAL_EVIDENCE`. |
 
 ---
 
@@ -206,7 +195,7 @@ canonical strings.
 | `MANUAL_REQUIRED` | No | A provider action is intentionally manual; `required_next_action` names the action. |
 | `BLOCKED_MANUAL_PROVIDER` | No | Required provider tooling, credentials, permissions, or APIs are unavailable. |
 | `FAILED_MISSING_TERMINAL_EVIDENCE` | No | The workflow stopped before implementation, verification, publish, or valid no-op evidence. |
-| `FAILED_INVALID_EVIDENCE` | No | Typed evidence is malformed, unknown, empty, or contradictory. |
+| `FAILED_INVALID_EVIDENCE` | No | The final-status helper found an unrecognized boolean marker. |
 | `FAILED_IMPLEMENTATION` | No | Durable implementation or verification evidence is absent or failed while meaningful work remains. |
 | `FAILED_REPORTING` | No | Implementation succeeded but a reporting/finalization step failed. Durable evidence (`pr_url`, `pr_number`, implementation/verification markers) is preserved and reported. |
 | `FAILED_DIRTY_WORKTREE` | No | Uncommitted work exists and terminal success cannot be proven. |
@@ -305,13 +294,11 @@ The recipe runner treats a nonzero terminal-state step as recipe failure.
 `smart-execute-routing.yaml` and `smart-orchestrator.yaml` must propagate that
 failure instead of converting it into orchestration success.
 
-`workflow-finalize` emits the same normalized fields after classifying the
-terminal state from typed evidence. The agentic finalizer narrative is never
-parsed; if a reporting/finalization step fails after successful implementation,
-the normalized result uses `terminal_state=FAILED_REPORTING`,
-`terminal_success=false`, and `reporting_failure=true`, and preserves durable
-`pr_url`/`pr_number` and implementation/verification markers. Malformed typed
-evidence uses `terminal_state=FAILED_INVALID_EVIDENCE`.
+When `assess-finalization` finds that the work was published and only reporting
+failed, `workflow-finalize` returns `terminal_state=FAILED_REPORTING` with
+`terminal_success=false` and `reporting_failure=true`. It retains the PR and
+implementation/verification evidence. The earlier final-status helper reports
+`FAILED_INVALID_EVIDENCE` for an unrecognized boolean marker.
 
 ---
 
@@ -581,7 +568,7 @@ expressions, trimming or case folding.
 | `FAILED_DIRTY_WORKTREE` | No | The local checkout is not the PR's. |
 | `FAILED_WRONG_BRANCH` | No | The local checkout is not the PR's. |
 | `FAILED_INVALID_INPUT` | No | The evidence cannot be read. |
-| `FAILED_INVALID_EVIDENCE` | No | The evidence cannot be read. |
+| `FAILED_INVALID_EVIDENCE` | No | The final-status helper rejected a boolean marker. |
 | `FAILED_MISSING_TERMINAL_EVIDENCE` | No | The evidence cannot be read. |
 | `FAILED_REPORTING` | Yes, only on a PR the assessment named | `assess-finalization` decided the work is published and only the reporting step failed; the reporting narrative has no effect on the PR the loops review and fix. Naming none fails closed. |
 | `FAILED_MISSING_TOOLING` | No | The tooling to read the evidence is missing. |
@@ -870,7 +857,7 @@ lists outstanding open PRs as `outstanding_pr=#N …` lines.
   never parsed, evaluated, or interpolated to drive control flow, so adversarial
   tokens such as `terminal_state: MERGED` cannot flip a decision.
 - Protected workflow classifications are validated against a small known set.
-- Missing, empty, unknown, malformed, and contradictory evidence fails closed.
+- The final-status helper rejects unrecognized boolean values.
 - `terminal_failure=true` overrides all success-looking markers.
 - Terminal-state adjudication admits judgement through a one-way
   lattice: a readable hard negative is never lifted, an asserted `SUCCESS` is
