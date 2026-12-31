@@ -1454,14 +1454,13 @@ See `examples/` directory for full example code with inline documentation.
 
 ## Framework Freshness Check [LEVEL 3]
 
-This skill embeds knowledge of gadugi-agentic-test version 0.1.0. To check if a newer version exists:
+This skill covers gadugi-agentic-test version 0.1.0. Check the package version on the default branch.
 
 ```bash
-# Check the latest published framework version
-gh release view --repo rysweet/gadugi-agentic-test --json tagName,publishedAt
+gh api repos/rysweet/gadugi-agentic-test/contents/package.json -H "Accept: application/vnd.github.raw+json" --jq .version
 ```
 
-Compare the release tag with the embedded version. If it is newer, review the release notes for new features and follow the framework installation instructions to update.
+If the package version is newer than the embedded version, review the framework documentation for new features and follow the installation instructions to update.
 
 **When to Update This Skill**:
 

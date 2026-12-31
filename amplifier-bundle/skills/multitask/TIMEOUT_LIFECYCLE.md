@@ -32,9 +32,10 @@ records `timed_out_resumable` in the state file and applies the policy.
   should continue past the budget.
 - **`interrupt-preserve`** checks that the child belongs to the workstream
   and that its log has been idle for at least `AMPLIHACK_IDLE_TIMEOUT_SECS`
-  (default 300 seconds). If both checks pass, it kills the child immediately
-  and waits for it to exit. A recent log update or a failed log check
-  leaves the child running.
+  (default 300 seconds). If both checks pass, the monitor kills only the
+  direct child and waits for it to exit. A recipe step's shell and its
+  command can keep running in the work directory. A recent log update
+  or a failed log check leaves the child running.
 
 For either policy, the status check counts a live, verified child as
 `running` again. Monitoring continues even if the saved state says
@@ -66,8 +67,13 @@ from that directory before you press Ctrl+C.
 ## State and resumption
 
 Run `amplihack multitask status` to read saved state. Use `--base-dir DIR`
-to inspect a different artifact directory. Check for a live child before
-restarting, since the command reads files and does not poll processes.
+to inspect a different artifact directory. The command reads saved files
+and does not check for live processes.
+
+Before resuming, check the work directory for a live child or recipe step
+and stop any processes from the previous run that are still working there.
+If you resume the same issue while a step is still running, the two
+runs can write to the same files in the shared work directory.
 
 To resume, run `amplihack multitask run workstreams.json` with the same
 issue number. The orchestrator restores saved fields including the branch,

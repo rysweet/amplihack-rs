@@ -618,14 +618,13 @@ scenario:
 
 This skill embeds gadugi-agentic-test version **0.1.0**.
 
-To check for newer versions:
+Read the package version on the default branch.
 
 ```bash
-gh release view --repo rysweet/gadugi-agentic-test --json tagName,publishedAt
+gh api repos/rysweet/gadugi-agentic-test/contents/package.json -H "Accept: application/vnd.github.raw+json" --jq .version
 ```
 
-Compare the embedded version against the latest GitHub release to decide
-whether the bundled skill needs a refresh.
+Compare it with the embedded version to decide whether to refresh the skill.
 
 ## Related Skills
 
