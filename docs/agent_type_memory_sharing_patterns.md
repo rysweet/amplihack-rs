@@ -2,7 +2,7 @@
 
 ## Executive Summary
 
-This document catalogs patterns for agent type memory sharing in multi-agent systems using graph databases. Research shows that temporal knowledge graphs with hybrid architectures (vector + key-value + graph) are becoming the standard for 2024-2025 multi-agent systems, with sophisticated mechanisms for shared memory, conflict resolution, and quality control.
+This document covers shared memory, conflict resolution and quality control in temporal knowledge graphs that combine vector, key-value and graph storage.
 
 **Key Finding**: Agents of the same type (e.g., all architect agents) should share memory through a temporally-aware knowledge graph with explicit quality scoring, conflict resolution mechanisms, and deprecation strategies.
 
@@ -1311,9 +1311,9 @@ class MemoryLifecycle:
 
 ## 8. Implementation Recommendations for Amplihack
 
-### 8.1 Phased Rollout Strategy
+### 8.1 Implementation stages
 
-#### Phase 1: Foundation (Weeks 1-2)
+#### Foundation
 
 **Objectives**:
 
@@ -1376,7 +1376,7 @@ class GraphMemoryStore:
         return [Memory.from_dict(m) for m in filtered]
 ```
 
-#### Phase 2: Quality Control (Weeks 3-4)
+#### Quality Control
 
 **Objectives**:
 
@@ -1436,7 +1436,7 @@ class QualityManager:
         await self.update_memory(memory)
 ```
 
-#### Phase 3: Conflict Resolution (Weeks 5-6)
+#### Conflict Resolution
 
 **Objectives**:
 
@@ -1451,7 +1451,7 @@ class QualityManager:
 3. Multi-agent debate mechanism stub
 4. Temporal supersession tracking
 
-#### Phase 4: Context & Scoping (Weeks 7-8)
+#### Context & Scoping
 
 **Objectives**:
 
@@ -1466,7 +1466,7 @@ class QualityManager:
 3. Universal vs project-specific separation
 4. Context-aware retrieval
 
-#### Phase 5: Optimization & Production (Weeks 9-10)
+#### Optimization & Production
 
 **Objectives**:
 
@@ -2127,10 +2127,3 @@ LIMIT 20
   }
 }
 ```
-
----
-
-**Document Version**: 1.0
-**Last Updated**: 2025-11-02
-**Author**: Claude (Patterns Agent)
-**Review Status**: Draft for Amplihack Team Review

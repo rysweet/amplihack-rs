@@ -164,19 +164,8 @@ wait
 git worktree remove ./worktrees/automode-{1..5}
 ```
 
-## Future Improvements
-
-See issue #1090 for planned improvements:
-
-- Add safety warnings to /amplihack:auto command
-- Pre-flight validation (uncommitted changes warning)
-- --working-dir flag for explicit directory control
-- Automatic worktree creation option
-
 ## Related
 
-- Issue #1090: Automode safety improvements
-- PR #1083: Had to reconstruct lost changes
 - `~/.amplihack/.claude/commands/amplihack/auto.md`: Automode documentation
 
 ---

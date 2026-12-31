@@ -4,13 +4,7 @@ The `workflow-publish` recipe (`amplifier-bundle/recipes/workflow-publish.yaml`)
 derives both the implementation commit's conventional-commit prefix **and** the
 `[workspace.package].version` bump from the *real change type* of the branch.
 Bugfix branches produce `fix:` commits and leave the workspace version
-untouched; feature and breaking branches bump the version as before.
-
-This closes the class of bug reported in
-[#944](https://github.com/rysweet/amplihack-rs/issues/944) (previously observed
-on #920 and #943), where every implementation commit was hardcoded to `feat:`
-and every publish run bumped `[workspace.package].version` — even on pure
-bugfix branches — requiring manual reverts.
+untouched. Feature and breaking branches bump the version.
 
 ## Behavior
 
@@ -26,9 +20,7 @@ and a version-bump action:
 `step-14-bump-version` collapses `docs` and `refactor` changes into the `PATCH`
 bucket (see its prompt), so all three map to a single `fix:` prefix. This is a
 deliberate lossy simplification — the workflow does **not** emit distinct
-Conventional Commits `docs:`/`refactor:` prefixes. What matters for #944 is the
-version-bump gate, and every `PATCH`-class change correctly produces `fix:` with
-no version bump.
+Conventional Commits `docs:`/`refactor:` prefixes.
 
 The classification comes from `step-14-bump-version`, an architect agent that
 reviews `git diff main...HEAD` and emits a `version_bump` JSON object (see
@@ -96,9 +88,8 @@ COMMIT_TITLE=$(printf '%s%.72s' "$PREFIX" \
   "$(printf '%s' "$TASK_DESC" | tr '\n\r' ' ' | head -1)")
 ```
 
-The classification string is only ever consumed through a whitelist `case`
-statement — it is never `eval`'d or interpolated into a command — preserving
-the injection-safety guarantees from #469/#311.
+A shell `case` accepts only known classifications. The workflow never runs
+the classification as a command or passes it to `eval`.
 
 ## Classification output
 
@@ -141,12 +132,9 @@ remain valid and produce no spurious diff.
   prefix is a deterministic, whitelist-mapped string. A prompt-injection attempt
   that steers the classification can at most select a fixed prefix string — it
   cannot alter published artifacts or bypass the diff-based bump gate.
-- This change is not retroactive; it does not revert version bumps already
-  merged on #920 or #943.
 
 ## Related
 
-- Issue: [#944](https://github.com/rysweet/amplihack-rs/issues/944)
 - Recipe: `amplifier-bundle/recipes/workflow-publish.yaml`
   (`step-14-bump-version`, `step-14b-sync-lockfile`,
   `step-14c-sync-package-json`, Step 15 commit block)

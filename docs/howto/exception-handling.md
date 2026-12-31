@@ -337,4 +337,4 @@ Before submitting code with exception handling:
 
 - [Exception Handling Reference](../reference/exception-handling.md) - Complete exception hierarchy
 - [Hook System README](../claude/tools/amplihack/hooks/README.md) - Hook-specific patterns
-- [Testing Strategy](../testing/TEST_PLAN.md) - Testing exception handling
+- Test both the expected error and the successful recovery path.

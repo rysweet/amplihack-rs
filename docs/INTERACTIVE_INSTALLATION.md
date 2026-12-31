@@ -1,6 +1,6 @@
 # Interactive Dependency Installation
 
-This document describes the interactive dependency installation feature implemented for issue #1430.
+Interactive installation lets you choose which dependencies to install.
 
 ## Overview
 
@@ -402,17 +402,6 @@ This implementation follows amplihack philosophy:
 - Clear information before execution
 - Easy to decline
 - Graceful handling of edge cases
-
-## Future Enhancements
-
-Potential improvements for future iterations:
-
-1. **Package Manager Detection** - Auto-detect apt vs dnf vs pacman on Linux
-2. **Rollback Support** - Uninstall on failure
-3. **Batch Approval** - Option to approve all at once
-4. **Version Selection** - Install specific versions
-5. **Dry Run Mode** - Show what would be installed without doing it
-6. **Progress Indicators** - Better visual feedback during installation
 
 ## Related Files
 

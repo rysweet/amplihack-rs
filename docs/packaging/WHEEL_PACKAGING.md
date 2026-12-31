@@ -1,7 +1,7 @@
 # Wheel Packaging with .claude/ Directory
 
-> ℹ️ **Historical / legacy document.** This page documents an implementation that lived in the removed Python `src/amplihack/` package (deleted in #637). Paths below reference that former tree and generally have **no direct Rust equivalent**; they are retained for historical context.
-<!-- legacy-src-amplihack-refs:#877 -->
+> The Python examples use `src/amplihack/`, which is absent from the Rust
+> distribution. The paths describe the Python implementation.
 
 ## Problem
 
@@ -139,20 +139,11 @@ pytest tests/test_wheel_packaging.py -v
 - ✅ Automatic cleanup
 - ✅ Minimal code (~100 lines)
 
-## File Counts
-
-- **Before fix**: 197 files in wheel (no .claude/)
-- **After fix**: 1,014 files in wheel (817 from .claude/)
-
-## Related Issues
-
-- Issue #1940: Fix UVX copying bugs
-- UVX deployment requires .claude/ in wheel
-- setuptools.build_meta behavior with data files
+UVX deployment requires `.claude/` in the wheel. `MANIFEST.in` controls
+source distributions and cannot by itself ensure the wheel includes these files.
 
 ## References
 
 - [Setuptools Data Files Documentation](https://setuptools.pypa.io/en/latest/userguide/datafiles.html)
 - [Configuring setuptools using pyproject.toml](https://setuptools.pypa.io/en/latest/userguide/pyproject_config.html)
-- [MANIFEST.in affects sdist, not wheels (Issue #3732)](https://github.com/pypa/setuptools/issues/3732)
 - [Including files outside packages](https://github.com/pypa/setuptools/discussions/3353)

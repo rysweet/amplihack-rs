@@ -6,8 +6,7 @@ frontmatter field that Copilot CLI requires to be a **string scalar** is
 encoded as a YAML list (sequence) or map (mapping).
 
 - **Test file**: `tests/integration/skill_frontmatter_type_test.rs`
-- **Cargo target**: `skill_frontmatter_type` (registered in `bins/amplihack/Cargo.toml`)
-- **Issue**: [#890](https://github.com/rysweet/amplihack-rs/issues/890)
+- **Cargo target**: `integration` (module `skill_frontmatter_type`)
 - **Related standard**: [Frontmatter Standards](../../amplifier-bundle/context/FRONTMATTER_STANDARDS.md)
 
 ## The Bug Class
@@ -17,7 +16,7 @@ be a **single string value**, not a YAML collection. When a scalar field is
 written as a list, Copilot CLI refuses to load the skill:
 
 ```text
-✖ /home/azureuser/.copilot/skills/merge-ready/SKILL.md: argument-hint must be a string
+✖ /home/user/.copilot/skills/merge-ready/SKILL.md: argument-hint must be a string
 ```
 
 The root cause is a common YAML footgun. Square brackets create a **list**, not
@@ -32,9 +31,7 @@ argument-hint: "[pr-number]"
 ```
 
 Both lines look almost identical to a human, but Copilot CLI treats the first
-as a type error and drops the entire skill. This shipped once (fixed in commit
-`e0abfb4` for the `merge-ready` skill) and the guard test exists so it can
-**never** ship again.
+as a type error and drops the entire skill.
 
 ### Fields Guarded
 
@@ -55,16 +52,10 @@ positives. The guard targets the string-scalar contract only.
 
 The guarded set is deliberately narrow: `name` and `description` are the only
 **required** skill fields (per [Frontmatter Standards](../../amplifier-bundle/context/FRONTMATTER_STANDARDS.md)),
-and `argument-hint` is the one field with a **demonstrated** production failure
-(commit `e0abfb4`). The guard does **not** yet validate the other scalar-typed
-optional fields Copilot CLI would also reject if mistyped — for example
-`model`, `license`, and `compatibility` (expected string scalars) or
-`user-invocable` and `disable-model-invocation` (expected booleans). None of
-those currently appear mistyped in the bundle, so they are out of scope for the
-initial guard. Extending coverage to them is straightforward future work: add
-the field name and its expected YAML type to the guard's field/type table. Until
-then, "always catches" applies to the three guarded fields across **every**
-`SKILL.md`, not to the full skill schema.
+and an unquoted bracketed `argument-hint` parses as a list. The guard
+checks these three fields across every `SKILL.md`. It skips other optional
+fields such as `model`, `license`, `compatibility`, `user-invocable`, and
+`disable-model-invocation`.
 
 **Valid** values (all parse as a YAML `String` scalar):
 
@@ -81,9 +72,8 @@ argument-hint: "[pr-number]"                  # double-quoted
 argument-hint: '[pr-number]'                  # single-quoted
 ```
 
-Block (`|`) and folded (`>`) scalars are the common form for `description` in
-this bundle (71 of 122 skills use one) and all parse to `serde_yaml::Value::String`,
-so the guard accepts them. Only sequences and mappings fail.
+Block (`|`) and folded (`>`) scalars parse to `serde_yaml::Value::String`,
+so the guard accepts them for `description`.
 
 **Violations** (parse as a sequence or mapping):
 
@@ -153,12 +143,7 @@ The guard is organized into four test cases:
 | `TC-TYPE-01` | **Corpus sanity.** Asserts the skill walk found a non-empty corpus (`len() > 100`), so a broken filesystem scan can never silently pass. |
 | `TC-TYPE-02` | **Primary guard.** For every `amplifier-bundle/skills/**/SKILL.md`, parses the frontmatter slice with `serde_yaml` into a `Value::Mapping` and asserts `name`, `description`, and (when present) `argument-hint` are each a `Value::String` — accepting plain, quoted, and block/folded forms. Aggregates violations and fails with a path + field + found-type report. |
 | `TC-TYPE-03` | **Copilot rule.** Codifies the rule with inline literals: `argument-hint: [pr-number]` parses as a `Sequence` (must fail) and `argument-hint: "[pr-number]"` parses as a `String` (must pass). |
-| `TC-TYPE-04` | **`merge-ready` regression pin.** Asserts `merge-ready/SKILL.md` `argument-hint` is the string `"[pr-number]"`, pinning the `e0abfb4` fix so it can never regress. |
-
-> The only other skill that ships an `argument-hint` in its frontmatter,
-> `statler-waldorf`, is **not** separately pinned — it is covered by the blanket
-> `TC-TYPE-02` scan. Only `merge-ready` gets a dedicated pin because it is the
-> field that actually broke in production.
+| `TC-TYPE-04` | **`merge-ready` argument hint.** Asserts that `argument-hint` in `merge-ready/SKILL.md` is the string `"[pr-number]"`. |
 
 ## Configuration
 
@@ -168,10 +153,6 @@ Cargo in this workspace. They are all modules of one test binary, the
 `tests/integration/main.rs`. The guard is wired up there:
 
 ```rust
-// Issue #890: Skill frontmatter TYPE validation.
-// Ensures every SKILL.md encodes name/description/argument-hint as string
-// scalars (not YAML lists/maps). Regression guard for the Copilot CLI
-// "argument-hint must be a string" failure (merge-ready fix, commit e0abfb4).
 #[path = "skill_frontmatter_type_test.rs"]
 mod skill_frontmatter_type;
 ```
@@ -216,23 +197,8 @@ git checkout -- amplifier-bundle/skills/merge-ready/SKILL.md
 cargo test -p amplihack --test integration skill_frontmatter_type::
 ```
 
-## Audit Baseline
-
-All 122 bundled `SKILL.md` files were inspected when the guard was introduced:
-
-- Only `merge-ready` and `statler-waldorf` carry an `argument-hint` in their
-  frontmatter, and both are already quoted string scalars. (`skill-builder`
-  mentions `argument-hint` only in prose, not frontmatter, so it is irrelevant.)
-- Every `name` and `description` value parses as a YAML `String`. `name` is
-  always a plain scalar; `description` is a mix of plain, quoted, and
-  block/folded (`|`, `>`) scalars — 71 of 122 use a block scalar — all of which
-  are valid strings and pass the guard.
-- **No source fixes were required** beyond the pre-existing `merge-ready` fix
-  (`e0abfb4`). The deliverable is the guard test itself plus its Cargo
-  registration.
-
 ## See Also
 
 - [Frontmatter Standards](../../amplifier-bundle/context/FRONTMATTER_STANDARDS.md) — full field reference for skills, commands, workflows, and agents.
 - [Skills Catalog](../skills/SKILL_CATALOG.md) — complete list of bundled skills.
-- `tests/integration/skill_frontmatter_name_test.rs` — the sibling guard for skill `name` formatting (Issue #592), whose conventions this guard mirrors.
+- `tests/integration/skill_frontmatter_name_test.rs` — the sibling guard for skill `name` formatting, whose conventions this guard mirrors.

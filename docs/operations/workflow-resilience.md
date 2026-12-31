@@ -6,10 +6,10 @@ doc_type: reference
 
 # Workflow Publish and Finalize Resilience
 
-> Compatibility note: this page now uses the provider-neutral workflow contract.
-> GitHub PR publication can be automated. Azure DevOps, local, and unsupported
-> change-request publication return explicit manual or blocked provider states
-> instead of success-shaped `non-github` output.
+> GitHub and Azure Repos support automated publication. The CLI helper
+> `amplihack workflow change-request publish` returns `BlockedManualProvider`
+> if the required `gh` or `az` is missing. Local and unsupported hosts require
+> manual publication.
 
 `workflow-publish` and `workflow-finalize` classify already-terminal states
 before taking PR actions. Re-running a workflow after a merge, after an
@@ -23,23 +23,21 @@ that typed evidence, persist normalized terminal fields, and return the process
 exit code. The agentic finalizer contributes a human-readable narrative artifact
 only; it is never parsed. A reporting step that fails after a successful
 implementation classifies as `FAILED_REPORTING` with durable evidence preserved,
-and malformed typed evidence no longer ends the run: finalization classifies on the pushed head and open PR (#2343). `FAILED_INVALID_EVIDENCE` is still recognised in the vocabulary but is no longer emitted by finalization.
+and malformed evidence falls back to the pushed head and open PR.
+`FAILED_INVALID_EVIDENCE` is recognized but never emitted by finalization.
 
 ## Observed failure modes
-
-The resilience model exists because recent workflow runs and regression tests
-exposed these concrete failure modes:
 
 | Failure mode | Typical symptom | Resilient behavior |
 | --- | --- | --- |
 | Brittle parsing | A shell step inferred success from a PR URL, status string, or partial command output. | Only structured JSON/key-value evidence can prove terminal success. |
 | Missing or stale PR metadata | `pr_number` or `pr_url` points to the wrong branch, stale head SHA, closed PR, or unavailable provider metadata. | PR identity must match repo, branch, base, and head SHA before PR state is trusted. |
-| Dirty worktree misclassification | Generated artifacts or unstaged edits are treated as harmless no-diff work. | Dirty worktree blocks success. At finalization it first goes to a fresh assessment session with the entries as evidence (#2966); a tree still dirty after that ends with `FAILED_DIRTY_WORKTREE`, naming the entries. |
+| Dirty worktree misclassification | Generated artifacts or unstaged edits are treated as harmless no-diff work. | Dirty worktree blocks success. At finalization it first goes to a fresh assessment session with the entries as evidence. A tree still dirty after that ends with `FAILED_DIRTY_WORKTREE`, naming the entries. |
 | Closed-unmerged PR handling | A closed PR without merge evidence is treated as completed while branch diff remains. | Finalization returns `FAILED_CLOSED_UNMERGED` unless local obsolete/no-diff proof supports `CLOSED_OBSOLETE`. |
 | Remaining meaningful diff | Branch changes remain but no valid PR, merge, follow-up, or verified implementation path proves closure. | Finalization returns `FAILED_MEANINGFUL_DIFF` rather than treating the branch as a no-op success. |
 | Missing tooling | Required `git`, `jq`, provider CLI, or provider auth is unavailable on a path that depends on it. | Finalization returns `FAILED_MISSING_TOOLING`, `FAILED_PR_METADATA_UNAVAILABLE`, or `BLOCKED_MANUAL_PROVIDER`; it does not silently skip required proof. |
-| Failed CI | Open PR has failing checks but final output looks complete. | Finalization repairs it: diagnose, fix, push, wait for CI and reassess until the checks are green, with no round or time limit (#2966). It returns `BLOCKED_CI` and a nonzero exit only for a cause the run cannot fix, with the check, the cause, the owner and the exact step named. |
-| Hollow success | Workflow exits after setup, design, empty agent output, or inaccessible-codebase messages. | Finalization returns `HOLLOW_SUCCESS`, which #2343 leaves unchanged. Where the agent output was not empty, the run is classified on its real outcome: no pushed head or open pull request is a failure naming that gap. |
+| Failed CI | Open PR has failing checks but final output looks complete. | Finalization repairs it: diagnose, fix, push, wait for CI and reassess until the checks are green, with no round or time limit. It returns `BLOCKED_CI` and a nonzero exit only for a cause the run cannot fix, with the check, the cause, the owner and the exact step named. |
+| Hollow success | Workflow exits after setup, design, empty agent output, or inaccessible-codebase messages. | Finalization returns `HOLLOW_SUCCESS`. Where the agent output was not empty, the run is classified on its real outcome: no pushed head or open pull request is a failure naming that gap. |
 
 ## Publish behavior
 
@@ -48,8 +46,8 @@ branch state.
 
 | State | Publish result |
 | --- | --- |
-| Azure DevOps host | `ManualRequired` with an Azure Repos pull-request action; no `gh pr create` or `az repos pr create` call. |
-| Local or unsupported host | `ManualRequired` with provider-neutral next action; no remote provider command. |
+| Azure DevOps host | `az repos pr list` finds an active PR for the branch pair. If none matches, `az repos pr create` opens one. The publish script reports `BLOCKED_PROVIDER` if `az` is missing. |
+| Local or unsupported host | The CLI helper returns `ManualRequired`. The publish script skips PR creation with `state=non-github`. |
 | No branch diff against base | Success with `state=no-diff`; no PR is created. |
 | Existing open PR for the same head branch | Success with `state=existing-open-pr`; existing PR URL is returned. On GitHub with `base_branch` empty, an open PR into another base counts too; its base is kept, and it takes precedence over a merged or closed PR into the default branch ([details](../reference/workflow-delivery-inputs.md#an-open-pull-request-on-another-base)). |
 | Existing merged PR for the same head branch | Success with `state=already-merged`; merged PR URL is returned. |
@@ -99,7 +97,7 @@ agentic finalizer described in
 | Missing or ambiguous PR state | Failure; ambiguity is not treated as success. |
 | Implementation or verification evidence absent while work remains | Failure with `terminal_state=FAILED_IMPLEMENTATION`. |
 | Reporting step fails after successful implementation | Failure with `terminal_state=FAILED_REPORTING`; durable `pr_url`/`pr_number` and implementation/verification evidence are preserved. |
-| Success-looking run without completion evidence | Failure with a gap reported from the pushed head and PR facts, normally `INCOMPLETE` (#2343). |
+| Success-looking run without completion evidence | Failure with a gap reported from the pushed head and PR facts, normally `INCOMPLETE`. |
 
 Already-terminal states are success only when verified through Git branch diff,
 GitHub PR metadata, or both. Failing checks on an active PR are repaired and
@@ -115,7 +113,7 @@ These context keys influence publish/finalize behavior:
 | Context key | Used by | Meaning |
 | --- | --- | --- |
 | `repo_path` | publish, finalize | Repository root to inspect. Defaults to the recipe working directory. |
-| `provider_context` | publish, finalize | Structured provider helper result. `GitHub` enables GitHub PR handling; `AzureDevOps`, `Local`, and `Unsupported` use manual or blocked publication states. |
+| `provider_context` | publish, finalize | `GitHub` and `AzureDevOps` automate publication. Local and unsupported hosts require manual action. |
 | `remote_host_type` | publish | Legacy compatibility input. Implementations may accept `github`, `azure-devops`, `azdo`, or `local`, but must normalize to `provider_context` before provider operations. |
 | `branch_name` | publish, finalize | Current workflow branch or explicit branch to inspect. |
 | `base_branch` | publish, finalize | Explicit base for lookup, creation and diff checks. When empty, publish resolves the default base and can adopt an open GitHub PR on another base; finalize uses the recorded PR base. See [base selection](../reference/workflow-delivery-inputs.md#an-open-pull-request-on-another-base). |
@@ -228,9 +226,9 @@ for the safeguards and the limits of the design.
 | `FAILED_CLOSED_UNMERGED` | Agentic finalization found a closed PR without merge evidence and local meaningful diff remains. | Reopen, supersede with a follow-up branch, or remove/merge the diff before rerunning. |
 | `FAILED_MEANINGFUL_DIFF` | Local branch diff remains without accepted terminal publication, follow-up, no-op, or implementation-plus-verification evidence. | Publish the diff, create a durable follow-up, complete verification, or remove the unintended changes. |
 | `branch_diff_status=unknown` | Git could not determine a safe base/head diff. | Check remotes, fetch state, and branch name. |
-| `MANUAL_REQUIRED` | The repository needs a provider action that this workflow does not automate, such as creating an Azure Repos pull request. | Perform the named manual action, then rerun status/finalization with the durable change-request URL. |
+| `MANUAL_REQUIRED` | The repository needs a provider action that this workflow does not automate. | Perform the named manual action, then rerun status/finalization with the durable change-request URL. |
 | `BLOCKED_MANUAL_PROVIDER` | Required provider tooling, auth, permissions, or metadata is unavailable. | Fix the named blocker, then rerun the provider helper. |
 | `BLOCKED_CI` | A check on the PR head fails, or cannot run, for a cause the run cannot fix itself. The stderr line and `terminal_reason` name the check and the cause. | Take the step named in `required_next_action` (for example, add the missing secret or approve the workflow run), then rerun. Pending or fixable failures do not end a run this way. |
-| `FAILED_IMPLEMENTATION` | Durable implementation or verification evidence is absent or failed while meaningful work remains. An unfinished CI repair is not this state: the assessment is started again (#2966). | Resume `default-workflow` from implementation and verification, or choose a more specific failure state. |
+| `FAILED_IMPLEMENTATION` | Durable implementation or verification evidence is absent or failed while meaningful work remains. An unfinished CI repair is not this state: the assessment is started again. | Resume `default-workflow` from implementation and verification, or choose a more specific failure state. |
 | `FAILED_REPORTING` | Implementation succeeded but a reporting/finalization step failed. Durable `pr_url`/`pr_number` and implementation/verification evidence are preserved. | Re-run the reporting step; the implementation is intact. Do not re-run the implementation. |
-| `HOLLOW_SUCCESS` | The run looked successful but its agent output was empty or inaccessible, so it may have produced nothing at all. Unchanged by #2343, and still ahead of every success classification. | Resume `default-workflow` from the missing phase or emit a supported no-op state with evidence. |
+| `HOLLOW_SUCCESS` | The run looked successful but its agent output was empty or inaccessible, so it may have produced nothing at all. This takes precedence over success. | Resume `default-workflow` from the missing phase or emit a supported no-op state with evidence. |

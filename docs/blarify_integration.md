@@ -458,17 +458,7 @@ python scripts/import_codebase_to_neo4j.py \
     --output /tmp/my_codebase_graph.json
 ```
 
-## Future Enhancements
-
-### Planned Features
-
-1. **Real-time Updates**: Watch file system for changes
-2. **Vector Embeddings**: Semantic code search
-3. **Diff Analysis**: Track code evolution over time
-4. **AI-Generated Summaries**: Automatic code documentation
-5. **Cross-Language References**: Link across language boundaries
-
-### Contributing
+## Contributing
 
 To extend blarify integration:
 
@@ -497,5 +487,4 @@ For issues or questions:
 ---
 
 **Status**: Production ready
-**Last Updated**: 2025-01-03
 **Maintainer**: Amplihack Team

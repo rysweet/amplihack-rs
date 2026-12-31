@@ -1,25 +1,13 @@
 # Auto Mode on the Generic Turn Loop (`AutoModeChannel`)
 
-> **Status:** shipped as PR-4 of issue #910. This document describes the
-> finished state: the LIVE auto-mode loop in
-> `crates/amplihack-cli/src/commands/auto_mode/` no longer hand-rolls its own
-> `Clarify → Plan → Execute → Evaluate → Adjust` state machine inside a single
-> `AutoModeSession::run()` method. It runs on the crate-generic
+> The auto-mode loop in `crates/amplihack-cli/src/commands/auto_mode/` runs on
 > [`amplihack_turn::run_session_loop`](signal-channel.md#crate-api-reference),
 > driving an [`AutoModeChannel`](#automodechannel) that implements the reusable
 > [`amplihack_turn::Channel`](#the-channel-contract) trait, over an
 > [`AutoModeRunner`](#automoderunner) that implements
-> [`amplihack_turn::AgentSession`](#the-agentsession-contract). The change is
-> **behavior-preserving**: every externally observable behavior — the prompt
-> sequence and prompt text, the per-phase log lines, the `AutoModeState`
-> transitions (`completed` / `error` / `stopped`), the per-phase exit-code
-> semantics, the `CompletionVerifier` gate, and the final `process::exit` value
-> — is identical to the previous implementation. The pre-existing
-> characterization tests pass unchanged.
+> [`amplihack_turn::AgentSession`](#the-agentsession-contract).
 
-This feature is always compiled (auto mode is a core CLI path). It adds no new
-dependencies beyond a direct dependency on the already-present, always-compiled
-`amplihack-turn` crate.
+Auto mode is a core CLI path and depends directly on `amplihack-turn`.
 
 ---
 
@@ -34,15 +22,14 @@ dependencies beyond a direct dependency on the already-present, always-compiled
 - [`AutoModeRunner`](#automoderunner)
 - [`AutoModeChannel`](#automodechannel)
   - [Phase state machine](#phase-state-machine)
-  - [`next_prompt` — LISTEN](#next_prompt--listen)
-  - [`publish_output` — the state machine](#publish_output--the-state-machine)
+  - [`next_prompt` (LISTEN)](#next_prompt-listen)
+  - [`publish_output` and the state machine](#publish_output-and-the-state-machine)
   - [Terminal state and exit code](#terminal-state-and-exit-code)
   - [Required-turn failure semantics](#required-turn-failure-semantics)
   - [Appended-instruction handling](#appended-instruction-handling)
 - [`run_auto_mode` wiring](#run_auto_mode-wiring)
 - [Exit-code contract](#exit-code-contract)
-- [Behavior-preservation contract](#behavior-preservation-contract)
-- [Removed: the dead launcher `AutoMode`](#removed-the-dead-launcher-automode)
+- [Loop behavior](#loop-behavior)
 - [Configuration](#configuration)
 - [Examples](#examples)
 - [Testing](#testing)
@@ -52,17 +39,9 @@ dependencies beyond a direct dependency on the already-present, always-compiled
 
 ## Why this exists
 
-Auto mode and the reusable turn primitives grew up separately, so the live loop
-in `crates/amplihack-cli/src/commands/auto_mode/session.rs` was a bespoke method
-(`AutoModeSession::run()`) that inlined the whole control flow: emit a prompt,
-run a subprocess turn, inspect its output, decide the next phase, log, and set a
-terminal status. That method re-implemented, by hand, the exact
-LISTEN → run turn → REPLAY cadence that PR-2 factored into the agent-generic
-[`amplihack-turn`](signal-channel.md#crate-api-reference) crate
-(`AgentSession` + `Channel` + `run_session_loop`), and that PR-3 already adopted
-for Signal.
-
-PR-4 finishes the pattern for auto mode. The two concerns are split cleanly:
+Auto mode and Signal share the LISTEN → run turn → REPLAY loop in
+[`amplihack-turn`](signal-channel.md#crate-api-reference). Auto mode separates
+execution from decisions about the next phase.
 
 - The **execution** concern (run one prompt in a subprocess, capture stdout and
   the exit code) becomes an [`AutoModeRunner`](#automoderunner) that implements
@@ -72,11 +51,7 @@ PR-4 finishes the pattern for auto mode. The two concerns are split cleanly:
   status) becomes an [`AutoModeChannel`](#automodechannel) that implements
   `Channel`.
 
-The loop itself becomes a single call to `run_session_loop`. This deletes the
-hand-rolled loop body, makes auto mode share the same tested driver as Signal
-and every future channel, and removes a large block of genuinely dead duplicate
-code (`amplihack-launcher/src/auto_mode_exec.rs`) that no live path ever
-constructed.
+Both channels delegate turn ordering to `run_session_loop`.
 
 ---
 
@@ -184,8 +159,7 @@ where its state machine lives.
 
 ## `TurnOutput::exit_code`
 
-`TurnOutput` gains a single **additive, backward-compatible** field so the
-channel can observe a subprocess's exit code without inspecting stdout:
+`TurnOutput` carries the subprocess exit code separately from stdout.
 
 ```rust
 pub struct TurnOutput {
@@ -194,10 +168,10 @@ pub struct TurnOutput {
 }
 
 impl TurnOutput {
-    /// Unchanged signature. Sets `exit_code = None`.
+    /// Sets `exit_code = None`.
     pub fn from_text(text: impl Into<String>) -> Self { /* ... */ }
 
-    /// Unchanged behavior — the agent's response, captured verbatim.
+    /// The agent's response, captured verbatim.
     pub fn text(&self) -> &str { &self.text }
 
     /// Builder: attach an exit code. Last write wins.
@@ -223,8 +197,7 @@ Contract:
 | `from_text(s).with_exit_code(n)` | `s`      | `Some(n)`     |
 | `.with_exit_code(a).with_exit_code(b)` | `s` | `Some(b)`     |
 
-`from_text` and `text()` are unchanged, so every existing `TurnOutput` caller
-(including Signal) compiles and behaves identically. Consumers must treat
+Consumers must treat
 `exit_code()` as data only — compare/branch on it, never index, allocate, or
 cast on it — and must handle `None` without panicking (no `.unwrap()`).
 
@@ -266,8 +239,7 @@ impl<E: PromptExecutor> AgentSession for AutoModeRunner<E> {
 Key rules:
 
 - **`run_prompt` is called verbatim.** No shell, no `sh -c`, no string
-  interpolation — the same arg-vector exec path as before. A turn has no wall-clock limit: it
-  ends when the agent subprocess exits (issue #2022).
+  interpolation. A turn has no wall-clock limit and ends when the subprocess exits.
 - **A ran-but-non-zero subprocess is `Ok`, NOT an error.** A non-zero exit code
   means the subprocess ran; it is carried back via `with_exit_code`. Only a
   failure to spawn / capture (the executor's own `Err`) becomes
@@ -279,17 +251,13 @@ Key rules:
 
 ## `AutoModeChannel`
 
-`AutoModeChannel` is the authoritative control-flow half. It owns everything the
-old `AutoModeSession` did except subprocess execution: the phase cursor,
-`AutoModeState`, the completion detector/verifier, the work-summary generator,
-the append/appended directories, logging, the terminal exit code, and the
-`abort` flag that flags a required-turn crash.
+`AutoModeChannel` owns the phase cursor, `AutoModeState`, completion detection
+and verification, the work summary, instruction directories, logs, exit code
+and `abort` reason.
 
 It implements `Channel` (`#[async_trait]`, `Send`).
 
 ### Phase state machine
-
-The phase progression is identical to the old `run()` method:
 
 ```
 Clarify (turn 1, required)
@@ -310,10 +278,9 @@ Clarify (turn 1, required)
 - **Evaluate** returns its exit code and sets `status="error"` on a non-zero
   exit.
 
-### `next_prompt` — LISTEN
+### `next_prompt` (LISTEN)
 
-`next_prompt` emits the prompt for the **current** phase, using the exact
-prompt-builder functions and text from the previous implementation
+`next_prompt` calls the builder for the current phase
 (`build_clarify_prompt`, `build_plan_prompt`, `build_execute_prompt`,
 `build_evaluation_prompt`, `build_plan_adjustment_prompt`, all with
 `philosophy_context()`):
@@ -328,104 +295,49 @@ prompt-builder functions and text from the previous implementation
 `next_prompt` does **not** decide the next phase; it only renders the prompt for
 whatever phase the cursor already points at.
 
-**Appended-instruction timing (security-critical).** When the cursor points at
-an **Execute** phase, `next_prompt` is the point at which appended instructions
-are ingested — they must be read, sanitized, and embedded *while rendering the
-Execute prompt* so they land in the **current** turn, exactly as the old
-`run()` did (it called `process_appended_instructions` immediately before
-`build_execute_prompt`). This preserves the R2.1
-read → **sanitize** → embed → archive ordering (see
-[Appended-instruction handling](#appended-instruction-handling)). Ingesting in
-`publish_output` instead would embed the instructions one turn late, so the
-processing is deliberately anchored in `next_prompt`, not `publish_output`.
+`next_prompt` processes appended instructions just before `build_execute_prompt`
+so they reach the current turn. Waiting for `publish_output` would delay them
+by one turn. See [Appended-instruction handling](#appended-instruction-handling).
 
-### `publish_output` — the state machine
+### `publish_output` and the state machine
 
 `publish_output(&out)` is where all decisions happen, because it is the only
 point in the loop that receives a turn's result. For the phase that just ran it:
 
 1. Reads `out.exit_code()` and `out.text()` (stdout).
-2. Logs the command result (`"<label> exit code: N (stdout X chars, stderr …)"`)
-   and the per-phase transition lines, byte-for-byte as before.
-3. Runs `WorkSummaryGenerator` / `CompletionSignalDetector` /
-   `CompletionVerifier` for the Evaluate phase, logging the completion score and
-   verification status exactly as the old `should_continue_loop` did.
-4. Updates `AutoModeState` (`update_turn`, `update_status`) and advances the
-   phase cursor.
-5. On a terminal condition, records the final exit code, sets `abort` when a
-   required turn failed, and marks the run closed so `next_prompt` will
-   subsequently return `Closed`.
-
-(Appended instructions are **not** processed here — they are ingested in
-`next_prompt` while the Execute prompt is rendered; see
-[`next_prompt`](#next_prompt--listen).)
+2. Logs the command result as `<label> exit code: N (stdout X chars)`.
+3. After a successful Evaluate command, `should_continue_loop` generates a
+   work summary, detects completion signals and verifies the evaluation.
+   It logs the score, verification status and any discrepancies.
+4. Advances the phase cursor. On termination it sets the final status and
+   closes the channel so `next_prompt` returns `Closed`.
 
 Because the state machine advances the cursor here, the runner stays stateless
 with respect to control flow.
 
 ### Terminal state and exit code
 
-The final exit code and terminal `AutoModeState` are **readable fields** on the
-channel after `run_session_loop` returns. The channel also exposes an `abort`
-signal so `run_auto_mode` can distinguish a *required-turn failure* (which must
-crash the session) from an *Evaluate failure* (which must complete the session
-and exit with the evaluation code):
-
-```rust
-struct AutoModeChannel {
-    // ... phase cursor, state, detector/verifier, dirs, log ...
-    exit_code: i32,           // 0 for completed / stopped; the failing phase's
-                              // exit code on Evaluate or required-turn failure
-    abort: Option<String>,    // Some(reason) iff a REQUIRED turn (Clarify /
-                              // Plan / Adjust) exited non-zero
-}
-
-impl AutoModeChannel {
-    /// The process exit code to use once the loop has closed.
-    /// 0 for completed / stopped; the failing phase's exit code otherwise.
-    pub fn exit_code(&self) -> i32 { self.exit_code }
-
-    /// `Some(reason)` iff a required turn failed and the run must be treated as
-    /// a crash (equivalent to the old `bail!`). `None` for every other outcome,
-    /// including a non-zero Evaluate exit.
-    pub fn abort(&self) -> Option<&str> { self.abort.as_deref() }
-}
-```
-
-No side channel and no change to the loop's `ChannelResult<()>` return type:
-`run_auto_mode` reads `channel.abort()` first (bailing if it is `Some`), then
-`channel.exit_code()`.
+After `run_session_loop` returns, `run_auto_mode` checks `channel.abort()`
+first. If it has no reason to abort, it reads `channel.exit_code()`.
+Completed and stopped runs return zero. A failed Evaluate returns the
+evaluation command's exit code.
 
 ### Required-turn failure semantics
 
-The old implementation used `bail!` when a required turn (Clarify / Plan /
-Adjust) exited non-zero, propagating an `anyhow::Error` all the way out of
-`run()`. Since the subprocess *ran* (it just failed), the runner returns
-`Ok(TurnOutput)` — it is **not** a `TurnError`. The channel reproduces the old
-`bail!` behavior gracefully:
-
-- In `publish_output`, when a required phase reports a non-zero exit:
-  - set `status = "error"`,
-  - store the exit code in `exit_code`,
-  - set `abort = Some(reason)` so `run_auto_mode` treats it as a crash,
-  - log identically to the old `bail!` path,
-  - drive termination by making the next `next_prompt()` return `Closed`.
-
-This is behavior-equivalent at the `run_auto_mode` boundary — same status, same
-exit code, same stop point — without converting a ran-but-failed subprocess into
-a transport-level error. After the loop, `run_auto_mode` sees `abort` is `Some`,
-returns `Err` from its inner closure, and the enclosing
-`if result.is_err() { crash_session }` wrapper crashes the session tracker for
-this case (see [Exit-code contract](#exit-code-contract)). This is the crucial
-distinction from an Evaluate failure, where `abort` stays `None`.
+A non-zero exit from Clarify, Plan or Adjust is a completed subprocess
+with a failed result. The runner returns `Ok(TurnOutput)`. In
+`publish_output`, `fail_required` sets the status to `error`, records the
+phase label and exit code in the abort reason and closes the channel.
+The session tracker records a crash. An Evaluate failure also sets
+`error` but leaves `abort` empty, so the tracker records completion.
 
 ### Appended-instruction handling
 
 Before each Execute prompt, the channel calls
-`process_appended_instructions(&append_dir, &appended_dir)`, preserving the
-existing security-critical ordering: read → **sanitize** (`sanitize_injected_content`,
-with its 50 KiB cap and injection-pattern filters) → embed in the Execute
-prompt → archive the source file from `append/` to `appended/` via `fs::rename`.
+`process_appended_instructions(&append_dir, &appended_dir)`. It reads each
+Markdown file, applies `sanitize_injected_content` (50 KiB cap and pattern
+filters), collects the text for the prompt and attempts to archive the file
+from `append/` to `appended/` via `fs::rename`.
 Sanitized instruction content is embedded as data only; it is never executed or
 path-resolved.
 
@@ -433,64 +345,17 @@ path-resolved.
 
 ## `run_auto_mode` wiring
 
-`run_auto_mode` is a synchronous CLI entry point. The rewiring keeps the same
-session-tracking lifecycle — including the outer
-`let result = (|| -> Result<()> { … })();` closure and the
-`if result.is_err() { crash_session }` wrapper — and just swaps the loop body.
-The `abort()` check is what preserves the crash-vs-complete distinction: a
-required-turn failure returns `Err` (→ `crash_session`), while an Evaluate
-failure returns `Ok` and exits with the stored code (→ `complete_session`):
+The synchronous CLI entry point drives `run_session_loop` on a current-thread
+Tokio runtime with `block_on`. The inner closure returns `Result<i32>`.
+A loop error or an abort reason reaches the outer guard, which calls
+`crash_session`. Otherwise the closure calls `complete_session` and returns
+the channel's exit code. The CLI propagates a non-zero code with
+`exit_error` so caller guards can release resources before process exit.
 
-```rust
-let result = (|| -> Result<()> {
-    // (prompt parsing, --ui guard, and AutoModeTool::Amplifier fast-path unchanged)
+`--ui` returns `--ui is not yet supported in native Rust auto mode`.
+`AutoModeTool::Amplifier` runs a single prompt and skips the loop.
 
-    let mut runner = AutoModeRunner::new(
-        SystemPromptExecutor { ui_active, node_options },
-        tool, execution.execution_dir.clone(), execution.project_dir.clone(),
-        parsed.passthrough_args, session_id.clone(),
-    );
-    let mut channel = AutoModeChannel::new(/* prompt, max_turns, dirs, state, … */)?;
-
-    // Bridge sync → async with a current-thread runtime. NOT #[tokio::main]:
-    // run_auto_mode is called from sync context, so a nested multi-thread
-    // runtime would panic.
-    let rt = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()?;
-    rt.block_on(run_session_loop(&mut runner, &mut channel))?;
-
-    // Required-turn failure: reproduce the old `bail!` → the outer
-    // `if result.is_err()` wrapper crashes the session tracker.
-    if let Some(reason) = channel.abort() {
-        bail!("{reason}");
-    }
-
-    // Completed / stopped / Evaluate-failure: complete the session, then honor
-    // the exit code (0 for completed/stopped, the evaluation code otherwise).
-    let exit_code = channel.exit_code();
-    tracker.complete_session(&session_id)?;
-    if exit_code != 0 {
-        std::process::exit(exit_code);
-    }
-    Ok(())
-})();
-
-if result.is_err() {
-    let _ = tracker.crash_session(&session_id);
-}
-result
-```
-
-The `--ui` path continues to return the existing
-`"--ui is not yet supported in native Rust auto mode"` error, and the
-`AutoModeTool::Amplifier` single-shot fast-path is unchanged.
-
-> **Risk note — sync→async bridge:** `run_auto_mode` must use a
-> `new_current_thread` runtime with `block_on`, **not** `#[tokio::main]` or a
-> multi-thread runtime, to avoid a nested-runtime panic.
-
-> **Naming note:** this new `AutoModeRunner` lives in
+> **Naming note:** the CLI's `AutoModeRunner` lives in
 > `amplihack-cli/src/commands/auto_mode/` and implements `AgentSession`. It is
 > **distinct from** the unrelated `AutoModeRunner` re-exported by
 > `amplihack-launcher` (`amplihack-launcher/src/lib.rs`, from
@@ -501,93 +366,45 @@ The `--ui` path continues to return the existing
 
 ## Exit-code contract
 
-The four exit outcomes are preserved exactly:
-
 | Outcome                         | Where decided        | Session tracker | Process exit |
 | ------------------------------- | -------------------- | --------------- | ------------ |
 | Objective verified complete     | Evaluate, `publish_output` | `complete_session` | `exit(0)` (returns `Ok`) |
 | Max turns reached, no completion | loop fall-through    | `complete_session` | `exit(0)` (returns `Ok`) |
-| Evaluate step exits non-zero    | Evaluate, `publish_output` (`abort` stays `None`) | `complete_session` | `process::exit(code)` |
+| Evaluate step exits non-zero    | Evaluate, `publish_output` (`abort` stays `None`) | `complete_session` | Evaluation code via `exit_error` |
 | Required turn exits non-zero    | Clarify/Plan/Adjust, `publish_output` (`abort = Some`) | `crash_session` | inner closure returns `Err`; process exits non-zero |
 
-- For a **required-turn failure**, `publish_output` sets `abort = Some(reason)`
-  and stores that turn's own non-zero exit code. `run_auto_mode` sees `abort`
-  is `Some`, bails from the inner closure, and the
-  `if result.is_err() { crash_session }` wrapper records a crash — matching the
-  old `bail!` + `crash_session` path.
-- For an **Evaluate failure**, `abort` stays `None`; `run_auto_mode` calls
-  `complete_session` and then `process::exit(channel.exit_code())` with the
-  non-zero evaluation code — matching the old `Ok(exit_code)` + `process::exit`
-  path.
-
 ---
 
-## Behavior-preservation contract
+## Loop behavior
 
-Every externally observable behavior is identical to the pre-refactor
-`AutoModeSession`:
-
-- **Prompt sequence & text** — identical builders, identical
-  `philosophy_context()`, identical Clarify → Plan → Execute → Evaluate → Adjust
-  order.
-- **Log lines** — identical phase-transition lines, `log_command_result`
-  format, completion-score line, verification-discrepancy line, and terminal
-  messages (`"Objective achieved"`, `"Reached max turns without verified
-  completion"`, the required-turn failure message).
-- **`AutoModeState` transitions** — identical `update_turn` cadence and terminal
-  `completed` / `error` / `stopped` statuses.
-- **Exit-code semantics per phase** — Execute warns-and-continues on non-zero;
-  Evaluate returns the code and marks `error`; required turns terminate with
-  `status="error"`.
-- **`CompletionVerifier`** — identical detection, verification, and
-  "verified complete" gating.
-- **`process::exit` value** — identical to before at the `run_auto_mode`
-  boundary.
-
-Out of scope (untouched): prompt wording, Signal / `SerialTurnDriver` production
-behavior, `--ui`, other `auto_mode_*` launcher modules, and any new
-dependencies.
-
----
-
-## Removed: the dead launcher `AutoMode`
-
-`crates/amplihack-launcher/src/auto_mode_exec.rs` held an `AutoMode` struct — a
-second, older autonomous-execution engine with its own retry logic and
-instruction injection. It was **dead code**: no live path constructed it
-(confirmed by a repo-wide grep for `AutoMode` references). PR-4 removes it as
-part of consolidating on the single `amplihack-turn`-based loop:
-
-- Delete `crates/amplihack-launcher/src/auto_mode_exec.rs` (the struct and its
-  in-file tests).
-- Remove `pub mod auto_mode_exec;` and `pub use auto_mode_exec::AutoMode;` from
-  `crates/amplihack-launcher/src/lib.rs`.
-
-After removal, a repo-wide grep for `AutoMode` (the launcher struct) returns no
-references.
+- Clarify and Plan use turns 1 and 2. Execute and Evaluate share a turn.
+  If an adjustment is requested, Adjust runs before the next Execute.
+- `next_prompt` calls `update_turn` for Clarify, Plan, Execute and Adjust.
+  It logs phase transitions. `publish_output` logs each command result.
+- Completion requires both a verified result and a completion phrase in
+  the evaluation. The channel logs `Objective achieved` or, on exhaustion,
+  `Reached max turns without verified completion`.
 
 ---
 
 ## Configuration
 
-No new configuration surface. Auto mode is driven exactly as before via the CLI:
-
 | Flag / env                | Effect                                              |
 | ------------------------- | --------------------------------------------------- |
 | `--auto`                  | Enable the autonomous loop.                          |
-| `--max-turns N`           | Cap the number of Execute/Evaluate turns (default 10). |
+| `--max-turns N`           | Execute and Evaluate run on turns 3 through N (default 10). |
 | `--ui`                    | Reserved; currently returns "not yet supported".     |
-| `--checkout-repo <repo>`  | Check out a repo for the session (unchanged).        |
+| `--checkout-repo <repo>`  | Check out a repo for the session.        |
 | `NODE_OPTIONS`            | Passed through to the subprocess (e.g. memory size). |
 
-Appended instructions are still read from the session's `append/` directory and
+Appended instructions are read from the session's `append/` directory and
 archived to `appended/` after sanitization.
 
 ---
 
 ## Examples
 
-Auto mode is invoked exactly as before — the refactor is invisible to callers:
+Examples of launching auto mode and adding instructions during a session:
 
 ```bash
 # Basic auto mode (Copilot)
@@ -616,7 +433,7 @@ rt.block_on(run_session_loop(&mut runner, &mut channel))?;
 
 // Required-turn failure surfaces via `abort()`; every other outcome via `exit_code()`.
 if let Some(reason) = channel.abort() {
-    // treat as crash (old `bail!` semantics)
+    anyhow::bail!("{reason}");
 }
 let exit_code = channel.exit_code();
 ```
@@ -627,14 +444,13 @@ let exit_code = channel.exit_code();
 
 | Test                                        | Crate            | Pins                                             |
 | ------------------------------------------- | ---------------- | ------------------------------------------------ |
-| `turn_output_exit_code_it`                  | `amplihack-turn` | `from_text` → `None`; `with_exit_code` round-trip; `text()` unchanged |
+| `turn_output_exit_code_it`                  | `amplihack-turn` | `from_text` → `None`; `with_exit_code` round-trip; `text()` returns the input |
 | `agent_session_it`                          | `amplihack-turn` | `AgentSession` runner contract                   |
 | `driver_loop_it`                            | `amplihack-turn` | `run_session_loop` ordering                      |
 | `auto_mode/tests.rs`                        | `amplihack-cli`  | Per-phase prompt emission; cursor advance in `publish_output`; non-zero-Evaluate → exit path; required-turn non-zero → crash path; `sanitizes_appended_instructions_before_prompt` |
 | `run_bails_and_marks_error_when_clarify_turn_fails` | `amplihack-cli` | Required-turn failure sets `abort = Some`, `status="error"` + non-zero exit |
 | `evaluate_failure_completes_session_without_abort` | `amplihack-cli` | Evaluate non-zero leaves `abort = None`; `exit_code()` carries the code |
 | `tests/auto_mode_prompt_delivery.rs`        | `amplihack-cli`  | Prompt-delivery integration                      |
-| launcher suite                              | `amplihack-launcher` | Green after `auto_mode_exec` removal          |
 
 Verification gates:
 
@@ -645,7 +461,6 @@ cargo test -p amplihack-cli
 cargo test -p amplihack-launcher
 cargo clippy --workspace -- -D warnings
 cargo fmt --check
-# grep confirms zero launcher `AutoMode` references remain
 ```
 
 ---
@@ -666,26 +481,16 @@ code via `with_exit_code`) is what lets the channel apply the correct
 per-phase policy — warn-and-continue for Execute, exit-with-code for Evaluate,
 crash for required turns.
 
-**Does this change the CLI or any prompt text?**
-No. The refactor is behavior-preserving. Prompts, logs, statuses, and exit codes
-are identical.
-
 **Why `new_current_thread` and `block_on` instead of `#[tokio::main]`?**
 `run_auto_mode` is a synchronous function called from a synchronous CLI context.
 A current-thread runtime driven with `block_on` bridges into the async
 `run_session_loop` without spawning a nested multi-thread runtime, which would
 panic.
 
-**What happened to `AutoModeSession`?**
-Its execution responsibility moved to [`AutoModeRunner`](#automoderunner) and its
-control-flow responsibility moved to [`AutoModeChannel`](#automodechannel). The
-hand-rolled loop body is deleted.
-
 **How does `run_auto_mode` tell a required-turn failure apart from an Evaluate failure, when both set `status="error"`?**
 Via `channel.abort()`. A required-turn failure sets `abort = Some(reason)`, so
 `run_auto_mode` bails from its inner closure and the
-`if result.is_err() { crash_session }` wrapper records a crash (old `bail!`
-path). An Evaluate failure leaves `abort = None`, so `run_auto_mode` calls
-`complete_session` and `process::exit(channel.exit_code())` (old
-`Ok(exit_code)` path). Both statuses are `"error"`, but only the required-turn
+`if result.is_err() { crash_session }` wrapper records a crash. An Evaluate
+failure leaves `abort = None`, so `run_auto_mode` completes the session and
+returns the evaluation code via `exit_error`. Only the required-turn
 case crashes the session tracker.

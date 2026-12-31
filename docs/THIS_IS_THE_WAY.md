@@ -452,23 +452,8 @@ Amplihack improves itself through usage. You're part of that process.
 
 ### Contributing to Amplihack
 
-**Found a useful pattern?** Document it in `docs/context/DISCOVERIES.md`:
-
-```markdown
-## [Problem Title] (YYYY-MM-DD)
-
-### Issue
-
-[What went wrong]
-
-### Solution
-
-[How you fixed it]
-
-### Key Learnings
-
-[What you learned]
-```
+**Found a useful pattern?** Add the problem, its cause and the remedy to the
+relevant guide. Keep the investigation log in the issue.
 
 **Created a useful agent?** Consider contributing:
 
@@ -498,7 +483,7 @@ Amplihack improves itself through usage. You're part of that process.
 2. **For batch operations** - Have amplihack build an agent with status tracking and iteration
 3. **For large systems** - Build smaller useful components first, then compose them
 4. **When stuck** - Don't give up, provide metacognitive strategies as context
-5. **After success** - Document learnings in DISCOVERIES.md for future reference
+5. **After success** - Record the solution in the relevant guide
 
 ### The Amplihack Philosophy
 
@@ -511,6 +496,6 @@ The challenges you overcome today become capabilities amplihack has tomorrow.
 ## Further Reading
 
 - **PHILOSOPHY.md** - Core principles and the Brick Philosophy
-- **DISCOVERIES.md** - Documented problems and solutions
+- [Troubleshooting](troubleshooting/README.md) - Problems and solutions
 - **`default-workflow` skill/recipe** - The multi-step development workflow
 - **agents/** - Specialized agent documentation

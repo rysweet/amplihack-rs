@@ -77,7 +77,7 @@ Task(subagent_type='guide', prompt='I am new to amplihack. Teach me the basics.'
 
 The guide agent will walk you through workflows, prompting strategies, and hands-on exercises (60-90 minutes).
 
-### Plugin Architecture ⭐ NEW
+### Plugin Architecture
 
 Centralized plugin system that works across all your projects:
 
@@ -101,7 +101,7 @@ Centralized plugin system that works across all your projects:
 - [Choose Listed Skills and Agents](howto/choose-listed-skills-and-agents.md) - Extend the default set, remove an extension or restore the full lists for installed tools
 - [Use the frontend-design Skill](howto/use-the-frontend-design-skill.md) - Load Anthropic's frontend-design skill for user-interface work, show the agent screenshots before and after, and choose its model tier
 - [Switch Off Routing and Preferences Text](howto/switch-off-routing-and-preferences-text.md) - Leave out the routing text or the repeated preferences table, for one launch or for good
-- [Manage Claude Login Profiles](howto/claude-profiles.md) - Keep multiple Claude Code logins in separate `CLAUDE_CONFIG_DIR` profiles that share one session store ([reference](reference/profile-command.md), [ccswitch review](reviews/ccswitch-review.md))
+- [Manage Claude Login Profiles](howto/claude-profiles.md) - Keep multiple Claude Code logins in separate `CLAUDE_CONFIG_DIR` profiles that share one session store ([reference](reference/profile-command.md))
 - [Usage-Limit Waits and Limit Records](reference/usage-limit-waits.md) - A step that meets a usage, spend or credit limit records it for its login, waits for room and continues; what ends a step, the record format, the `waiting_for_capacity` line
 - [Wait for a Usage-Limit Reset](howto/claude-profiles.md#waiting-for-a-usage-limit-reset) - Let a recipe step that hits a Claude usage limit wait for the reset, for another stored login to show capacity, or for the rotator to move a new login into `~/.claude`, and run once more ([reference](reference/profile-command.md#usage-limit-wait))
 
@@ -187,14 +187,14 @@ amplihack copilot
 - [How a Test's Rotator Ends with Its Test](concepts/test-rotator-lifetime.md) - Why a rotator started by a killed test used to leak, and the lifetime pipe that now stops it
 - [Keep Tests off the Host Process Table](howto/keep-tests-off-the-host-process-table.md) - How `amplihack profile` tests read a fake `/proc` through `AMPLIHACK_TEST_PROC_ROOT` or, in lib tests, a per-thread scope and a shared empty default, the `FakeProc` builder, and the guard that fails a test reading host processes
 - [Keep Tests out of the Real Profile Root](howto/keep-tests-out-of-the-real-profile-root.md) - How tests avoid writing real profiles' `settings.json`, and the guard that fails the run when one changes
-- [Keep Tests from Writing to an Inherited Claude Profile](howto/keep-tests-from-writing-to-an-inherited-claude-profile.md) - The shared helper that clears `CLAUDE_CONFIG_DIR`, `AMPLIHACK_CLAUDE_PROFILE`, `AMPLIHACK_CLAUDE_PROFILE_ROOT`, `AMPLIHACK_CLAUDE_AUTO_SWITCH` and `AMPLIHACK_HOME` wherever a test sets `HOME`, `with_config_dir` for tests that need one set, and the behaviour test that leaves a stand-in profile byte-identical (#2922)
+- [Keep Tests from Writing to an Inherited Claude Profile](howto/keep-tests-from-writing-to-an-inherited-claude-profile.md) - The shared helper that clears `CLAUDE_CONFIG_DIR`, `AMPLIHACK_CLAUDE_PROFILE`, `AMPLIHACK_CLAUDE_PROFILE_ROOT`, `AMPLIHACK_CLAUDE_AUTO_SWITCH` and `AMPLIHACK_HOME` wherever a test sets `HOME`, `with_config_dir` for tests that need one set, and the behaviour test that leaves a stand-in profile byte-identical
 - [Give Test Logins a Fake Account Identity](howto/give-test-logins-a-fake-account-identity.md) - How profile tests give fake logins a server identity, seed logins in rotate unit tests, re-issue a credential when its account changes, and test the no-record case
 - [Keep Tests from Changing PATH and HOME](howto/keep-tests-from-changing-path-and-home.md) - How tests give a child process its `PATH` and `HOME` without changing the test process, and how to test a timeout so that host load cannot fail it
 - [Keep Tests from Prompting for Git Credentials](howto/keep-tests-from-prompting-for-git.md) - Why git under plain `timeout` stops on `SIGTTIN`, the settings that stop test and amplihack git from prompting, and how to run long commands safely
-- [Keep Shell Test Stubs from Blocking on stdin](howto/keep-test-stubs-from-blocking-on-stdin.md) - Why a multi-mode shell stub dispatches before it reads stdin, which `orch helper` modes take a blob, the null stdin the bundled-tool helper gives every call, and the FIFO check that proves a stub never opens stdin (#2582)
-- [Run recipe::run Tests Inside a Recipe Session](howto/run-recipe-tests-inside-a-recipe-session.md) - How `recipe::run` tests clear the outer run's `AMPLIHACK_*` variables with `clear_outer_run_env()` and `OUTER_RUN_IDENTITY_VARS`, so they pass inside a recipe run (#1984)
-- [Keep Recipe Shell Tests out of the Shared Work Root](howto/keep-recipe-shell-tests-out-of-the-shared-work-root.md) - How the recipe shell suites source `recipe-test-env.sh` to clear an inherited `AMPLIHACK_WORK_ROOT`, how a Rust test starts a suite through `isolated()`, and the behaviour test that checks the outside work root stays empty (#2712)
-- [Run Tests Against the Pinned Recipe Runner](howto/run-tests-against-the-pinned-recipe-runner.md) - How runner-backed tests build `recipe-runner-rs` at the pinned revision into a test-private cache, the `RECIPE_RUNNER_RS_PATH` and `RECIPE_RUNNER_QA_BINARY` overrides and their receipt check, and how to prove a test does not use the host runner (#2658)
+- [Keep Shell Test Stubs from Blocking on stdin](howto/keep-test-stubs-from-blocking-on-stdin.md) - Why a multi-mode shell stub dispatches before it reads stdin, which `orch helper` modes take a blob, the null stdin the bundled-tool helper gives every call, and the FIFO check that proves a stub never opens stdin
+- [Run recipe::run Tests Inside a Recipe Session](howto/run-recipe-tests-inside-a-recipe-session.md) - How `recipe::run` tests clear the outer run's `AMPLIHACK_*` variables with `clear_outer_run_env()` and `OUTER_RUN_IDENTITY_VARS`, so they pass inside a recipe run
+- [Keep Recipe Shell Tests out of the Shared Work Root](howto/keep-recipe-shell-tests-out-of-the-shared-work-root.md) - How the recipe shell suites source `recipe-test-env.sh` to clear an inherited `AMPLIHACK_WORK_ROOT`, how a Rust test starts a suite through `isolated()`, and the behaviour test that checks the outside work root stays empty
+- [Run Tests Against the Pinned Recipe Runner](howto/run-tests-against-the-pinned-recipe-runner.md) - How runner-backed tests build `recipe-runner-rs` at the pinned revision into a test-private cache, the `RECIPE_RUNNER_RS_PATH` and `RECIPE_RUNNER_QA_BINARY` overrides and their receipt check, and how to prove a test does not use the host runner
 - [Keep Tests Passing Under Host Load](howto/keep-tests-passing-under-host-load.md) - Wait on events and conditions under two hang guards, inject a clock, write stubs without `ETXTBSY`, use the debug-only knobs including the probe wait, review event waits, and validate timing policy with an injected clock
 - [Wait Without Leaving Orphan Processes](howto/wait-without-orphan-processes.md) - Wait with `amplihack wait --seconds N` or `wait $pid`, use uutils `timeout` safely, and what the tail-follow guard in the `pre-tool-use` hook denies
 - [`amplihack profile` Reference](reference/profile-command.md) - Seeding allowlists, the `profile usage` command, auto-switch, `profile rotate`, security rules, and errors
@@ -248,13 +248,13 @@ Understand the philosophy and architecture behind amplihack.
 - [Documentation Knowledge Graph](documentation_knowledge_graph.md) - How docs connect
 - [amplihack-rs Parity Reference](amplihack-rs-parity.md) - Subprocess prompt delivery capabilities, configuration, diagnostics, and Rust API
 - [Large Payload Delivery to Child Processes](concepts/large-payload-delivery.md) - Why large prompts, recipe context and GitHub bodies stay out of argv and environment values (`E2BIG`, `MAX_ARG_STRLEN`)
-- [Why Prompt Text Stays Out of argv](concepts/prompt-text-out-of-argv.md) - Why no contract, prompt or brief text appears in an agent's `/proc/<pid>/cmdline` (#2030)
-- [Recipe Context Transport Reference](reference/recipe-context-transport.md) - `context_file_v1`, the 0600 context file in the runtime folder, the `--set` path for a runner older than the pin, cleanup and errors (#2582)
-- [Stop Background Jobs by PID](howto/stop-background-jobs-by-pid.md) - Stop your own job by `$!` or process group, never by pattern, and time-box tests with the runner's options (#2582)
+- [Why Prompt Text Stays Out of argv](concepts/prompt-text-out-of-argv.md) - Why no contract, prompt or brief text appears in an agent's `/proc/<pid>/cmdline`
+- [Recipe Context Transport Reference](reference/recipe-context-transport.md) - `context_file_v1`, the 0600 context file in the runtime folder, the `--set` path for a runner older than the pin, cleanup and errors
+- [Stop Background Jobs by PID](howto/stop-background-jobs-by-pid.md) - Stop your own job by `$!` or process group, never by pattern, and time-box tests with the runner's options
 - [Agent Prompt Channels Reference](reference/agent-prompt-channels.md) - Per-launch-path channels, the contract file, the Claude Code 2.1.319 version gate, the `amplihack claude` passthrough rewrite and errors
-- [Gemini Agent Binary Reference](reference/gemini-agent-binary.md) - `amplihack gemini`: resolution, launch flags, the private prompt copy, the per-launch hooks settings file, and the hooks Gemini has no equivalent for (#3819)
-- [agy Agent Binary Reference](reference/agy-agent-binary.md) - `amplihack agy`, Google's Antigravity CLI: resolution, launch flags, hooks, skills and agents, limit stops, and where agy differs from its documentation (#3827)
-- [Launcher Output Streams Reference](reference/launcher-output-streams.md) - Launcher notices go to stderr, so stdout of `amplihack <agent> -p` is only the agent's output (#2585)
+- [Gemini Agent Binary Reference](reference/gemini-agent-binary.md) - `amplihack gemini`: resolution, launch flags, the private prompt copy, the per-launch hooks settings file, and the hooks Gemini has no equivalent for
+- [agy Agent Binary Reference](reference/agy-agent-binary.md) - `amplihack agy`, Google's Antigravity CLI: resolution, launch flags, hooks, skills and agents, limit stops, and where agy differs from its documentation
+- [Launcher Output Streams Reference](reference/launcher-output-streams.md) - Launcher notices go to stderr, so stdout of `amplihack <agent> -p` is only the agent's output
 - [Check Agent Processes for Prompt Text](howto/check-agent-argv-for-prompt-text.md) - Run the `/proc` check and fix version-gate failures
 - [Large Payload Delivery Reference](reference/large-payload-delivery.md) - `file-reference` mode, sync and async stdin writers, runner value spill, UTF-8 truncation, reasoner bounds, `--prompt-file`, and `workflow_body_file.sh`
 - [`amplihack-turn` Turn Driver Reference](reference/amplihack-turn-api.md) - Agent-generic turn model: `AgentSession` / `Channel` / `NextPrompt`, the `run_session_loop` driver (run-to-completion, no wall-clock cap), and the relocated `SerialTurnDriver` / `CopilotTurnRunner` / `build_turn_argv` / `ToolAllowlist` primitives
@@ -279,9 +279,9 @@ Proven methodologies for consistent, high-quality results.
 - [Workflow checkpoints and commits](workflows.md) - Implementation checkpoint
   staging and formatting, plus commit identity configuration
 
-### Automatic Workflow Classification ⭐ NEW
+### Automatic Workflow Classification
 
-**Mandatory at Session Start** (Issue #2353) - amplihack now automatically classifies your request and executes the appropriate workflow when you start a session:
+The workflow reminder helps the agent choose a workflow for a user request. Recipe steps skip the reminder to avoid nested orchestration.
 
 - **4-Way Classification**: Q&A, Operations, Investigation, or Development
 - **Recipe Runner Execution**: Code-enforced workflow steps with fail-fast behavior
@@ -305,7 +305,7 @@ Proven methodologies for consistent, high-quality results.
 - [PR Recovery Readiness](PR_RECOVERY_READINESS.md) - Entry point for existing-PR recovery docs and the canonical readiness contract
 - [Publish Workflow Versioning](WORKFLOW_PUBLISH_VERSIONING.md) - Classification-driven commit prefix and version bump (bugfix branches stay on `fix:` and do not bump the workspace version)
 - [GitHub API Rate-Limit Tolerance](WORKFLOW_GH_RATE_LIMIT_TOLERANCE.md) - Shared `gh` retry library: classify auth/rate-limit/transient errors, wait for the authoritative reset or fall back to REST, with credential redaction
-- [GitHub Repo Identity Parser](reference/workflow-github-repo-identity.md) - The one shared `parse_github_repo_identity` used by every workflow helper and the terminal-state recipe: accepted origin forms, hostile-userinfo rejection, helper lookup, the self-hosting reinstall requirement, and the Rust parsers (issue #1642)
+- [GitHub Repo Identity Parser](reference/workflow-github-repo-identity.md) - The one shared `parse_github_repo_identity` used by every workflow helper and the terminal-state recipe: accepted origin forms, hostile-userinfo rejection, helper lookup, the self-hosting reinstall requirement, and the Rust parsers
 - [Document-Driven Development (DDD)](document_driven_development/README.md) - Documentation-first approach for large features
 
 ### DDD Deep Dive
@@ -343,13 +343,13 @@ Code-enforced workflow execution engine with declarative YAML recipes.
 - [Recovery after a Recipe Usage Limit](concepts/recipe-usage-limit-recovery.md) - **Planned:** latest-attempt eligibility, nested replay, and compatibility
 - [Recipe Recovery Reference](reference/recipe-recovery.md) - **Planned:** persistence policies, resources, durable storage, and runner contracts
 - [Recipe Runner Architecture](concepts/recipe-runner-architecture.md) - Execution and recovery ownership across the CLI and runner
-- [Why a Recipe Run Does Not Trace Git Commands](concepts/no-git-command-tracing.md) - Why recipe runs dropped the Git observer and where to find older recordings (#2738)
+- [Why a Recipe Run Does Not Trace Git Commands](concepts/no-git-command-tracing.md) - Why recipe runs avoid tracing Git commands
 - [Recipe Command Reference](reference/recipe-command.md) - Launch flags, detached execution, and recovery decisions
 
 - [Recipe Runner Overview](recipes/README.md) - Architecture, YAML format, and creating custom recipes
 - The CLI delegates recipe execution to `recipe-runner-rs`.
 - [Recipe CLI Commands How-To](howto/recipe-cli-commands.md) - Task-oriented guide for using recipe commands
-- [Dev-Orchestrator Routing Contract](reference/dev-orchestrator-routing.md) - Issue #749 target rules for Development and hybrid workstream routing
+- [Dev-Orchestrator Routing Contract](reference/dev-orchestrator-routing.md) - Target rules for Development and hybrid workstream routing
 - [Verify Dev-Orchestrator Routing](howto/verify-dev-orchestrator-routing.md) - Check deterministic Development-to-default-workflow routing from the CLI
 - [Quick-Change Recipe](reference/quick-change-recipe.md) - Single-session recipe for small changes: diff limits, hand-over to default-workflow, routing precedence and the `Workflow:` log line, `-c workflow=`
 - [Auto-Drive-Light Recipe](reference/auto-drive-light.md) - Smaller drive-to-merge recipe for small PRs: eligibility rules, escalation to auto-drive-to-merge, the task id its follow-up issues name, and the per-finding follow-up model it shares with auto-drive-to-merge
@@ -358,20 +358,20 @@ Code-enforced workflow execution engine with declarative YAML recipes.
 - [Recipe Executor Environment](reference/recipe-executor-environment.md) - Step-level variables plus subprocess environment contract for forced non-interactive recipe execution
 - [Recipe Commit Hook Repair](reference/recipe-commit-hook-repair.md) - How checkpoint and publish steps hand a rejected git `pre-commit` or `pre-push` hook to a fixing agent, retry under loop-health evaluation, and refuse changes to hook configuration
 - [Recipe Push Failure Recovery](reference/recipe-push-failure-recovery.md) - How a failed step-15 or step-18c push is judged as a change or environment fault, merged with the remote branch when it is ahead, retried once from a clean environment, and checked by a gate (including a fast-forward check) before the run continues
-- [Step Failure Recovery](reference/step-failure-recovery.md) - How an opted-in recipe step sends its failure to a recovery agent that retries after a repair, runs a declared alternative, continues with a record, or hands off to a named owner; record format, recurrence rule and exit 81 (issue #2539)
-- [Auto-drive Round Push Before Review](reference/auto-drive-round-push.md) - A Crusty round's fix commits reach the pull request head before the next review, a refused push is recovered by the agent, and step recovery pushes an unpushed commit the run made (issue #2923)
-- [Recipe Check Exit Status](reference/recipe-check-exit-status.md) - How test, hook and CI check steps report the real exit status, keep stderr in the step log, and route failures to fix or diagnosis steps (issue #2190)
+- [Step Failure Recovery](reference/step-failure-recovery.md) - How an opted-in recipe step sends its failure to a recovery agent that retries after a repair, runs a declared alternative, continues with a record, or hands off to a named owner; record format, recurrence rule and exit 81
+- [Auto-drive Round Push Before Review](reference/auto-drive-round-push.md) - A Crusty round's fix commits reach the pull request head before the next review, a refused push is recovered by the agent, and step recovery pushes an unpushed commit the run made
+- [Recipe Check Exit Status](reference/recipe-check-exit-status.md) - How test, hook and CI check steps report the real exit status, keep stderr in the step log, and route failures to fix or diagnosis steps
 - [Structured Verdict & Intent Parsing Reference](reference/structured-verdict-parsing.md) - `normalise-verdict` helper, `session-tree register --json`, and the `verdict`/`no_merge`/`goal_status`/`status` fields that replace brittle agent-prose scraping
-- [Auto-drive Goal Loop](reference/autodrive-goal-loop.md) - The shared goal-driven agent loop: turns, readings, actions, guidance, turn records, endings, goal contract v1 and known limits (#3129)
+- [Auto-drive Goal Loop](reference/autodrive-goal-loop.md) - The shared goal-driven agent loop: turns, readings, actions, guidance, turn records, endings, goal contract v1 and known limits
 - [Auto Drive To Merge Reference](reference/auto-drive-to-merge.md) - Inputs, merge authority, what the agent decides, and how a run ends
 - [Auto-drive Evidence and Outcomes](reference/auto-drive-evidence.md) - The 13 criteria, auto-drive's crusty convergence substitution, the PR write-up and reported outcomes
-- [Auto-drive QA (Criterion 1)](reference/auto-drive-qa.md) - Criterion 1 as a recorded judgement: the measured QA record, the declared QA command from merge-base `qa.toml`, the named recoverable blockers, and how the merge round reads the judgement (#2569)
-- [Auto-drive State Permissions](reference/auto-drive-state-permissions.md) - State folders 0700 and files 0600 under any umask; when the evidence check repairs an entry this user owns (slug folders directly under the auto-drive state root), when it refuses, and the `INFO`/`WARNING` repair log line (#2546)
+- [Auto-drive QA (Criterion 1)](reference/auto-drive-qa.md) - Criterion 1 as a recorded judgement: the measured QA record, the declared QA command from merge-base `qa.toml`, the named recoverable blockers, and how the merge round reads the judgement
+- [Auto-drive State Permissions](reference/auto-drive-state-permissions.md) - State folders 0700 and files 0600 under any umask; when the evidence check repairs an entry this user owns (slug folders directly under the auto-drive state root), when it refuses, and the `INFO`/`WARNING` repair log line
 - [Verify a PR Without Merging](howto/verify-pr-with-auto-drive.md) - Planned guide; current no_merge=true does not protect final merging
 - [Loop-Health Evaluator Reference](reference/loop-health-evaluator.md) - the reusable `CONTINUE`/`DONE`/`STUCK` agentic loop-health contract, `normalise-loop-verdict`, and why the loop terminator is absence of progress rather than an iteration cap
-- [Expected Checks at the Head](reference/autodrive-expected-checks.md) - `autodrive_expected_checks.sh`: CI green means every expected check (required checks and every pull_request workflow job) exists at the head SHA and passed; MISSING, PENDING, RED and UNREADABLE block, and the limits of the expected set (#2186)
-- [Build Preflight Decision](reference/autodrive-build-preflight.md) - `autodrive-build` step-01 reports PR facts (`pr_found`, `pr_state`, `blockers`) and the step-02 condition decides build or reuse: no PR builds, an OPEN or MERGED PR is reused, an incomplete search stops with blockers (#2552)
-- [Git Repository Environment Helper](reference/git-repo-env-helper.md) - `git-repo-env.sh`: the one shell list of `GIT_*` repository selectors and outer-run `AMPLIHACK_*` names, which auto-drive QA steps and the cargo hook clear before running tests, the `git_env_cleared` and `run_env_cleared` evidence fields, and the drift guard (#2033)
+- [Expected Checks at the Head](reference/autodrive-expected-checks.md) - `autodrive_expected_checks.sh`: CI green means every expected check (required checks and every pull_request workflow job) exists at the head SHA and passed; MISSING, PENDING, RED and UNREADABLE block, and the limits of the expected set
+- [Build Preflight Decision](reference/autodrive-build-preflight.md) - `autodrive-build` step-01 reports PR facts (`pr_found`, `pr_state`, `blockers`) and the step-02 condition decides build or reuse: no PR builds, an OPEN or MERGED PR is reused, an incomplete search stops with blockers
+- [Git Repository Environment Helper](reference/git-repo-env-helper.md) - `git-repo-env.sh`: the one shell list of `GIT_*` repository selectors and outer-run `AMPLIHACK_*` names, which auto-drive QA steps and the cargo hook clear before running tests, the `git_env_cleared` and `run_env_cleared` evidence fields, and the drift guard
 - [Session-Tree Recursion Control](reference/session-tree-recursion-control.md) - where tree state lives, how the depth ceiling is sealed, the `BLOCKED_TERMINAL` exit-79 contract, `session-tree gc` retention, and mixed-version fleets
 - [Read Agent Verdicts with orch helper](howto/parse-agent-verdicts-with-orch-helper.md) - Migrate grep/awk/jq gates to `orch helper extract-json | extract-field | normalise-verdict` and structured `parse_json` conditions
 - [Pass Large Recipe Context and Agent Text](howto/pass-large-recipe-context.md) - `--context-file`, `--context-from-file`, `--body-file` and `git commit -F` for values that would exceed the argument limit
@@ -386,8 +386,8 @@ Code-enforced workflow execution engine with declarative YAML recipes.
 - [CI Resource Discipline Reference](reference/ci-resource-discipline.md) - Concurrency, timeout, matrix, cache, and coverage boundaries for CI
 - [CI Pipeline Reference](reference/ci-pipeline.md) - Pinned toolchain, cargo-nextest test job, disk freeing, caching, recipe runner pin ancestry, and required checks
 - [CI Wall-Clock Parallelization Reference](reference/ci-wallclock-parallelization.md) - Parallel fan-out job graph (no `needs: check`) and tag-conditional release optimization keeping shipped artifacts fully optimized
-- [Merge Flow Reference](reference/merge-flow.md) - Why a GitHub merge queue is unavailable on a user-owned repo, and the earlier serial up-to-date squash-merge flow (strict up-to-date merges were turned off on 9 Nov 2026; see [Branch protection on main](contributing/branch-protection.md))
-- [Branch Protection Guard Reference](reference/branch-protection-guard.md) - In-repo check written for the earlier strict up-to-date policy; strict is now off on purpose, and retiring or inverting the guard is tracked in [#2203](https://github.com/rysweet/amplihack-rs/issues/2203)
+- [Merge Flow Reference](reference/merge-flow.md) - Merge queue availability and squash merges. See [Branch protection on main](contributing/branch-protection.md) for required checks.
+- [Branch Protection Guard Reference](reference/branch-protection-guard.md) - The guard expects strict updates even though the branch allows merges without them.
 - [Validate Recipe Subprocess and Hook Input Contracts](howto/validate-recipe-subprocess-hook-contract.md) - Validate recipe child env handling and hook JSON compatibility
 - [Workflow Execution Guardrails](features/workflow-execution-guardrails.md) - Canonical execution roots, exact GitHub identity checks, and observer-only stall detection
 - [How to Configure Workflow Execution Guardrails](howto/configure-workflow-execution-guardrails.md) - Supply `expected_gh_account`, inspect `execution_root`, and troubleshoot failures
@@ -398,12 +398,12 @@ Code-enforced workflow execution engine with declarative YAML recipes.
 - [Tutorial: Workflow Runtime Isolation](tutorials/workflow-runtime-isolation.md) - Practice the runtime isolation and strict Artifact Guard contract
 - [Workflow Runtime Artifacts Reference](reference/workflow-runtime-artifacts.md) - Environment variables, shell helper API, lifecycle hooks, the single excluded-runtime-paths list (including `/index.scip`) and the dirty-worktree message, and regression contract
 - [Workflow Commit Identity Reference](reference/workflow-commit-identity.md) - Explicit author/committer identity contract for workflow-created commits
-- [Workflow Identity Preflight Reference](reference/identity-preflight.md) - One-call check, before any step does real work, that the acting `gh` account can write to the target repository (issue #1290)
+- [Workflow Identity Preflight Reference](reference/identity-preflight.md) - One-call check, before any step does real work, that the acting `gh` account can write to the target repository
 - [How to Configure Workflow Commit Identity](howto/configure-workflow-commit-identity.md) - Setup for `AMPLIHACK_GIT_*`, repo-local Git identity, and provider-safe fallbacks
 - [Tutorial: Verify Workflow Commit Identity](tutorials/workflow-commit-identity.md) - Disposable-repository walkthrough for explicit, repo-local, GitHub, and Azure DevOps commit attribution
 - [Default Workflow Step 13 Validation Reference](reference/default-workflow-step-13-validation.md) - Toolchain-aware outside-in local validation contract for Step 13
-- [Workflow Publish Lockfile Sync Reference](reference/workflow-publish-lockfile-sync.md) - Offline `Cargo.lock` sync after the version bump so `--locked` pre-commit gates pass (issue #915)
-- [Workflow Publish package.json Version Sync Reference](reference/workflow-publish-package-json-sync.md) - Offline sync of root `package.json` version to `[workspace.package].version` so the version-contract test and CI Test job pass (issue #925)
+- [Workflow Publish Lockfile Sync Reference](reference/workflow-publish-lockfile-sync.md) - Offline `Cargo.lock` sync after the version bump so `--locked` pre-commit gates pass
+- [Workflow Publish package.json Version Sync Reference](reference/workflow-publish-package-json-sync.md) - Offline sync of root `package.json` version to `[workspace.package].version` so the version-contract test and CI Test job pass
 - [Best-Effort PR Labeling Reference](reference/workflow-pr-labels.md) - `WORKFLOW_PR_LABELS` contract and the `apply_pr_labels_best_effort` helper that stamps labels onto the published PR via a single `gh pr edit --add-label` call
 - [Workflow Terminal-State Reference](reference/workflow-terminal-state.md) - Target contract for development completion evidence, no-op states, failure semantics, shell helper API, and the branch PR lookup for agent-opened PRs
 - [Default Workflow Agentic Finalization](reference/default-workflow-agentic-finalization.md) - Structured finalizer schema, terminal-state vocabulary, configuration, and examples for robust workflow closure
@@ -412,13 +412,13 @@ Code-enforced workflow execution engine with declarative YAML recipes.
 - [Workflow-Owned PR Recovery Readiness](features/pr-recovery-readiness.md) - Recover an existing PR through `default-workflow` with branch reuse, hook readiness, additive-copy readiness, and workflow-owned finalization
 - [Existing Branch Finalization Runbook](features/post-v0977-finalization.md) - Finish an already-implemented branch through preservation, validation, PR publication, CI gating, and policy-ready merge
 - [How to Recover an Existing PR with `default-workflow`](howto/recover-existing-pr-with-default-workflow.md) - Supply `pr_number`, `existing_branch`, and issue requirements without manually merging
-- [Tutorial: Recover PR 579 Readiness](tutorials/pr-recovery-readiness.md) - Walk through hook and additive-copy readiness evidence for an interrupted PR recovery
+- [Tutorial: Recover PR Readiness](tutorials/pr-recovery-readiness.md) - Walk through hook and additive-copy readiness evidence for an interrupted PR recovery
 - [PR Recovery Readiness Reference](reference/pr-recovery-readiness.md) - Context fields, readiness evidence schema, publish contract, and finalization states
 - [PR-Ownership Lease Concepts](concepts/pr-ownership-lease.md) - Why a TTL-based cooperative lease prevents two sessions from concurrently driving one PR to merge
 - [How to Coordinate Concurrent PR Sessions with the Ownership Lease](howto/coordinate-concurrent-pr-sessions.md) - Acquire before force-push/rebase/merge, stand down when contended, auto-expire on crash, release on merge/close/session end
 - [PR-Ownership Lease Reference](reference/pr-ownership-lease.md) - `PrLease`, `LeaseStore`, `Clock`, `LeaseError`, on-disk format, configuration, and the behavior contract locked by `pr_lease_behavior.rs`
 - [Step 03 Host-Aware Tracking Idempotency](reference/recipe-step-03-idempotency.md) - GitHub issue, Azure Boards work-item, and local tracking reuse/create behavior
-- [Tracking Issue Selection Reference](reference/workflow-tracking-issue-selection.md) - How step 03 honours `issue_number` on GitHub, reuses only open issues referenced in the task text (#1595), defaults to local tracking unless `create_issue=true`, reuses exact-title matches, and bounds rate-limit retries with jittered backoff (#1881)
+- [Tracking Issue Selection Reference](reference/workflow-tracking-issue-selection.md) - How step 03 honours `issue_number` on GitHub, reuses only open issues referenced in the task text, defaults to local tracking unless `create_issue=true`, reuses exact-title matches, and bounds rate-limit retries with jittered backoff
 - [Workflow Delivery Inputs Reference](reference/workflow-delivery-inputs.md) - `base_branch` (the pull request's base everywhere it is used) and the opt-in `strict_delivery` contract for a caller that has already assigned the issue and the branch
 - [Workflow Issue Extraction Reference](reference/workflow-issue-extraction.md) - Three-tier issue-number resolution (direct URL → PR closing-refs → `#N` verify) in step 03b
 - [Multi-Provider Workflow Reference](reference/multi-provider-workflow.md) - Provider-neutral helper routing for GitHub, Azure DevOps, local, and unsupported repositories
@@ -517,12 +517,10 @@ Specialized AI agents and tools for every development task.
 - [Goal Agent Generator Design](agent-bundle-generator-design.md) - Architecture and design patterns
 - [Goal Agent Requirements](agent-bundle-generator-requirements.md) - Technical specifications
 - [Bundle Generator Module Reference](reference/bundle-generator-module.md) - `bundle_generator` module layout, public API, and maintenance guide
-- [Implementation Summary](goal_agent_generator/IMPLEMENTATION_SUMMARY.md) - Current implementation status
 
 **💡 Explanation (Understanding-Oriented)**
 
 - **[Comprehensive Guide](GOAL_SEEKING_AGENTS.md)** - Complete system overview: capabilities, architecture, memory systems, evaluation framework, and self-improvement
-- [Goal Agent Generator Presentation](GOAL_AGENT_GENERATOR_PRESENTATION.md) - High-level concept introduction
 
 **Key Features**:
 
@@ -537,7 +535,7 @@ Specialized AI agents and tools for every development task.
 - **Long-Horizon Memory Eval**: 1000-turn dialogue stress test
 - **Multi-SDK Comparison**: 4-way eval comparison across Copilot, Claude, Microsoft Agent Framework, and mini SDK
 
-### Memory-Enabled Agents ⭐ NEW
+### Memory-Enabled Agents
 
 **Learning agents that improve through experience and persist knowledge across sessions.**
 
@@ -565,7 +563,7 @@ Specialized AI agents and tools for every development task.
 3. **Bug Predictor** - Predicts likely bug locations based on learned characteristics
 4. **Performance Optimizer** - Learns performance anti-patterns and optimization techniques
 
-### Meta-Agentic Task Delegation ⭐ NEW
+### Meta-Agentic Task Delegation
 
 **Run AI agents in isolated subprocess environments with automatic validation and evidence collection.**
 
@@ -625,7 +623,7 @@ Execute complex tasks with simple slash commands.
 ### Operations
 
 - [Operations Index](operations/README.md) - Release canaries, cleanup, workflow resilience, downstream validation, and roadmap docs
-- [v0.10.6 Canary Evidence](operations/v0.10.6-canary-evidence.md) - Sanitized install/update/default-workflow evidence contract and current availability limitations
+- [v0.10.6 Canary Evidence](operations/v0.10.6-canary-evidence.md) - Sanitized install/update/default-workflow evidence contract and how to record unavailable checks
 - [Hygiene Cleanup](operations/hygiene-cleanup.md) - Conservative opt-in cleanup for stale worktrees, detached Cargo targets, and session artifacts
 - [Clean Up After Recipe Runs](howto/clean-up-after-recipe-runs.md) - Run folders, the work root, `amplihack cleanup`, unsaved work that cleanup keeps, and log archive and restore
 - [Workflow Publish and Finalize Resilience](operations/workflow-resilience.md) - Idempotent no-diff, existing-PR, already-merged, and closed-after-merge terminal states
@@ -658,7 +656,7 @@ Execute complex tasks with simple slash commands.
 
 - [Auto Mode Guide](AUTO_MODE.md) - Autonomous multi-turn execution
 - [Auto Mode Safety](AUTOMODE_SAFETY.md) - Safety guardrails and best practices
-- [Auto Mode on the Generic Turn Loop](auto-mode-turn-loop.md) - `AutoModeChannel` / `AutoModeRunner` architecture (issue #910 PR-4)
+- [Auto Mode on the Generic Turn Loop](auto-mode-turn-loop.md) - `AutoModeChannel` / `AutoModeRunner` architecture
 
 ---
 
@@ -666,7 +664,7 @@ Execute complex tasks with simple slash commands.
 
 Persistent memory systems and knowledge management.
 
-### 5-Type Memory System ⭐ NEW
+### 5-Type Memory System
 
 Psychological memory model with episodic, semantic, procedural, prospective, and working memory:
 
@@ -718,7 +716,7 @@ amplihack query-code functions --file <path>
 
 - [External Knowledge Integration](external_knowledge_integration.md) - Import external data sources
 
-### Distributed Hive Mind ⭐ NEW
+### Distributed Hive Mind
 
 Multi-agent distributed memory system enabling agents to share knowledge across a gossip-based graph network.
 
@@ -759,7 +757,7 @@ Complete code indexing and analysis with multi-language support:
 
 Specific features and third-party integrations.
 
-### Native Binary Trace Logging ⭐ NEW
+### Native Binary Trace Logging
 
 Optional request/response logging using Anthropic's native Claude binary:
 
@@ -781,7 +779,7 @@ Intelligent guidance system that prevents common mistakes:
 - [Troubleshooting](features/power-steering/troubleshooting.md) - Fix common issues
 - Power steering counts stops per session. Repeated blocks have no limit.
 
-**Compaction Handling** ⭐ NEW
+**Compaction Handling**
 
 Robust handling of conversation compaction in long sessions:
 
@@ -852,7 +850,7 @@ Testing strategies, quality assurance, and validation patterns.
 - [Benchmarking](BENCHMARKING.md) - Performance measurement and comparison
 - [Test Gap Analyzer](claude/skills/test-gap-analyzer/SKILL.md) - Find untested code
 - [CS Validator](cs-validator/README.md) - Code style validation
-- [Testing Plan](testing/TEST_PLAN.md) - Testing strategy and execution checklist
+- [Turn Driver Tests](testing/TURN_DRIVER_CHARACTERIZATION_TESTS.md) - Check turn handling and queue limits
 - [Skill Frontmatter Type Guard](testing/SKILL_FRONTMATTER_TYPE_GUARD.md) - Regression test catching Copilot CLI frontmatter string-scalar TYPE bugs
 - [Load-Independent Deadline Tests for the Direct Usage Read](bugfixes/bugfix-1962-usage-direct-deadline-tests.md) - How the `tests_usage_direct` deadline tests derive their delays from `REFRESH_BUDGET` and `MAX_STEP` so that a loaded host cannot change their outcome
 - [Multitask Launcher Tests and the Profile Root Variable](bugfixes/bugfix-2014-multitask-launcher-env-race.md) - How the multitask launcher tests pass `AMPLIHACK_CLAUDE_PROFILE_ROOT` as an argument so that another test's non-UTF-8 value cannot fail them, and the regression test that races them against a mutator thread
@@ -863,8 +861,7 @@ Testing strategies, quality assurance, and validation patterns.
 
 ### Code Review
 
-- [Code Review Guide](CODE_REVIEW.md) - Review process and standards
-- [Memory Code Review](memory/CODE_REVIEW_PR_1077.md) - Example: Memory system review
+- [Code Review Guide](reference/code-review.md) - Review process and standards
 
 ---
 
@@ -881,7 +878,7 @@ Security guidelines, context preservation, and best practices.
 - [Add Dangerous-Command Deny Rules](howto/add-dangerous-command-deny-rules.md) - Add your own entries with `policy.deny_commands`, apply them, and check what each harness received
 - [Security Context Preservation](SECURITY_CONTEXT_PRESERVATION.md) - Maintain security through sessions
 - [Security Guides](security/README.md) - Comprehensive security documentation
-- [Turn-Failure Error Hygiene](turn-error-hygiene.md) - Bounded, debug-gated turn-failure errors that avoid embedding child output (issue #1092)
+- [Turn-Failure Error Hygiene](turn-error-hygiene.md) - Bounded, debug-gated turn-failure errors that avoid embedding child output
 
 ### Safe Operations
 
@@ -895,12 +892,11 @@ Fix common issues and learn from past solutions.
 
 ### Troubleshooting
 
-- [Discoveries](https://rysweet.github.io/amplihack-rs/discoveries/) - Known issues and solutions (CHECK HERE FIRST!)
 - [Troubleshooting Guides](troubleshooting/README.md) - Common problems and fixes
 - [Memory Consent Issues](troubleshooting/memory-consent-issues.md) - Fix prompt, timeout, and detection problems
 - [Memory-Enabled Agents Issues](troubleshooting/memory-enabled-agents.md) - Fix memory persistence, pattern recognition, and learning problems
 - [Platform Bridge Troubleshooting](troubleshooting/platform-bridge.md) - Fix platform detection and CLI issues
-- [Stop Hook Exit Hang](troubleshooting/stop-hook-exit-hang.md) - Fix 10-13s hang on exit (resolved v0.9.1)
+- [Stop Hook Exit Hang](troubleshooting/stop-hook-exit-hang.md) - Fix 10-13s hang on exit
 
 ### Documentation Guides
 
@@ -961,11 +957,7 @@ Quick references, guides, and additional resources.
 
 - [File Organization](contributing/file-organization.md) - Where different file types belong in the repository
 - [Branch Protection on main](contributing/branch-protection.md) - The 7 required CI checks, why strict is off, and the rule for changing CI jobs
-- [Discoveries](discoveries.md) - Patterns and insights discovered during development
-
-### Investigations
-
-- [#434 gherkin-expert disposition](investigations/434-gherkin-v2-experiment-disposition.md) - Investigation confirming the gherkin-expert skill already ships in amplihack
+- [Gherkin Expert](claude/skills/gherkin-expert/SKILL.md) - The bundle includes this skill for writing behavior scenarios.
 
 ### GitHub & Community
 
@@ -1019,9 +1011,8 @@ amplihack excels at:
 ## Need Help?
 
 - **Skill model selection**: [Configure and validate neutral skills](howto/skill-model-neutrality.md) and [model-neutrality reference](reference/skill-model-neutrality.md)
-- **Model-neutrality documentation evidence**: [Review scope and validation](audits/skill-model-neutrality-documentation.md)
 - **Start here**: [Prerequisites](PREREQUISITES.md) → [Interactive Installation](INTERACTIVE_INSTALLATION.md) → [Quick Start](../README.md)
-- **Common issues**: Check [Discoveries](discoveries.md) first
+- **Common issues**: Check [Troubleshooting](troubleshooting/README.md) first
 - **Questions**: See [DDD FAQ](document_driven_development/reference/faq.md)
 - **Report issues**: [GitHub Issues](https://github.com/rysweet/MicrosoftHackathon2025-AgenticCoding/issues)
 

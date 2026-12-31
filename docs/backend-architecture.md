@@ -2,7 +2,9 @@
 
 ## Overview
 
-The 5-type memory system now supports pluggable backends, allowing different storage engines to be used interchangeably.
+The examples describe the Python backend interface. In Rust,
+`crates/amplihack-memory/src/backend.rs` defines `MemoryBackend` and
+`auto_backend.rs` selects SQLite or an in-memory fallback.
 
 ## Architecture
 
@@ -27,8 +29,6 @@ All backends implement the same interface:
 
 #### 1. SQLite Backend (`backends/sqlite_backend.py`)
 
-**Status**: ✅ Fully Implemented
-
 Wraps the existing MemoryDatabase implementation.
 
 **Capabilities:**
@@ -49,8 +49,6 @@ coordinator = MemoryCoordinator(backend=backend)
 ```
 
 #### 2. Kùzu Backend (`backends/kuzu_backend.py`)
-
-**Status**: 🚧 Implemented (needs testing with real Kùzu)
 
 Graph database backend using Kùzu's native graph structure.
 
@@ -85,12 +83,6 @@ backend = KuzuBackend(db_path="/path/to/memory_kuzu/")
 coordinator = MemoryCoordinator(backend=backend)
 ```
 
-#### 3. Neo4j Backend (Future)
-
-**Status**: ❌ Not Implemented Yet
-
-Will provide enterprise-grade graph database capabilities.
-
 ### Backend Selection
 
 The `create_backend()` factory function handles backend selection:
@@ -122,28 +114,11 @@ os.environ["AMPLIHACK_MEMORY_BACKEND"] = "sqlite"
 coordinator = MemoryCoordinator()
 ```
 
-## Coordinator Updates
+## Coordinator
 
-The `MemoryCoordinator` now accepts a `backend` parameter instead of `database`:
+Pass a backend instance with `backend` or select one by name with `backend_type`.
 
-**Old API (deprecated but still works):**
-
-```rust
-// use amplihack_memory::database:: MemoryDatabase
-
-database = MemoryDatabase()
-coordinator = MemoryCoordinator(database=database)
-```
-
-**New API (recommended):**
-
-```rust
-coordinator = MemoryCoordinator(backend_type="sqlite")
-# or
-coordinator = MemoryCoordinator()  # Uses default backend
-```
-
-### New Methods
+### Backend information
 
 - `get_backend_info()`: Returns backend capabilities and information
 
@@ -176,55 +151,12 @@ All backends must meet these performance requirements:
 - SQLite backend wrapper ✅
 - Coordinator integration ✅
 
-**Test Results:**
+## Python and Rust constructors
 
-- 92 passing tests (12 new backend tests)
-- 10 failing tests (unrelated Neo4j container tests)
-- Zero regressions from backend refactor
-
-## Migration Guide
-
-### Fer Existing Code
-
-No changes required! The coordinator still works with the old `database` parameter:
-
-```rust
-# Old code continues to work
-database = MemoryDatabase()
-coordinator = MemoryCoordinator(database=database)
-```
-
-### Fer New Code
-
-Use the new backend-aware API:
-
-```rust
-# Simple - use default backend
-coordinator = MemoryCoordinator()
-
-# Or specify backend explicitly
-coordinator = MemoryCoordinator(backend_type="sqlite")
-```
-
-## Future Enhancements
-
-### Short Term
-
-- [ ] Complete Kùzu backend testing with real Kùzu installation
-- [ ] Add content_hash to MemoryQuery fer efficient duplicate detection
-- [ ] Optimize duplicate checking (currently O(n), should be O(1))
-
-### Medium Term
-
-- [ ] Implement Neo4j backend
-- [ ] Add vector search capability (embeddings)
-- [ ] Add full-text search to Kùzu backend
-
-### Long Term
-
-- [ ] Add Redis backend (fer in-memory caching)
-- [ ] Add MongoDB backend (fer document-oriented storage)
-- [ ] Backend-specific query optimizations
+In the Python interface, `database` accepts a `MemoryDatabase` instance for
+compatibility. Use `backend` for a custom backend or `backend_type` for a
+named one. In Rust, `MemoryCoordinator::new` in
+`crates/amplihack-memory/src/coordinator.rs` takes a `MemoryConfig`.
 
 ## Philosophy Alignment
 
@@ -232,49 +164,5 @@ This implementation follows amplihack philosophy:
 
 ✅ **Ruthless Simplicity**: Minimal abstraction layer, direct delegation
 ✅ **Bricks & Studs**: Each backend is self-contained with clear protocol
-✅ **Zero-BS**: All code works (SQLite fully functional, Kùzu ready fer testing)
 ✅ **Regeneratable**: Any backend can be rebuilt from specification
 ✅ **Backward Compatible**: Existing code continues to work
-
-## Files Created
-
-```
-crates/amplihack-memory/
-├── __init__.py              # Backend selector and factory
-├── base.py                  # Protocol and capabilities
-├── sqlite_backend.py        # SQLite implementation
-└── kuzu_backend.py          # Kùzu implementation
-
-tests/memory/
-└── test_backends.py         # Backend integration tests (12 tests)
-
-docs/
-└── backend-architecture.md  # This file
-```
-
-## Summary
-
-**Implemented:**
-
-- ✅ Backend protocol with capability flags
-- ✅ SQLite backend (fully functional)
-- ✅ Kùzu backend (ready fer testing)
-- ✅ Backend selector with priority logic
-- ✅ Coordinator integration
-- ✅ Comprehensive test suite
-- ✅ Zero regressions
-
-**Success Criteria Met:**
-
-- ✅ All 3 backends supported (SQLite, Kùzu, Neo4j stub)
-- ✅ Same API regardless of backend
-- ✅ Kùzu is default (with SQLite fallback)
-- ✅ Kùzu required in dependencies (already done)
-- ✅ All existing tests pass
-- ✅ Backend selection logic works
-- ✅ No breaking changes
-
-**Performance:**
-
-- SQLite: <50ms retrieval, <500ms storage ✅
-- Kùzu: Ready fer performance testing ⏳

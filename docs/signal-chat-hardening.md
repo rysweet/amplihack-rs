@@ -2,36 +2,14 @@
 
 Hardening reference for the Signal chat feature that spans
 [`crates/amplihack-signal`](../crates/amplihack-signal) and
-[`crates/amplihack-cli`](../crates/amplihack-cli). It documents six
-review-feedback fixes — a consolidated loopback endpoint validator (**F1**), a
-fail-closed group-membership parser (**F3**), and a race-free child
-pre-emption mechanism (**F2**) that replaces the former raw-PID SIGKILL and its
-PID-reuse TOCTOU window, plus a second pre-merge pass that closes the
-receive-path and authorization gaps surfaced in review: a cancel-safe inbound
-receive path (**F4**) that can never silently drop a fragmented operator
-message, E.164-validated group membership (**F5**) that rejects any member
-without a well-formed number, and per-post membership re-verification (**F6**)
-that re-authorizes the group before **every** outbound chunk.
+[`crates/amplihack-cli`](../crates/amplihack-cli). It covers endpoint validation
+(F1), child pre-emption (F2), fail-closed membership parsing (F3), cancel-safe
+receive (F4), E.164 validation (F5) and membership checks before each outbound
+chunk (F6).
 
 Everything described here is compiled only under the `signal` Cargo feature. The
 crate compiles cleanly both feature-on and feature-off; with the feature off,
 none of the items below are present.
-
-> **Status — forward specification.** This document describes the *intended*
-> hardened state. The items it hardens (the `amplihack-signal` `chat/` module,
-> `transport::parse_group_members`, and the CLI `preempt_child`) land with the
-> first version of the Signal chat feature (issue #1054) and are **not present
-> on a branch cut from `main`**. Until this work is rebased onto that base, treat
-> the present-tense descriptions below as the target contract for the F1/F2/F3
-> changes rather than as shipped behavior. The single item that already exists
-> today is the CLI `signal::validate::validate_loopback_endpoint`, which F1
-> reduces to a delegate.
->
-> **Second pass (F4/F5/F6).** The receive-path and authorization fixes below
-> land as pre-merge hardening on the same consolidated branch
-> (`feat/signal-phase-a-consolidated`, PR #1065). They build on F3's fail-closed
-> membership parse and the existing `SignalTransport` framing; treat their
-> present-tense descriptions as the target contract for that PR.
 
 Read this document when you need to:
 
@@ -46,21 +24,21 @@ Read this document when you need to:
 ## Contents
 
 - [Overview](#overview)
-- [F1 — Canonical loopback endpoint validator](#f1--canonical-loopback-endpoint-validator)
+- [F1 Canonical loopback endpoint validator](#f1-canonical-loopback-endpoint-validator)
   - [`validate_loopback_endpoint`](#validate_loopback_endpoint)
-  - [Acceptance / rejection matrix](#acceptance--rejection-matrix)
+  - [Acceptance and rejection matrix](#acceptance-and-rejection-matrix)
   - [`chat::validate_endpoint` delegation](#chatvalidate_endpoint-delegation)
   - [CLI delegation](#cli-delegation)
-- [F3 — Fail-closed membership parse](#f3--fail-closed-membership-parse)
-- [F2 — Child pre-emption (race-free, owned-`Child` kill)](#f2--child-pre-emption-pid-reuse-toctou-fixed)
-- [F4 — Cancel-safe inbound receive](#f4--cancel-safe-inbound-receive)
-- [F5 — E.164-validated group membership](#f5--e164-validated-group-membership)
-- [F6 — Per-post membership re-verification](#f6--per-post-membership-re-verification)
-- [F7 — Auto-accept code-created groups](#f7--auto-accept-code-created-groups-reliable-delivery)
-- [F8 — Broadened outbound secret redaction](#f8--broadened-outbound-secret-redaction)
+- [F3 Fail-closed membership parse](#f3-fail-closed-membership-parse)
+- [F2 Child pre-emption](#f2-child-pre-emption)
+- [F4 Cancel-safe inbound receive](#f4-cancel-safe-inbound-receive)
+- [F5 E.164-validated group membership](#f5-e164-validated-group-membership)
+- [F6 Per-post membership re-verification](#f6-per-post-membership-re-verification)
+- [F7 Auto-accept code-created groups](#f7-auto-accept-code-created-groups-reliable-delivery)
+- [F8 Outbound secret redaction](#f8-outbound-secret-redaction)
   - [`redact_for_relay`](#redact_for_relay)
-  - [The broadened credential-assignment rule](#the-broadened-credential-assignment-rule)
-  - [What is caught now (and what is not)](#what-is-caught-now-and-what-is-not)
+  - [Credential assignment rule](#credential-assignment-rule)
+  - [Redaction examples](#redaction-examples)
   - [Idempotency](#idempotency)
   - [Bounded over-redaction](#bounded-over-redaction)
 - [Security invariants](#security-invariants)
@@ -76,16 +54,12 @@ The Signal chat relays messages between a Signal group and a local
 Copilot/agent runtime. Three trust boundaries are hardened here:
 
 1. **Network egress** — the chat will only dial a **loopback** relay endpoint
-   unless an operator explicitly opts into an unsafe remote. Prior to this pass
-   two validators disagreed on what "loopback" meant; F1 makes a single
-   canonical validator the source of truth.
+   unless an operator explicitly opts into an unsafe remote. The runtime and
+   CLI use the same loopback validator.
 2. **Authorization** — a message is only relayed to a Signal group whose
-   membership can be positively verified against E.164 numbers. F3 ensures a
-   member with a missing/unparseable number can never be silently dropped from
-   that check; **F5** tightens this further by rejecting any member whose
-   `number` is present but **not a well-formed E.164 value**; **F6** re-runs the
-   check before **every** outbound chunk so a mid-body membership change cannot
-   receive later chunks.
+   membership can be positively verified against E.164 numbers. Missing or malformed member
+   numbers invalidate the entire set (F3, F5). Membership is verified before
+   each outbound chunk because the group can change between sends (F6).
 3. **Inbound framing** — an operator message arriving over the signal-cli
    JSON-RPC socket may be split across multiple TCP segments. **F4** makes the
    inbound receive path **cancel-safe** so a partially-read frame is never lost
@@ -109,28 +83,11 @@ A fourth, delivery-side invariant is hardened alongside them:
 
 ---
 
-## F1 — Canonical loopback endpoint validator
+## F1 Canonical loopback endpoint validator
 
-Before this pass there were **two** divergent validators:
-
-| Location | Behavior |
-| --- | --- |
-| `amplihack_signal::chat::validate_endpoint` (runtime) | bespoke host/port split; **false-rejected** the bare IPv6 loopback `::1:9000` |
-| `amplihack_cli` `signal::validate::validate_loopback_endpoint` (CLI) | correct `rsplit_once(':')` split; already **accepts** bare `::1:9000`, rejects port `0`/out-of-range/wildcard host |
-
-They are now consolidated into a **single canonical, lexical-only** validator
-that lives in the signal crate (dependency direction is CLI → signal, so the
-canonical implementation is hoisted *down* into the signal crate). The canonical
-validator adopts the CLI's existing "last-colon-wins" semantics verbatim; the
-runtime and the CLI both delegate to it. Net validator LOC drops.
-
-The only intended behavior change is on the **runtime `chat::validate_endpoint`
-path**, which previously false-rejected the bare, bracket-less IPv6 loopback
-`::1:9000` and now **ACCEPTS** it (matching the CLI). The **CLI path is fully
-behavior-preserving** — it already accepted bare `::1` and rejected zero/wildcard
-ports, so the consolidation only removes its now-duplicate `split_host_port`
-helper without changing any accept/reject outcome. Everything else on both paths
-is unchanged.
+The runtime and CLI share a lexical validator in `amplihack-signal`.
+Splitting on the last colon accepts bare IPv6 loopback endpoints such as
+`::1:9000` while preserving port and host checks.
 
 ### `validate_loopback_endpoint`
 
@@ -142,7 +99,7 @@ use amplihack_signal::chat::{validate_loopback_endpoint, EndpointError};
 validate_loopback_endpoint("127.0.0.1:8080")?;
 validate_loopback_endpoint("localhost:443")?;
 validate_loopback_endpoint("[::1]:9000")?;   // bracketed IPv6 loopback
-validate_loopback_endpoint("::1:9000")?;      // bare IPv6 loopback (now accepted)
+validate_loopback_endpoint("::1:9000")?;      // bare IPv6 loopback
 
 // Err(EndpointError) — see rejection rules below
 assert!(validate_loopback_endpoint("0.0.0.0:8080").is_err());
@@ -168,7 +125,7 @@ Properties:
   *defect* (e.g. non-loopback host, invalid port) and never embed a resolved
   address or other value.
 
-### Acceptance / rejection matrix
+### Acceptance and rejection matrix
 
 | Endpoint | Result | Reason |
 | --- | --- | --- |
@@ -176,7 +133,7 @@ Properties:
 | `127.0.0.5:1234` | ✅ accept | anything in `127.0.0.0/8` |
 | `localhost:8080` | ✅ accept | literal loopback label |
 | `[::1]:9000` | ✅ accept | bracketed IPv6 loopback |
-| `::1:9000` | ✅ accept | **bare IPv6 loopback (F1: unblocks the runtime path; already accepted by the CLI)** |
+| `::1:9000` | ✅ accept | Bare IPv6 loopback with port 9000 |
 | `0.0.0.0:8080` | ❌ reject | wildcard host |
 | `::` / `[::]:8080` | ❌ reject | IPv6 unspecified/wildcard |
 | `10.0.0.5:8080` | ❌ reject | routable host |
@@ -218,18 +175,14 @@ pub fn validate_endpoint(endpoint: &str, unsafe_remote: bool)
 }
 ```
 
-- `unsafe_remote = true` remains the **only** non-loopback path. With it set,
+- `unsafe_remote = true` is the **only** non-loopback path. With it set,
   routable endpoints such as `10.0.0.5:8080` are accepted.
 - All rejections surface as `ChatError::RemoteEndpointRejected` (exit code
-  `2` — see [Exit-code taxonomy](#exit-code-taxonomy)). No new `ChatError`
-  variants and no new success paths were added.
-- The previous bespoke `is_loopback_host` helper and inline host/port splitting
-  are deleted.
+  `2` — see [Exit-code taxonomy](#exit-code-taxonomy)).
 
 ### CLI delegation
 
-The CLI keeps its public function name and signature so callers are untouched;
-it becomes a thin `anyhow`-wrapping delegate to the canonical validator:
+The CLI wraps errors from the shared validator in `anyhow`.
 
 ```rust
 // crate: amplihack-cli  (feature = "signal")
@@ -239,32 +192,23 @@ pub fn validate_loopback_endpoint(endpoint: &str) -> anyhow::Result<()> {
 }
 ```
 
-The CLI's bespoke `split_host_port` helper is deleted. A parity test asserts the
-CLI delegate and the canonical validator agree on the full matrix and message
-surface.
+A parity test checks that the CLI and shared validator agree on the
+acceptance matrix and error messages.
 
 ---
 
-## F3 — Fail-closed membership parse
+## F3 Fail-closed membership parse
 
 `amplihack_signal::transport::parse_group_members` builds the list of E.164
-member numbers used to authorize a relay. Previously it used a `filter_map`
-that **silently dropped** any member lacking a string `number` field — a
-fail-open behavior that could shrink the verified set and admit a relay to a
-group whose membership was not fully verified.
-
-It is now **fail-closed**: if *any* member payload lacks a valid string
-`number`, the whole parse returns `Err(WireError::Membership(..))`. F3 adds the
-`Membership` variant to the `WireError` enum. Today's enum on this branch carries
-only the `Json` variant; the first version of the feature adds the frame/transport variants that
-`parse_group_members` needs, and F3 adds `Membership` on top of those. Its
-message is a fixed, PII-free string that names the defect and interpolates no
-member value.
+member numbers used to authorize a relay. Skipping a malformed record could
+make a group appear to have only authorized members. If any record lacks a
+valid E.164 `number`, parsing fails with `WireError::Membership`. The error
+identifies the defect without quoting the member value.
 
 ```rust
 // crate: amplihack-signal  (feature = "signal")
 // A member missing the E.164 `number` field is a parse FAILURE, not a skip.
-let members = parse_group_members(&payload)?; // Err(WireError::Membership) if any member is invalid
+let members = parse_group_members(&payload, group_id)?; // Err(WireError::Membership) if any member is invalid
 ```
 
 Downstream effect:
@@ -290,21 +234,14 @@ A unit test asserts that a member payload missing `number` classifies as
 
 ---
 
-## F2 — Child pre-emption PID-reuse TOCTOU (**fixed**)
+## F2 Child pre-emption
 
-`preempt_child` (CLI signal chat) pre-empts an in-flight Copilot turn so a
+`preempt_child` in `signal_channel.rs` pre-empts an in-flight Copilot turn so a
 control `stop`/`kill` from the operator group can terminate the running child.
 
-**Previous design (removed).** The old implementation stored the child's **raw
-PID** in a shared `Arc<Mutex<Option<u32>>>` slot and issued
-`unsafe { libc::kill(pid, SIGKILL) }`. Because it operated on a raw PID rather
-than an owned `Child` handle, it had a time-of-check/time-of-use window: between
-the turn task reaping the child (freeing the PID) and clearing the slot, the OS
-could recycle the PID, so the signal could be delivered to an unrelated process.
-
-**Current design (race-free).** Pre-emption is now bound to the **specific owned
-child**, immune to PID reuse. The raw-PID slot and the `libc::kill` path are
-deleted entirely:
+Pre-emption targets the owned `Child`. A raw PID can be recycled between
+reaping the child and clearing the shared slot, so signaling by PID could
+terminate an unrelated process.
 
 - `chat::turn` exports a `PreemptSlot = Arc<Mutex<Option<oneshot::Sender<()>>>>`
   type alias. `CopilotTurnRunner::new(program, preempt)` takes this slot.
@@ -325,65 +262,30 @@ deleted entirely:
 This is covered by dedicated tests (a long-blocking child pre-empted mid-turn
 resolves to `Interrupted`; a normal turn still returns its stdout).
 
-**Residual (R1, Low).** The concurrent drain uses `read_to_end`, so a turn's
-stdout/stderr is buffered **unbounded** in memory. The child is trusted
-(operator-launched `copilot`), so this is accepted; add an output cap here if
-that trust boundary ever changes.
+The runner buffers the child's stdout and stderr with `read_to_end`. Memory
+use depends on how much output the process produces.
 
 ---
 
-## F4 — Cancel-safe inbound receive
+## F4 Cancel-safe inbound receive
 
-`amplihack_signal::transport::SignalTransport::receive` reads one Signal
-`Envelope` per call from the signal-cli JSON-RPC socket. In
-`crates/amplihack-cli/src/commands/signal/chat.rs` the subscriber loop polls
-`receive()` as one arm of a **`biased` `tokio::select!`**, racing it against the
-turn/queue channel. That makes `receive()` a **cancellation point**: whenever a
-competing arm wins, the in-flight `receive()` future is **dropped**.
+The actor in `crates/amplihack-signal/src/signal_channel.rs` selects between
+`SignalTransport::receive()` and outbound requests. An outgoing post can
+cancel a receive after the reader has consumed part of a frame split over
+several TCP segments. The transport must keep those bytes to resume at the
+right position.
 
-**Previous defect (silent inbound frame loss).** The old `read_line` cleared its
-persistent `raw_buf`/`line_buf` at the **top of every call** and called
-`reader.consume(..)` on partial chunks **before** seeing the terminating
-newline. A frame delivered across several TCP segments was therefore
-accumulated across multiple `fill_buf`/`consume` iterations. If the `select!`
-dropped the `receive()` future mid-frame, the already-`consume()`d prefix bytes
-were gone from the reader **and** the next call cleared `raw_buf` — silently
-discarding one inbound operator message (e.g. a large pasted prompt fragmented
-across segments). This violated the chat's core **"never silent"** promise.
+- `read_line` keeps the partial frame in `raw_buf` and the overflow flag in
+  `raw_oversized` across calls. Its only suspension point is `fill_buf`.
+- [`MAX_FRAME_BYTES`](../crates/amplihack-signal/src/transport.rs) limits
+  the buffer to 256 KiB. The reader drains an oversized frame through the
+  next newline to find the next frame boundary.
+- The same reader handles JSON-RPC replies. While waiting for a matching
+  response ID, `request` queues interleaved notifications in
+  `pending_incoming`. `receive` drains this queue before reading the socket.
 
-**Current design (cancel-safe, single-reader, no mpsc).** The receive path is
-made cancel-safe **within the transport**, preserving the existing single-task,
-single-`&mut transport` model and the public `receive()` signature. No dedicated
-reader task and no `mpsc` channel are introduced — a second reader on the same
-socket would starve the JSON-RPC `request` path, and reworking response
-correlation is out of scope for this hardening pass.
-
-- **Persistent partial-frame state.** `read_line` **no longer clears** its
-  accumulation buffer on entry. In-progress frame bytes (and the
-  oversized-drain latch) persist across calls in additive **private** struct
-  fields. The single `.await` (`fill_buf`) remains the **only** cancellation
-  point, so a future dropped mid-frame resumes on the next call with the
-  accumulated bytes **intact** — no loss, no duplication. The buffer is reset
-  **only after** a complete frame (or a fully-drained oversized frame) is
-  returned.
-- **Preserved bound.** The [`MAX_FRAME_BYTES`](../crates/amplihack-signal/src/transport.rs)
-  (256 KiB) cap is still enforced **on the persisted buffer**, so an attacker
-  streaming a giant frame one segment at a time cannot grow memory without
-  bound. The oversized-drain and empty-line resync behavior are unchanged.
-- **Notification queue (`pending_incoming`).** The JSON-RPC `request` path
-  (`group_members`, `send_group`, `create_group`, `quit_group`) reads frames
-  until it sees its response `id`, and previously **discarded** any interleaved
-  notification. It now **pushes each parsed notification `Envelope` onto an
-  in-memory `VecDeque` (`pending_incoming`)** instead of dropping it. `receive()`
-  **drains `pending_incoming` first**, before reading the socket, so a
-  notification that arrived while a `request` was in flight is delivered on the
-  next `receive()` — queued, never lost.
-
-Together these guarantee **exactly-once, never-dropped** notification delivery
-across fragmentation, mid-frame cancellation, **and** interleaved `request()`
-calls. Every drained `Envelope` — including those pulled from `pending_incoming`
-— still flows through `Gate::evaluate` downstream, so the cancel-safety rework
-introduces **no authorization bypass** (an empty allowlist still denies all).
+Every delivered envelope passes through `Gate::evaluate`, including queued
+notifications. An empty allowlist denies all inbound messages.
 
 ```rust
 // crate: amplihack-signal  (feature = "signal")
@@ -400,32 +302,14 @@ an intervening `request()`/`group_members` call runs; it asserts the fragmented
 
 ---
 
-## F5 — E.164-validated group membership
+## F5 E.164-validated group membership
 
-F3 (above) made `parse_group_members` fail-closed on a member **missing** its
-`number` field. F5 tightens the same loop: a member whose `number` is
-**present but malformed** (empty, or not a well-formed E.164 value) must now
-**fail the whole parse** as well — a non-conforming number can no longer slip
-into the verified set.
-
-- **Shared, in-crate predicate.** The check reuses the crate's existing
-  `validate_e164` predicate (`+` followed by **1..=15 ASCII digits**) from
-  [`config::resolver`](../crates/amplihack-signal/src/config/resolver.rs). Its
-  visibility is promoted from `pub(super)` to **`pub(crate)`** so
-  `parse_group_members` can call it directly. It is **not** imported from
-  `amplihack-cli` (the dependency direction is CLI → signal; importing upward
-  would create a circular dependency). The CLI validator in
-  `signal::validate` uses the identical rule, so both paths agree by
-  construction.
-- **First-invalid rejection, fail-closed.** In the member loop, the **first**
-  empty or non-conforming number returns the existing
-  `Err(WireError::Membership(..))` — no new error variant is added. Downstream,
-  this yields `group_members == None` → `Membership::Unverified` → the relay is
-  **withheld**.
-- **PII-safe.** The `WireError::Membership` message names the **defect** only
-  and interpolates **no** phone number, so the existing
-  `parse_failure_message_does_not_leak_member_numbers` regression test still
-  passes.
+A member's `number` must be a string containing `+` followed by 1 to 15 ASCII
+digits. `parse_group_members` uses the signal crate's
+[`validate_e164`](../crates/amplihack-signal/src/config/resolver.rs) predicate.
+The first missing, empty or malformed number fails the entire parse with
+`WireError::Membership`. The error omits the phone number. A failed lookup
+leaves membership unverified and prevents relay.
 
 ```rust
 // crate: amplihack-signal  (feature = "signal")
@@ -433,50 +317,23 @@ into the verified set.
 let members = parse_group_members(&payload, group_id)?; // Err(WireError::Membership) on first malformed number
 ```
 
-Membership tests are extended to cover both an **empty** number and a
+Membership tests cover both an **empty** number and a
 **malformed** number (e.g. `+` with too many digits, or non-digit characters);
 each rejects the **entire** parse and withholds the relay.
 
 ---
 
-## F6 — Per-post membership re-verification
+## F6 Per-post membership re-verification
 
-`verify_and_post` in
-[`crates/amplihack-cli/src/commands/signal/chat.rs`](../crates/amplihack-cli/src/commands/signal/chat.rs)
-relays a redacted agent reply that has been **chunked** to Signal's per-message
-limit. The security posture states verification happens **"before EVERY
-post"** — but the previous implementation verified membership **once per body**
-and then sent all chunks. A member added **mid-body** (after the first
-verification but before the last chunk) could therefore still receive the
-remaining chunks.
+A member can join or leave between two chunks of one reply. Verifying only
+the first chunk could expose the rest of the reply to an unexpected member.
 
-**Current design (re-verify before each chunk).** Group membership is now
-re-verified **immediately before EACH `send_group` chunk call**, not once per
-body:
-
-- Before each chunk, the runner re-runs `transport.group_members()` and
-  `classify()` on the freshly-returned set.
-- On a `Verified` result, the redacted chunk is sent verbatim via
-  `send_group(group_id, &chunk)`. (This outbound agent-reply path carries no
-  inbound `source`/`source_device`; those fields exist only on inbound
-  `Envelope`s consumed by the `Gate`, so there is nothing to "preserve" here.)
-- On **any** verification failure mid-body (error, timeout, or a now-`Unverified`
-  set), the runner **stops sending the remaining chunks**, logs the withheld
-  relay via the existing `WITHHOLDING` terminal notice (surfaced, **never a
-  silent drop**), and returns fail-closed.
-
-No message caps or fixed limits are introduced; the only cost is one additional
-`group_members` round-trip per chunk, which is accepted for correctness.
-
-```
-verify_and_post(body):
-    for chunk in chunk(body):
-        members = transport.group_members()          # re-fetched per chunk
-        if classify(members) != Verified:
-            log "WITHHOLDING remaining N chunks"      # surfaced, fail-closed
-            return                                    # no further chunks sent
-        transport.send_group(chunk)                   # redacted chunk text only
-```
+`post_body` in `signal_channel.rs` redacts the whole reply and splits it
+into chunks. For every chunk, `chat::verified_send` fetches the
+group membership and compares it with the expected set before calling
+`send_group`. A failed lookup or mismatch withholds that chunk and all
+remaining chunks and prints a local `WITHHOLDING` notice. A send error
+also stops delivery and prints the error locally.
 
 An integration test (`crates/amplihack-cli/tests/signal_chat_it.rs`) proves
 that a member removed/altered **between chunks** stops the subsequent chunks and
@@ -484,7 +341,7 @@ logs the withhold.
 
 ---
 
-## F7 — Auto-accept code-created groups (reliable delivery)
+## F7 Auto-accept code-created groups (reliable delivery)
 
 `create_group` in
 [`crates/amplihack-signal/src/transport.rs`](../crates/amplihack-signal/src/transport.rs)
@@ -497,7 +354,7 @@ could **silently fail to reach the phone** even though every relay path above is
 correct. Delivery is a trust-adjacent invariant: the operator must actually see
 what the driven agent says.
 
-**Current design (accept baked into creation).** `create_group` accepts the new
+`create_group` accepts the new
 group's message request **immediately after** the `GroupId` is known and
 **before** returning it to any caller:
 
@@ -512,9 +369,7 @@ group's message request **immediately after** the `GroupId` is known and
 **Fail-closed.** Acceptance is **not** best-effort. If `accept_group` errors
 (daemon error, timeout, RPC failure), `create_group` **propagates the error** and
 group creation fails (surfaced to the operator, exit `3`) rather than returning a
-group whose messages might never arrive. The chat never leaves a group in a
-pending, silently-undelivered state — consistent with the no-silent-degradation
-policy that governs the rest of this pass.
+group whose messages might never arrive.
 
 ```
 create_group(name):
@@ -531,34 +386,21 @@ group id (the fake records accepted group ids and exposes them via
 
 ---
 
-## F8 — Broadened outbound secret redaction
+## F8 Outbound secret redaction
 
 `redact_for_relay` in
 [`crates/amplihack-signal/src/chat/outbound.rs`](../crates/amplihack-signal/src/chat/outbound.rs)
 scrubs high-frequency secret shapes out of an agent reply **before** the body is
-chunked and relayed to Signal (see [F6](#f6--per-post-membership-re-verification)
+chunked and relayed to Signal (see [F6](#f6-per-post-membership-re-verification)
 for the chunking/re-verification path). It is a **defense-in-depth** control: the
 primary leak gate is the fail-closed group-membership check (F3/F5/F6). The
 redactor is the second line — it assumes a body may still contain a pasted or
 echoed credential and removes the common shapes deterministically.
 
-This pass hardened the **generic credential-assignment rule** — the `name: value`
-/ `name = value` pattern anchored on a secret keyword (`api_key`, `access_key`,
-`secret`, `token`, `password`, `passwd`, `pwd`, `credential`, `authorization`).
-Two gaps were closed:
-
-1. **Short values slipped through.** The value match previously required at least
-   six characters (`{6,}`), so a keyword followed by a short value
-   (`token=x`, `password: abc`) was **not** redacted.
-2. **Unusual charsets slipped through.** The value character class was
-   `[A-Za-z0-9._~+/=:-]`, which does not include punctuation such as
-   `! @ # $ % ^ & * ( )`. A punctuation-heavy secret
-   (`api_key: a!b#c$d%e^f&g`) was therefore left in the clear.
-
-Only this one rule changed. Every other pattern — PEM private-key blocks, Signal
-device-link URIs, GitHub tokens, AWS access-key IDs, Google API keys, URL
-userinfo passwords, Slack tokens, and the standalone HTTP `Bearer` rule — is
-unchanged.
+The generic credential rule matches `name: value` and `name = value` for
+secret keywords. It covers short values and punctuation-heavy values.
+Other patterns cover PEM private keys, device-link URIs, provider tokens,
+access keys, URL passwords and HTTP bearer credentials.
 
 ### `redact_for_relay`
 
@@ -577,31 +419,15 @@ pub fn redact_for_relay(body: &str) -> String
   Signal-sized chunks, so a secret can never straddle a chunk boundary and
   survive.
 
-### The broadened credential-assignment rule
+### Credential assignment rule
 
-The value match now accepts **one or more** non-whitespace, non-quote characters
-(`[^\s'"]+`) instead of six-or-more characters drawn from a narrow class. In
-plain terms: after the keyword and the `:`/`=`, an optional opening quote, and an
-optional HTTP auth-scheme word (`Bearer`/`Basic`/`Token`), everything up to the
-next whitespace or quote is treated as the secret and replaced.
+The rule requires a recognized secret keyword, matched case-insensitively,
+followed by `:` or `=`. It accepts an optional opening quote and an optional
+HTTP scheme (`Bearer`, `Basic` or `Token`). The value must contain at least
+one character. It ends at the first whitespace or quote, so punctuation
+inside the value is redacted too. The replacement is `$1=[REDACTED]`.
 
-| Aspect | Before | After |
-| --- | --- | --- |
-| Minimum value length | 6 characters | 1 character (never empty) |
-| Value character set | `[A-Za-z0-9._~+/=:-]` | `[^\s'"]` (any non-space, non-quote) |
-| Stops at | end of narrow-class run | first whitespace or quote |
-| Keyword anchor | required | required (unchanged) |
-| Case-insensitive (`(?i)`) | yes | yes (unchanged) |
-| Scheme consumption `(?:(?:bearer\|basic\|token)\s+)?` | yes | yes (unchanged) |
-| Surrounding quotes | optional | optional (unchanged) |
-| Replacement | `$1=[REDACTED]` | `$1=[REDACTED]` (unchanged) |
-
-The keyword anchor is what keeps this safe: the value is only broadened **after**
-a recognized secret keyword and its `:`/`=`. A short or punctuation-heavy token
-sitting immediately after a secret keyword is still a secret, so widening the
-value match moves the control in the fail-safe direction.
-
-### What is caught now (and what is not)
+### Redaction examples
 
 Redacted (each becomes `<keyword>=[REDACTED]`):
 
@@ -631,14 +457,14 @@ running it once:
 redact_for_relay(redact_for_relay(x)) == redact_for_relay(x)   // for all x
 ```
 
-This holds for the broadened rule because the placeholder value `[REDACTED]` is
+This holds because the placeholder value `[REDACTED]` is
 itself a run of non-whitespace, non-quote characters, so a second pass matches
 `<keyword>=[REDACTED]` and re-emits the identical string. An idempotency test
 mixes several secret shapes in one body and asserts one pass equals two.
 
 ### Bounded over-redaction
 
-The broadening admits a small, accepted trade-off: a benign word placed
+A benign word placed
 immediately after a secret keyword is over-redacted (only that one adjacent
 token, never the rest of the line):
 
@@ -652,9 +478,10 @@ keeps it from touching ordinary prose that has no secret keyword.
 
 ---
 
-- **Single source of truth.** After F1 exactly one host/port parser exists in
-  the workspace. A reappearing second parser is a security regression
-  (validator divergence = confinement bypass).
+## Security invariants
+
+- **Shared validation.** The CLI and runtime use the same host and port parser
+  so they agree on which endpoints are local.
 - **No DNS in validators.** Endpoint validation is purely lexical/numeric; only
   the literal `localhost` label is accepted. This prevents DNS-rebinding TOCTOU.
 - **Strict IPv6.** `::`, `[::]`, and embedded-IPv4 forms are rejected; only
@@ -704,14 +531,11 @@ keeps it from touching ordinary prose that has no secret keyword.
 | --- | --- | --- |
 | Endpoint rejected (non-loopback, bad port, DNS name, missing port) | `ChatError::RemoteEndpointRejected` | `2` |
 
-F1 preserves the existing taxonomy: every endpoint rejection continues to map to
-`RemoteEndpointRejected` / exit `2`. No new codes were introduced.
-
 ---
 
 ## Testing
 
-Validation gate for the hardening pass (all `signal`-feature-gated):
+Run the checks with the `signal` feature enabled.
 
 ```bash
 cargo fmt --all
@@ -751,16 +575,13 @@ Test coverage:
   endpoint): `create_group` issues a `sendMessageRequestResponse` accept for the
   newly created group id (asserted via the fake's `accepted_groups()`); a group
   is not returned until its message request has been accepted.
-- **F8 broadened redaction** (`amplihack-signal` `chat_it`, `outbound` module):
+- **F8 outbound redaction** (`amplihack-signal` `chat_it`, `outbound` module):
   short values (`token=x`, `password: abc`) and punctuation-heavy values
   (`api_key: a!b#c$d%e^f&g`, `secret = example!#%notreal`, quoted `password="example!%"`)
   are redacted and the raw value does not survive; `redact_for_relay` applied
   twice equals once for a body mixing several secret shapes (idempotency);
   keyword-free prose is returned verbatim; and over-redaction is bounded — the
-  ` required` tail in `password: is required` is preserved. The two pre-existing
-  outbound tests (`redact_for_relay_removes_bearer_secret`,
-  `redaction_happens_before_chunking_so_no_chunk_leaks_a_secret`) continue to
-  pass.
+  ` required` tail in `password: is required` is preserved.
 
 ---
 

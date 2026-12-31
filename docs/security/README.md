@@ -11,21 +11,17 @@ Ahoy! This be where ye learn to keep yer ship secure from digital pirates.
 - [Security Recommendations](../SECURITY_RECOMMENDATIONS.md) - START HERE for security basics
 - [Security Context Preservation](../SECURITY_CONTEXT_PRESERVATION.md) - Maintain security through sessions
 
-**New in PR #1925 (Issue #1922):**
+**Token handling and validation**
 
 - [Token Sanitization Guide](./TOKEN_SANITIZATION_GUIDE.md) - Prevent token exposure in logs
 - [Security API Reference](./SECURITY_API_REFERENCE.md) - Complete API documentation
 - [Security Testing Guide](./SECURITY_TESTING_GUIDE.md) - How to test security features
 
-**New in Issue #882 (P2 hardening):**
+**Process isolation and file access**
 
 - [Azlin stderr Redaction](./AZLIN_STDERR_REDACTION.md) - Redact subscription IDs / SAS URLs from Azure CLI stderr during VM cleanup
 
-**New in Issue #997 (P1 hardening):**
-
 - [Executor Secret Transport & Command Validation](./EXECUTOR_SECRET_AND_COMMAND_HARDENING.md) - Keep the API key off argv/disk (stdin transport) and allowlist-validate the executor command before spawn
-
-**New in Issue #1123 (S2 hardening):**
 
 - [Atomic `settings.json` Reads — TOCTOU Hardening](./SETTINGS_ATOMIC_READ_TOCTOU.md) - Collapse each `exists()` probe + read into a single atomic read so presence and content can never disagree (behavior-preserving)
 
@@ -33,7 +29,7 @@ Ahoy! This be where ye learn to keep yer ship secure from digital pirates.
 
 ## Security Features Overview
 
-### Token Sanitization (NEW)
+### Token Sanitization
 
 Automatically detect and redact sensitive tokens from logs, errors, and debug output.
 
@@ -61,7 +57,7 @@ safe_msg = sanitizer.sanitize("Token: gho_abc123xyz")
 - [Token Sanitization Guide](./TOKEN_SANITIZATION_GUIDE.md) - Usage examples and patterns
 - [Security API Reference](./SECURITY_API_REFERENCE.md) - Complete API documentation
 
-### Model Validation (NEW)
+### Model Validation
 
 Unified model validation preventing routing conflicts and injection attacks.
 
@@ -73,7 +69,7 @@ Unified model validation preventing routing conflicts and injection attacks.
 - Length limits (200 chars max)
 - ASCII-only enforcement
 
-### Lock Session ID Sanitization (NEW in PR #4143)
+### Lock Session ID Sanitization
 
 Prevent path-traversal and metadata-injection attacks via unsanitized
 `AMPLIHACK_SESSION_ID` values used in lock-file paths and metadata.
@@ -84,7 +80,7 @@ Prevent path-traversal and metadata-injection attacks via unsanitized
 
 ---
 
-### Input Validation (NEW)
+### Input Validation
 
 Security-focused input validation for all external data.
 
@@ -96,7 +92,7 @@ Security-focused input validation for all external data.
 - Path traversal checks
 - Newline/null byte detection
 
-### Secure File Permissions (NEW)
+### Secure File Permissions
 
 Automatic secure permissions for sensitive files.
 
@@ -217,5 +213,3 @@ Found a security vulnerability? Report it:
 ---
 
 **Security First**: Always prioritize security over convenience. When in doubt, check [Security Recommendations](../SECURITY_RECOMMENDATIONS.md) first.
-
-**New Features**: PR #1925 (Issue #1922) added comprehensive token sanitization, model validation, input validation, and secure file permissions. See documentation links above for complete details.

@@ -4,8 +4,8 @@
 > `default-workflow` provider behavior is specified by the
 > [provider-neutral workflow API](../reference/workflow-provider-contract.md).
 > Recipes should call `amplihack workflow ... --format json` helpers, not this
-> bridge directly. Azure Repos pull-request publication is manual in the
-> provider-neutral workflow contract.
+> bridge directly. `default-workflow` finds or creates Azure Repos pull
+> requests with `az repos pr list` and `az repos pr create`.
 
 Legacy automatic platform detection and unified interface fer selected GitHub
 and Azure DevOps operations.
@@ -28,8 +28,7 @@ issue = bridge.create_issue(
     body="Implement JWT authentication"
 )
 
-# Create a draft pull request through the legacy bridge only.
-# default-workflow does not automate Azure Repos PR creation.
+# Create a draft through the legacy bridge.
 pr = bridge.create_draft_pr(
     title="feat: Add JWT auth",
     body="Implementation of authentication system",
@@ -40,13 +39,8 @@ pr = bridge.create_draft_pr(
 
 ## What Problem Does This Solve?
 
-Before the platform bridge, the legacy `DEFAULT_WORKFLOW.md` hardcoded GitHub-specific commands (`gh issue create`, `gh pr create`) throughout all 22 steps. This meant:
-
-- Azure DevOps users couldn't use the workflow without manual workarounds
-- Every workflow step required platform-specific instructions
-- Switching between GitHub and Azure DevOps projects required different workflows
-
-The legacy platform bridge solved this by:
+The bridge selects commands for the repository's provider so callers can use
+one interface across GitHub and Azure DevOps projects.
 
 - **Automatic Detection**: Examines `git remote` URLs to determine platform
 - **Unified Interface**: Single API that works fer both GitHub and Azure DevOps
@@ -62,7 +56,7 @@ Provider-neutral workflow helpers supersede this direct bridge for
 | Operation       | GitHub Command         | Azure DevOps Command                 | Workflow Step |
 | --------------- | ---------------------- | ------------------------------------ | ------------- |
 | Create Issue    | `gh issue create`      | `az boards work-item create`         | Step 3        |
-| Create Draft PR | `gh pr create --draft` | Legacy bridge only; not part of provider-neutral `default-workflow` | GitHub adapter only for automated workflow publication; AzDO manual action |
+| Create PR       | `gh pr create --draft` | `az repos pr create` | `default-workflow` requests a draft only on GitHub. |
 | Mark PR Ready   | `gh pr ready`          | Legacy bridge only                   | GitHub adapter only for automated workflow paths |
 | Add PR Comment  | `gh pr comment`        | Legacy bridge only                   | GitHub adapter only for automated workflow paths |
 | Check CI Status | `gh pr checks`         | Legacy bridge only                   | GitHub adapter only for automated workflow paths |

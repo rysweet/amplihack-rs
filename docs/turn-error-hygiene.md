@@ -7,12 +7,11 @@ the surfaced message. By default the error carries only the exit status and a
 short, size-bounded tail of the combined output. The full output is still
 available to operators who opt into debug-level logging.
 
-This closes the information-disclosure and log-hygiene concern in issue #1092:
-raw child output can contain secrets, tokens echoed by tools, absolute paths,
+Raw child output can contain secrets, tokens echoed by tools, absolute paths,
 or many megabytes of log text, and this error string is both written to logs
 and relayed onward through the Signal chat layer.
 
-As a defense-in-depth measure (issue #1108), the failure path also routes the
+The failure path also routes the
 combined output through an **optional, injected redactor** before it is used for
 either the debug log or the bounded tail. When a redactor is configured, secrets
 matching its patterns are masked in **both** sinks — the `tracing::debug!`
@@ -108,7 +107,7 @@ Behavioral details:
 
 The failure path can route the combined child output through a caller-supplied
 redactor before that output reaches **either** log sink. This is a
-defense-in-depth seam (issue #1108): even if a tool echoes a secret into the
+defense-in-depth seam: even if a tool echoes a secret into the
 last few kilobytes of a failing turn, a configured redactor masks it in both the
 surfaced error tail and the debug `output` field.
 
@@ -432,8 +431,7 @@ With no `with_redactor` call the failure path is unchanged (identity no-op).
   a property of the relay wiring, not of the lean crate.
 - **Residual risk.** The relay redactor covers known secret shapes (GitHub, AWS,
   Google, Slack, bearer/JWT, `name=value` assignments, URL userinfo, Signal
-  device links). Non-matching secret formats are not masked; that residual risk
-  is unchanged by this feature and is tracked separately from #1108.
+  device links). Secret formats outside those patterns remain visible.
 
 ---
 

@@ -986,11 +986,21 @@ The rotator moves `~/.claude` only to a login that has room now. A login is a
 
 On each cycle the rotator compares the live account with the targets:
 
-1. **The live login has no room.** A window is at 100%, or a limit on the
-   login was handed to the current cycle. It swaps to the best target with session room: its
-   session below `--session-at` by at least `--margin`. It never moves to a
-   login at 99% of its session, for example. Beyond that, `--margin` does
-   not apply. The reason is `threshold`, or `plan-room` when the target's
+1. **The live login has no room.** A limit event this cycle, a session or
+   all-models week at 100%, a full week for a model named by `--models`,
+   or evidence of no room after a failed read can leave a live plan login
+   with no room. The target needs no `--margin` advantage in room over
+   that login. Its session must still be below `--session-at` by at least
+   `--margin`.
+
+   A one-shot `rotate` takes the best target. When a limit event, a full
+   session or all-models week, or evidence after a failed read shows the
+   live login cannot run, `watch` takes the first qualifying plan login
+   it confirms in target order. A full week for one model alone does not
+   end the walk early. A working credit login or the named credit fallback
+   can still run with a full plan window.
+
+   The reason is `threshold`, or `plan-room` when the target's
    week is at or above `--week-at`. When this cycle received a limit event for the
    outgoing login, the swap line shows `reason=limit-event` and ends with the
    kind of limit. Otherwise the usual swap reason applies. An unconfirmed move
@@ -1684,10 +1694,16 @@ have reset, starting with the earliest future all-models week end rounded
 to the nearest hour. Missing and elapsed ends come last in this group.
 Lower weekly use breaks ties, then name. The watch then reads candidates
 whose readings still show room in target order, including weekly renewal.
-It can stop at the first confirmed candidate unless a swap is due.
-That can mean just two reads when the first candidate has room. The watch
-normally skips logins whose last reading shows a full session or a spent
-week until the recorded reset, but rechecks the oldest such reading.
+With no swap due, the watch can stop at the first confirmed candidate.
+When a swap is due and the live login can still run, the watch compares
+all the plan logins it can read. When a limit event, a full session or
+all-models week, or evidence after a failed read shows the live login
+cannot run, the watch stops at the first confirmed plan login with enough
+room. That can mean just two reads, including the live login.
+The `wake: swap due` line reports the plan reads and why the walk stopped.
+The watch normally skips logins whose last reading shows a full session or
+a spent week until the recorded reset, but rechecks the oldest such reading
+unless the live login has a limit event.
 When none has room, for example in a rotator that has just started, a cycle can
 still read every login its last readings do not rule out. A login whose read
 answers HTTP 429 is passed over for the next one. See
@@ -2468,11 +2484,9 @@ room, a proved pane and a pane showing the menu receives one
 other; a session with no room, no proved pane, or a pane showing anything
 else receives none.
 
-The exit `2` wake does not reliably clear the `What do you want to do?` menu
-in a standing session, which is why the keys path exists. A route that needs no
-terminal input depends on Claude Code, and the
-[upstream request](../investigations/2695-claude-code-upstream-request.md)
-describes it.
+An exit `2` wake can leave the usage-limit menu open. The hook sends keys
+to dismiss it in a managed terminal. Resuming without terminal input would
+require Claude Code to recheck the login and continue the same conversation.
 
 ### Verify a wake
 

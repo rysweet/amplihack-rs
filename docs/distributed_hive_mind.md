@@ -45,7 +45,7 @@ graph TB
     style EH fill:#9cf,stroke:#333
 ```
 
-### Shard Transport: Event Hubs (as of 2026-03-13)
+### Shard Transport: Event Hubs
 
 Cross-shard queries travel over **Azure Event Hubs** via `EventHubsShardTransport` (replacing the former Service Bus shard topic). Key design points:
 
@@ -74,7 +74,7 @@ Agent-32 (app-6, cg-app-6) → reads partition 0 (32 % 32 = 0, different CG from
 
 ### Pure DHT sharding (no broadcast replication)
 
-`promote_fact()` routes each fact to exactly the primary shard owner(s) determined by the DHT ring. The `SHARD_STORE` broadcast-to-all-agents loop (introduced in commit `e2da57e9`) was reverted — every agent holds only `O(F/N)` facts, not a full copy. Cross-shard retrieval is handled by the agentic search path described above.
+`promote_fact()` uses the DHT ring to route each fact to its primary shard owners. Each agent stores `O(F/N)` facts. The agentic search path described above retrieves facts across shards.
 
 ## Query Flow
 
@@ -226,69 +226,17 @@ Kuzu defaults to ~80% of system RAM per database and 8TB mmap address space. Wit
 RuntimeError: Buffer manager exception: Mmap for size 8796093022208 failed.
 ```
 
-The fix: `CognitiveAdapter` monkey-patches `kuzu.Database.__init__` to bound each DB to 256MB buffer pool and 1GB max size. The proper fix (in `amplihack-memory-lib` PR #11, merged) adds `buffer_pool_size` and `max_db_size` parameters to `CognitiveMemory.__init__`.
+Set `buffer_pool_size` and `max_db_size` on `CognitiveMemory` to bound memory per database. For example, use a 256 MB buffer pool and a 1 GB size limit.
 
 ## Performance
 
 | Metric             | InMemoryHiveGraph | DistributedHiveGraph |
 | ------------------ | ----------------- | -------------------- |
-| 100-agent creation | OOM crash         | 12.3s, 4.8GB RSS     |
 | Memory per agent   | O(F) all facts    | O(F/N) shard only    |
 | Query fan-out      | O(N) all agents   | O(K) relevant agents |
 | Gossip convergence | N/A               | O(log N) rounds      |
 
-## Eval Results
-
-### Latest: 100 agents × 5000 turns — 99.29% (2026-03-13)
-
-| Config                 | Score      | Notes                                         |
-| ---------------------- | ---------- | --------------------------------------------- |
-| 100 agents, 5000 turns | **99.29%** | 50 turns/agent, 83 min learning, 20 questions |
-| 100 agents, 1000 turns | **99.29%** | 10 turns/agent, same score                    |
-| 5 agents, 100 turns    | 96.92%     | Pre-scaling baseline                          |
-
-**Category breakdown (100 agents, 5000 turns):**
-
-| Category                      | Score  |
-| ----------------------------- | ------ |
-| needle_in_haystack (4q)       | 100%   |
-| numerical_precision (3q)      | 100%   |
-| temporal_evolution (3q)       | 100%   |
-| cross_reference (2q)          | 100%   |
-| infrastructure_knowledge (1q) | 100%   |
-| meta_memory (1q)              | 100%   |
-| security_log_analysis (1q)    | 100%   |
-| incident_tracking (1q)        | 97.50% |
-| distractor_resistance (2q)    | 97.50% |
-| source_attribution (2q)       | 96.67% |
-
-### Historical progression
-
-| Milestone                  | Score      | Key Fix                                              |
-| -------------------------- | ---------- | ---------------------------------------------------- |
-| Initial deployment         | 0%         | Broken event delivery                                |
-| CBS auth + stale events    | 39% → 42%  | EventHubsShardTransport replaces Service Bus         |
-| CognitiveAdapter retrieval | 71.54%     | Cross-shard queries use full n-gram + reranking      |
-| Answer timeout             | 96.92%     | 120s → 240s timeout for 5-agent eval                 |
-| 100-agent scaling          | 18.42%     | Consumer group partition competition                 |
-| **Partition routing fix**  | **99.29%** | Explicit partition_id = agent_index % num_partitions |
-
-### Previous federated results (superseded)
-
-| Condition                   | Model      | Score | Notes                          |
-| --------------------------- | ---------- | ----- | ------------------------------ |
-| Single agent                | Sonnet 4.5 | 94.1% | Baseline, 5000 turns, 21.7h    |
-| Federated smoke (10 agents) | Sonnet 4.5 | 65.7% | Old routing, low variance      |
-| Federated full (100 agents) | Sonnet 4.5 | 45.8% | Old routing, degraded at scale |
-
-### Known Issues (resolved)
-
-1. ~~**Empty root hive**~~: Fixed — DHT routing with full fan-out in distributed mode.
-2. ~~**Swallowed errors**~~: Fixed — proper error propagation.
-3. ~~**Routing precision degradation**~~: Fixed — explicit partition_id routing (99.29% at 100 agents).
-4. ~~**High variance**~~: Fixed — deterministic partition routing eliminates randomness.
-
-### Fixes applied (2026-03-13, PR #2876)
+## Routing and scaling
 
 - **Explicit partition_id routing**: Each agent reads from `partition_id = agent_index % num_partitions` and publishes to target's partition. Eliminates consumer group load-balancer competition.
 - **Full fan-out in distributed mode**: DHT router fans out to ALL agents when local shards are empty (content distributed round-robin, not by DHT hash).
@@ -296,13 +244,6 @@ The fix: `CognitiveAdapter` monkey-patches `kuzu.Database.__init__` to bound eac
 - **Tiered container resources**: ≤5/app: 0.75 CPU / 1.5Gi; ≤8: 0.5 CPU / 1Gi; >8: 0.25 CPU / 0.5Gi.
 - **CognitiveAdapter cross-shard retrieval**: `handle_shard_query()` uses full n-gram + semantic search.
 - **EventHubsShardTransport**: persistent producer, inline SHARD_RESPONSE handling, no Service Bus dependency.
-
-## Related
-
-- PR #2876: Full distributed hive implementation with 100-agent scaling (amplihack, 2026-03-13)
-- PR #34: Distributed eval framework (amplihack-agent-eval)
-- Issue #3034: Tracking issue — resolved at 99.29%
-- Issue #2866: Original 5000-turn eval spec
 
 ---
 
@@ -432,11 +373,11 @@ For cloud-scale deployments (100+ agents), use the `deploy/azure_hive/` scripts.
 
 | Resource                                                                                     | Purpose                                                                       |
 | -------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
-| Azure Container Registry (`hivacrhivemind.azurecr.io`)                                       | Stores the amplihack agent Docker image                                       |
+| Azure Container Registry                                       | Stores the amplihack agent Docker image                                       |
 | **Event Hubs Namespace** + Event Hub `hive-shards-{hiveName}` + consumer groups `cg-agent-N` | **Shard transport** — SHARD_QUERY / SHARD_RESPONSE routing                    |
-| Service Bus Namespace (`hive-sb-dj2qo2w7vu5zi`) + Topic `hive-graph` + N subscriptions       | Gossip / `NetworkGraphStore` event transport (retained)                       |
-| Azure Storage Account (`hivesadj2qo2w7vu5zi`) + File Share                                   | Provisioned for persistence; **not mounted for Kuzu** (POSIX lock limitation) |
-| Container Apps Environment                                                                   | Managed container runtime (westus2, hive-mind-rg)                             |
+| Service Bus Namespace + Topic `hive-graph` + N subscriptions       | Gossip / `NetworkGraphStore` event transport (retained)                       |
+| Azure Storage Account + File Share                                   | Provisioned for persistence; **not mounted for Kuzu** (POSIX lock limitation) |
+| Container Apps Environment                                                                   | Managed container runtime                             |
 | N Container Apps (`amplihive-app-0`…`amplihive-app-N`)                                       | Each app hosts up to 5 agent containers                                       |
 
 **Deploy a 20-agent hive to Azure:**
@@ -453,9 +394,9 @@ bash deploy/azure_hive/deploy.sh
 
 This will:
 
-1. Create resource group `hive-mind-rg` in `westus2`
-2. Build and push the Docker image to ACR (`hivacrhivemind.azurecr.io`)
-3. Deploy Bicep template: Service Bus namespace `hive-sb-dj2qo2w7vu5zi`, Storage account `hivesadj2qo2w7vu5zi`, Container Apps Environment
+1. Create the resource group in the selected region.
+2. Build and push the Docker image to ACR.
+3. Deploy the Service Bus namespace, storage account and Container Apps environment.
 4. Launch 4 Container Apps (`amplihive-app-0` through `amplihive-app-3`) with 5 agents each (20 total)
 
 > **Note:** Containers now use **ephemeral volumes** (`EmptyDir`) at `/data` so Kuzu can acquire POSIX advisory file locks. Azure Files (SMB) does not support POSIX file locks. Agents use the `cognitive` (Kuzu) backend identically in containers and local development.
@@ -500,7 +441,7 @@ FROM python:3.11-slim
 CMD ["python3", "/app/agent_entrypoint.py"]
 ```
 
-**Scaling to 100 agents (production deployment):**
+**Scaling to 100 agents**
 
 ```bash
 export HIVE_AGENT_COUNT=100
@@ -509,18 +450,6 @@ bash deploy/azure_hive/deploy.sh
 ```
 
 Bicep automatically calculates `appCount = ceil(agentCount / agentsPerApp)` and creates the corresponding Container Apps with correct agent indices (`agent-0` through `agent-99`).
-
-**Actual Azure deployment (westus2, hive-mind-rg):**
-
-| Resource              | Name                                                                     |
-| --------------------- | ------------------------------------------------------------------------ |
-| Container Apps        | `amplihive-app-0` … `amplihive-app-19` (20 total)                        |
-| Agents                | `agent-0` … `agent-99` (100 total, 5 per app)                            |
-| ACR                   | `hivacrhivemind.azurecr.io`                                              |
-| Service Bus namespace | `hive-sb-dj2qo2w7vu5zi`                                                  |
-| Service Bus topic     | `hive-graph` (100 subscriptions, one per agent)                          |
-| Volume type           | Ephemeral (`EmptyDir`) — POSIX lock compatible, Kuzu works in containers |
-| Memory backend        | `cognitive` (Kuzu) — identical to local development                      |
 
 ---
 
@@ -562,7 +491,7 @@ Check logs:
 ```bash
 az containerapp logs show \
   --name prod-hive-app-0 \
-  --resource-group hive-mind-rg \
+  --resource-group example-rg \
   --follow
 ```
 
@@ -606,8 +535,8 @@ The `eval-query-agent` subscription must exist on the `hive-graph` topic:
 
 ```bash
 az servicebus topic subscription create \
-  --resource-group hive-mind-rg \
-  --namespace-name hive-sb-dj2qo2w7vu5zi \
+  --resource-group example-rg \
+  --namespace-name example-hive-bus \
   --topic-name hive-graph \
   --name eval-query-agent \
   --max-delivery-count 1 \
@@ -657,17 +586,6 @@ hit = _score_response(results, ["F", "ma"])
 print(f"Hit: {hit}, Results: {len(results)}")
 client.close()
 ```
-
-### Live Hive Resources
-
-| Resource            | Name                                   |
-| ------------------- | -------------------------------------- |
-| Resource group      | `hive-mind-rg`                         |
-| Service Bus         | `hive-sb-dj2qo2w7vu5zi`                |
-| Topic               | `hive-graph`                           |
-| Eval subscription   | `eval-query-agent`                     |
-| Agent subscriptions | `agent-0` … `agent-19`                 |
-| Container Apps      | `amplihive-app-0` … `amplihive-app-19` |
 
 See also: `amplihack-agent-eval/docs/azure-hive-qa-eval.md` for the full
 tutorial including troubleshooting and custom dataset instructions.

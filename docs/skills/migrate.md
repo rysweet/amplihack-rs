@@ -72,7 +72,7 @@ session is already running on. It checks the name first (no network), then
 compares `/etc/machine-id` with the destination before bootstrap, which catches
 an alias or address that routes back to the same machine under a different
 name. Migrating to self would extract session-state over the live session's own
-`events.jsonl` and `workspace.yaml` while they are open (issue #1167).
+`events.jsonl` and `workspace.yaml` while they are open.
 
 Not migrated by default:
 
@@ -80,7 +80,7 @@ Not migrated by default:
   `--include-simard` to carry it. It was previously bundled unconditionally,
   which inflated a ~79 MB session move to a 10.6 GB transfer and would have
   overwritten a live 2.0 GB store on the destination, since the archive is
-  applied with `tar -xpf -C /` and there is no merge step (issue #1166). With
+  applied with `tar -xpf -C /` and there is no merge step. With
   `--include-simard`, the heavy `self-deploy-target/`, `self-deploy-src/`,
   `bin/`, `backups/` and `*.corrupt-*` subdirectories are still excluded, and
   the migration refuses to run if the destination already has a populated

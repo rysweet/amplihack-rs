@@ -89,7 +89,6 @@ nav:
       - Capacity Governor: reference/capacity-governor.md
       - Sessions Command Reference: reference/sessions-command.md
       - Agent Command Reference: reference/agent-command.md
-      - ccswitch Review: reviews/ccswitch-review.md
   - Core Concepts:
       - Philosophy: claude/context/PHILOSOPHY.md
       - Project Overview: claude/context/PROJECT.md
@@ -271,11 +270,11 @@ nav:
       - Discoveries: claude/context/DISCOVERIES.md
       - Security: SECURITY_RECOMMENDATIONS.md
       - XPIA Configuration: reference/xpia-configuration.md
-      - Testing: testing/TEST_PLAN.md
+      - Turn Driver Tests: testing/TURN_DRIVER_CHARACTERIZATION_TESTS.md
       - Migration Contract Tests: testing/MIGRATION_CONTRACT_TESTS.md
       - Subprocess Env Isolation Tests: testing/SUBPROCESS_ENV_ISOLATION_TESTS.md
       - Troubleshooting: troubleshooting/README.md
-      - Code Review: CODE_REVIEW.md
+      - Code Review: reference/code-review.md
       - Rust Code Quality: reference/rust-code-quality.md
       - CLI Reference: reference/cli.md
       - install Command: reference/install-command.md

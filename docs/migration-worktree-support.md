@@ -157,17 +157,11 @@ git worktree list | awk '{print $1}' | while read worktree; do
 done
 ```
 
-## Breaking Changes
+## Behavior across worktrees
 
-### None
-
-This release has **no breaking changes**. All existing functionality works identically.
-
-### Behavior Changes
-
-1. **Counter persists across worktrees** (previously reset)
-2. **.disabled file checked in 3 locations** (previously only CWD and root)
-3. **Hard maximum enforced** (new feature, prevents infinite loops)
+1. The counter persists across worktrees.
+2. Power steering checks three locations for `.disabled`.
+3. A hard maximum prevents infinite loops.
 
 ## Rollback Plan
 

@@ -1,9 +1,5 @@
 # Codex Ownership Ledger Migration
 
-> Implemented by PR #1540 (commit `4a5067e6`) in
-> `crates/amplihack-cli/src/commands/install/codex_plugin/`. This page
-> describes that change and lands together with it.
-
 Earlier Amplihack releases wrote `~/.amplihack/codex/ownership.json` with
 `schema_version: 1` and an *unframed* SHA-256 digest (64 hex characters) of the
 Codex plugin package at `~/.amplihack/codex/market/plugin`. Current releases

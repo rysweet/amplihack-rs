@@ -17,29 +17,18 @@ pull request to `main` with no path filter:
 - `Build x86_64-apple-darwin`
 - `Build aarch64-apple-darwin`
 
-Ryan, 9 Nov 2026: "our repos need to require that CI is passing before a merge
-is allowed."
-
 ## Strict is off
 
-The "require branches to be up to date before merging" setting is off. It was
-turned off on 9 Nov 2026 on Ryan's word, through bb:0. A pull request does not
-need to be up to date with `main` before it merges. Merge `main` into a pull
-request only to resolve a real conflict.
-
-Two older pages were written when strict was on:
-[Merge Flow Reference](../reference/merge-flow.md) and
-[Branch Protection Guard Reference](../reference/branch-protection-guard.md).
-Both now carry a note pointing here; where they disagree with this page, this
-page wins. The required-checks section of the
+A pull request can merge once required checks pass. Merge `main` into the
+branch only to resolve a conflict. The strict policy described in the
+[Branch Protection Guard Reference](../reference/branch-protection-guard.md)
+does not apply. The required-checks section of the
 [CI Pipeline Reference](../reference/ci-pipeline.md#required-checks-and-merge-governance)
 lists the same 7 checks.
 
-The guard workflow, `.github/workflows/branch-protection-guard.yml`, still
-fails when strict is off once `BRANCH_PROTECTION_READ_TOKEN` is set. Today
-that token is absent, so the guard skips with a warning. Retiring or inverting
-the guard is tracked in
-[#2203](https://github.com/rysweet/amplihack-rs/issues/2203).
+The guard in `.github/workflows/branch-protection-guard.yml` expects strict
+updates. When `BRANCH_PROTECTION_READ_TOKEN` is set, it fails if strict is
+off. Without that token it skips the check with a warning.
 
 ## Checks that are not required
 

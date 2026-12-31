@@ -1,7 +1,7 @@
 # External Knowledge Integration
 
-> ℹ️ **Historical / legacy document.** This page documents an implementation that lived in the removed Python `src/amplihack/` package (deleted in #637). Paths below reference that former tree and generally have **no direct Rust equivalent**; they are retained for historical context.
-<!-- legacy-src-amplihack-refs:#877 -->
+> The Python examples use `src/amplihack/`, which is absent from the Rust
+> distribution. The paths describe the Python implementation.
 
 Complete implementation of external knowledge integration for the Neo4j memory system, allowing the framework to fetch, cache, and link external documentation sources to code and memories.
 
@@ -560,17 +560,6 @@ CREATE INDEX external_doc_trust FOR (ed:ExternalDoc) ON (ed.trust_score)
 3. **Use trust thresholds**: Filter low-quality sources
 4. **Regular cleanup**: Remove expired docs periodically
 5. **Version specificity**: Query exact versions when possible
-
-## Future Enhancements
-
-Potential additions:
-
-- Semantic search using embeddings
-- Automatic relationship discovery
-- Documentation quality metrics
-- Multi-language support
-- Content summarization
-- Change detection and notifications
 
 ## Troubleshooting
 

@@ -100,11 +100,8 @@ PYTHONPATH=/path/to/amplihack-agent-eval/src:/path/to/amplihack/src
 
 That prevents Python from silently importing an unrelated installed `amplihack_eval` package.
 
-## Current Validation Snapshot
-
-The latest accepted Azure scores and the local reproduction commands are tracked in:
-
-- [Current validation results](../hive_mind/current-validation-results.md)
+For commands to reproduce a run against an existing hive, see the
+[distributed evaluation guide](../hive_mind/EVAL_OPERATOR_GUIDE.md).
 
 ## Related Docs
 

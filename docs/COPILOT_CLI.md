@@ -1,14 +1,12 @@
 # GitHub Copilot CLI Integration with amplihack
 
 **Version**: 1.1.0
-**Status**: Complete Integration (with Copilot CLI Transcript Support)
-**Last Updated**: 2026-03-07
 
 ## Overview
 
 This document describes the complete integration between GitHub Copilot CLI and the amplihack agentic coding framework. The integration provides Copilot users with access to amplihack's agents, skills, workflows, and MCP servers.
 
-**New in v1.1.0 (2026-03-07)**: Native Copilot CLI transcript support in Power-Steering checker. The checker now auto-detects and parses both Claude Code and GitHub Copilot CLI transcript formats (real `events.jsonl` format), enabling session completion validation across both platforms.
+Power-Steering detects Claude Code and Copilot CLI transcript formats, including Copilot’s `events.jsonl`, to validate session completion.
 
 ## Table of Contents
 
@@ -31,17 +29,6 @@ This document describes the complete integration between GitHub Copilot CLI and 
 Copilot CLI agents are **authored by the amplihack project** and stored in `~/.amplihack/.claude/agents/amplihack/`. When you run `amplihack copilot`, the framework symlinks these agents into `.github/agents/` so GitHub Copilot CLI can discover them. You don't need to write agents yourself — amplihack provides 30+ specialized agents (architect, builder, reviewer, tester, security, etc.) that Copilot can delegate to.
 
 ## Copilot CLI Transcript Support
-
-**New in v1.1.0 (2026-03-07)**: Power-Steering now natively supports GitHub Copilot CLI session transcripts.
-
-### What Changed
-
-The `power_steering_checker` package has been refactored from a monolithic 5,063-line file into 12 focused modules with automatic transcript format detection:
-
-- **Auto-Detection**: Automatically detects whether a transcript is from Claude Code or GitHub Copilot CLI
-- **Copilot CLI Format**: Parses real `events.jsonl` format used by GitHub Copilot CLI
-- **Backward Compatible**: All existing Claude Code transcripts continue to work
-- **Tested**: 48 new parser tests + 22 Copilot CLI end-to-end tests (verified against 5 real Copilot sessions)
 
 ### How It Works
 
@@ -66,9 +53,7 @@ Session Transcript → Transcript Parser → Power-Steering Checker
 
 ### Module Structure
 
-The refactored checker is organized into specialized modules:
-
-- `main_checker.py` — Orchestration + public API (1,217 lines, 76% reduction)
+- `main_checker.py` — Orchestration + public API
 - `transcript_parser.py` — Format detection + parsing (both Claude Code and Copilot CLI)
 - `session_detection.py` — Session type classification
 - `considerations.py` — Check configuration + evaluation
@@ -79,27 +64,9 @@ The refactored checker is organized into specialized modules:
 
 See power_steering_checker README for complete module documentation.
 
-### Testing
-
-All Copilot CLI transcript support is thoroughly tested:
-
-```bash
-# Run parser tests
-pytest .claude/tools/amplihack/hooks/power_steering_checker/tests/test_transcript_parser.py
-
-# Run Copilot CLI integration tests
-pytest .claude/tools/amplihack/hooks/tests/test_power_steering_copilot_cli.py
-
-# Total test coverage
-# - 121 existing tests (backward compatibility)
-# - 48 parser tests (format detection + parsing)
-# - 22 Copilot CLI e2e tests (real session validation)
-# = 191 tests passing
-```
-
 ### Benefits for Copilot CLI Users
 
-1. **Session Completion Validation**: Power-Steering now works in Copilot CLI sessions
+1. **Session Completion Validation**: Power-Steering works in Copilot CLI sessions
 2. **Quality Enforcement**: Same 21 considerations apply (TODOs, tests, CI, PR quality, etc.)
 3. **No Configuration**: Auto-detection means zero setup required
 4. **Cross-Platform**: Same checker logic works in both Claude Code and Copilot CLI

@@ -46,15 +46,12 @@ amplihack recipe run default-workflow \
 The final result includes provider, tracking item, change-request state, terminal
 state, and required next action.
 
-## 4. Validate manual Azure DevOps publication
+## 4. Check Azure Repos publication
 
-If publication returns `ManualRequired`, follow `next_action` to create the
-Azure Repos pull request. Report the manual step to the terminal-state helper:
-
-```bash
-amplihack workflow terminal-state \
-  --provider azure-devops --terminal-state MANUAL_REQUIRED --format json
-```
+For Azure DevOps, the workflow looks up an active pull request with
+`az repos pr list` and creates one with `az repos pr create` if needed.
+If the publish helper reports `BlockedManualProvider` because `az` is missing,
+install and authenticate it, then rerun publication.
 
 ## See also
 

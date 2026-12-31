@@ -64,15 +64,15 @@ Fleet commands work in two ways:
 ```bash
 amplihack fleet status
 amplihack fleet scout
-amplihack fleet advance --session deva:rustyclawd
+amplihack fleet advance --session vm-d:example-repo
 ```
 
 **From the Claude Code REPL (interactive session):**
 
 ```
 /fleet scout
-/fleet advance --session deva:rustyclawd
-/fleet watch dev cybergym
+/fleet advance --session vm-d:example-repo
+/fleet watch vm-d example-repo
 ```
 
 The `/fleet` slash command is available in any amplihack-powered Claude Code or
@@ -156,7 +156,7 @@ Shows every VM, its region, tmux sessions, and detected agent state. Fast, no LL
 ### Watch a Single Session
 
 ```bash
-amplihack fleet watch devo claude-session-1
+amplihack fleet watch vm-a claude-session-1
 ```
 
 Captures the last 30 lines of a specific tmux session on a specific VM. Like peeking over the agent's shoulder. Use `--lines 50` for more context.
@@ -172,7 +172,7 @@ Captures every session on every managed VM in one pass. Shows the last 3 lines o
 ### Observe with Pattern Classification
 
 ```bash
-amplihack fleet observe devo
+amplihack fleet observe vm-a
 ```
 
 Runs the pattern-based observer on all sessions of a specific VM. Shows the detected status, confidence level, and which pattern matched. More detailed than `status` because it actually reads the terminal output.
@@ -184,7 +184,7 @@ You do not need to start sessions through the fleet admiral. If you already have
 ### Adopt Sessions on a Single VM
 
 ```bash
-amplihack fleet adopt devo
+amplihack fleet adopt vm-a
 ```
 
 This connects to the VM, discovers all tmux sessions, and for each session:
@@ -198,7 +198,7 @@ This connects to the VM, discovers all tmux sessions, and for each session:
 The output shows what was discovered:
 
 ```
-Discovering sessions on devo...
+Discovering sessions on vm-a...
 Found 3 sessions:
   claude-session-1
     Repo: https://github.com/org/project
@@ -228,7 +228,7 @@ When starting the admiral, `--adopt` scans all managed VMs and brings existing s
 ### Adopt Specific Sessions
 
 ```bash
-amplihack fleet adopt devo --sessions claude-session-1 --sessions claude-session-2
+amplihack fleet adopt vm-a --sessions claude-session-1 --sessions claude-session-2
 ```
 
 Only adopt named sessions, leaving others alone.
@@ -252,8 +252,8 @@ For each session on each managed VM, the admiral:
 You can target specific VMs:
 
 ```bash
-amplihack fleet dry-run --vm devo
-amplihack fleet dry-run --vm devo --vm devi
+amplihack fleet dry-run --vm vm-a
+amplihack fleet dry-run --vm vm-a --vm vm-b
 ```
 
 And provide project priorities to guide decisions:
@@ -412,11 +412,11 @@ Objectives are stored in `~/.amplihack/fleet/projects.toml` and enriched during 
   [myapp]
     objective #42: Add authentication
     objective #43: Fix login flow
-    dev/auth-session [running] -> wait
-    dev/login-fix [idle] -> send_input
+    vm-d/auth-session [running] -> wait
+    vm-d/login-fix [idle] -> send_input
 
   [unassigned]
-    deva/qa [shell] -> restart
+    vm-c/qa [shell] -> restart
 ```
 
 The SSH gather phase also queries `gh issue list --label fleet-objective` on each VM to discover objectives from the remote repository, merging them with locally registered objectives.
@@ -425,7 +425,7 @@ The SSH gather phase also queries `gh issue list --label fleet-objective` on eac
 
 | Variable            | Purpose                                                         | Default                                                                                    |
 | ------------------- | --------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
-| `AZLIN_PATH`        | Path to the azlin binary                                        | Auto-detected via `which azlin`, falls back to `/home/azureuser/src/azlin/.venv/bin/azlin` |
+| `AZLIN_PATH` | Path to the azlin binary | First executable `azlin` on `PATH`, then `~/src/azlin/.venv/bin/azlin` if executable |
 | `ANTHROPIC_API_KEY` | API key for Claude (required for dry-run and admiral reasoning) | (none -- must be set)                                                                      |
 
 ## Running in tmux
@@ -456,8 +456,8 @@ tmux attach -t fleet-admiral
 If your VMs need authentication tokens (GitHub CLI, Azure CLI, Claude API key):
 
 ```bash
-amplihack fleet auth devo
-amplihack fleet auth devo --services github azure claude
+amplihack fleet auth vm-a
+amplihack fleet auth vm-a --services github azure claude
 ```
 
 This copies credential files to the target VM and verifies they work.
@@ -481,7 +481,7 @@ Or just describe what you want — Claude will pick the right command:
 ```
 "What are my agents doing?"        → fleet scout
 "Send next steps to all sessions"  → fleet advance
-"Advance the stuck session on dev" → fleet advance --session dev:stuck-session
+"Advance the stuck session on vm-d" → fleet advance --session vm-d:stuck-session
 ```
 
 ### Fleet Scout (Dry-Run Scan)
@@ -495,10 +495,10 @@ Or just describe what you want — Claude will pick the right command:
 ```
   VM           Session                Status     Action           Conf
   --------------------------------------------------------------------
-  dev          [>] cybergym-intg      running    wait             100%
-  dev          [.] parallel-deploy-wk idle       send_input        90%
-  deva         [X] qa                 shell      send_input        90%
-  devy         [~] agent-kgpacks      thinking   wait             100%
+  vm-d          [>] example-repo       running    wait             100%
+  vm-d          [.] parallel-deploy-wk idle       send_input        90%
+  vm-c         [X] qa                 shell      send_input        90%
+  vm-e         [~] agent-kgpacks      thinking   wait             100%
 ```
 
 Status icons: `[~]` thinking, `[>]` running, `[.]` idle, `[X]` shell (dead agent), `[Z]` suspended, `[!]` error, `[+]` completed, `[?]` waiting input.
@@ -506,11 +506,11 @@ Status icons: `[~]` thinking, `[>]` running, `[.]` idle, `[X]` shell (dead agent
 **2. Session Summaries** — admiral reasoning + proposed input:
 
 ```
-  dev/parallel-deploy-wk:
+  vm-d/parallel-deploy-wk:
     Deployment succeeded. Agent needs to create a PR with results.
     >> "Great! The deployment completed successfully in ~21 minutes."
 
-  deva/qa:
+  vm-c/qa:
     Claude crashed with malformed args. Need to relaunch.
     >> "claude --dangerously-skip-permissions --model opus[1m]"
 ```
@@ -521,12 +521,12 @@ Status icons: `[~]` thinking, `[>]` running, `[.]` idle, `[X]` shell (dead agent
   # Act on all sessions at once:
   fleet advance
 
-  # Advance dev/parallel-deploy-wk only:
-  fleet advance --session dev:parallel-deploy-wk
+  # Advance vm-d/parallel-deploy-wk only:
+  fleet advance --session vm-d:parallel-deploy-wk
   #   >> "Great! The deployment completed successfully..."
 
-  # deva/qa is dead — inspect:
-  fleet watch deva qa
+  # vm-c/qa is dead — inspect:
+  fleet watch vm-c qa
 ```
 
 ### Fleet Advance (Live Execution)
@@ -536,7 +536,7 @@ Status icons: `[~]` thinking, `[>]` running, `[.]` idle, `[X]` shell (dead agent
 ```
 /fleet advance                                        # All sessions (confirms each action by default)
 /fleet advance --force                                # Skip confirmation, auto-execute all
-/fleet advance --session dev:parallel-deploy-wk  # Single session only
+/fleet advance --session vm-d:parallel-deploy-wk  # Single session only
 ```
 
 What happens for each action type:
@@ -561,16 +561,16 @@ Both scout and advance support `--vm` and `--session` filters:
 
 ```
 # Scout one VM (faster — only one Bastion tunnel):
-/fleet scout --vm dev --skip-adopt
+/fleet scout --vm vm-d --skip-adopt
 
 # Scout one session (fastest — ~2 min):
-/fleet scout --session dev:cybergym-intg --skip-adopt
+/fleet scout --session vm-d:example-repo --skip-adopt
 
 # Advance one session:
-/fleet advance --session dev:cybergym-intg
+/fleet advance --session vm-d:example-repo
 
 # Advance one session with confirmation:
-/fleet advance --session deva:qa --confirm
+/fleet advance --session vm-c:qa --confirm
 ```
 
 ### Typical Workflow
@@ -586,7 +586,7 @@ Both scout and advance support `--vm` and `--session` filters:
 3. **Advance specific sessions** you agree with:
 
    ```
-   /fleet advance --session dev:parallel-deploy-wk
+   /fleet advance --session vm-d:parallel-deploy-wk
    ```
 
 4. **Or advance all** if the admiral's proposals look good (auto-confirms each):
@@ -597,7 +597,7 @@ Both scout and advance support `--vm` and `--session` filters:
 
 5. **Check on individual sessions** that need attention:
    ```
-   /fleet watch deva qa
+   /fleet watch vm-c qa
    ```
 
 ### Incremental Scout

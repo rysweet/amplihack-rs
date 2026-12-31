@@ -1,22 +1,11 @@
 # `amplihack copilot` — Subprocess-Safe Defaults
 
-**Issue:** [#621](https://github.com/rysweet/amplihack-rs/issues/621)
-**Status:** Shipped
-**Scope:** `crates/amplihack-cli` — `Copilot` subcommand only (Codex / Amplifier subcommands unchanged)
+**Scope:** `crates/amplihack-cli` — `Copilot` subcommand only
 
 ## Overview
 
-`amplihack copilot` automatically detects when it is running as a delegated
-subprocess (no controlling TTY, or invoked by another agent) and adjusts its
-default behavior so that headless callers — engineer subprocesses, recipe-runner
-agents, CI shell scripts — can write files, commit, and open pull requests
-without permission-denied failures.
-
-This eliminates the previously-required workaround in caller repositories of
-appending `--allow-all-tools --allow-all-paths` to every Copilot CLI invocation
-manually (see [Simard PR #1720](https://github.com/rysweet/Simard/pull/1720)).
-All callers — including future agents and human shell invocations from CI —
-now get correct sandbox behavior automatically.
+`amplihack copilot` detects headless invocations and sets permission and
+reflection defaults so unattended callers can work without answering prompts.
 
 ## What "Subprocess-Safe Context" Means
 
@@ -29,25 +18,20 @@ following are true:
 | Non-interactive marker | `AMPLIHACK_NONINTERACTIVE=1` is set |
 | Headless I/O | Any of `stdin` / `stdout` / `stderr` is **not** a TTY |
 
-`AMPLIHACK_AGENT_BINARY` is **not** a signal ([#1525](https://github.com/rysweet/amplihack-rs/issues/1525)).
-It names which agent CLI to run and says nothing about whether anyone is at the
-terminal. Until #1525, any non-empty value also turned subprocess-safe on. A user
-who exported it to choose a CLI then had every interactive `amplihack copilot`
-launched without reflection, launcher staging or the power-steering prompt.
-Delegated runs still get subprocess-safe: `amplihack recipe run` sets
-`AMPLIHACK_NONINTERACTIVE=1` for the runner, and every step runs with piped stdio.
+`AMPLIHACK_AGENT_BINARY` selects a CLI. It says nothing about whether someone
+is at the terminal and does **not** enable subprocess-safe mode.
+`amplihack recipe run` sets `AMPLIHACK_NONINTERACTIVE=1` for the runner.
+Each step runs with piped stdio.
 
 Detection happens once at dispatch time. The resolved value is propagated to
 all downstream code (including the docker launcher) so behavior is consistent
 end-to-end.
 
-> **Distinct from `is_noninteractive()`:** Subprocess-safe detection examines
-> all three standard streams (plus the explicit flag), while the older
-> `is_noninteractive()` helper only examined `stdin`. Callers of
-> `is_noninteractive()` keep their existing semantics; subprocess-safe is a
-> separate, stricter signal scoped to the Copilot subcommand.
+> Both checks honor `AMPLIHACK_NONINTERACTIVE=1`. For TTY detection,
+> `is_noninteractive()` examines only `stdin`. Copilot checks all three
+> streams and also accepts `--subprocess-safe`.
 
-## Behavior Changes
+## Behavior
 
 When subprocess-safe context is active, `amplihack copilot` automatically:
 
@@ -59,7 +43,7 @@ When subprocess-safe context is active, `amplihack copilot` automatically:
 
 When subprocess-safe context is **not** active (interactive TTY, no flag,
 no `AMPLIHACK_NONINTERACTIVE=1`), none of these granular flags are injected. The
-preexisting default `--allow-all` injection (issue #303) is unaffected — see
+default `--allow-all` injection still applies. See
 [Layering with `--allow-all`](#layering-with---allow-all) below.
 
 ### Argv injection order
@@ -78,7 +62,7 @@ no duplicate is added:
 
 ### Reflection precedence
 
-`--reflection` (new opt-in) and `--no-reflection` are mutually exclusive
+`--reflection` and `--no-reflection` are mutually exclusive
 (enforced by clap `conflicts_with`). The effective decision uses this
 precedence:
 
@@ -86,8 +70,8 @@ precedence:
    subprocess-safe).
 2. **`--no-reflection` passed** → reflection OFF.
 3. **Subprocess-safe context active (and no explicit reflection flag)** →
-   reflection OFF (default flip).
-4. **Otherwise** → reflection ON (preexisting default).
+   reflection OFF.
+4. **Otherwise** → reflection ON.
 
 ## Usage
 
@@ -110,7 +94,7 @@ AMPLIHACK_NONINTERACTIVE=1 amplihack copilot -p "Implement the design spec at do
 
 Subprocess-safe defaults activate even on a TTY (for example inside a detached
 tmux session), because `AMPLIHACK_NONINTERACTIVE=1` says no one is there to
-answer a prompt. Setting `AMPLIHACK_AGENT_BINARY` alone does not do this (#1525).
+answer a prompt. Setting `AMPLIHACK_AGENT_BINARY` alone does not do this.
 
 ### Explicit opt-in (interactive shell)
 
@@ -133,16 +117,15 @@ The `--reflection` flag is the only way to re-enable reflection in a
 subprocess-safe context. It overrides both the auto-detected default flip and
 any propagated `--no-reflection`.
 
-### Interactive shell, no overrides (unchanged behavior)
+### Interactive shell, no overrides
 
 ```bash
 # At a real terminal, no env vars set — subprocess-safe NOT active
 amplihack copilot -p "Help me explore this codebase"
 ```
 
-The `copilot` CLI receives only the preexisting `--allow-all` default (from
-issue #303). No granular `--allow-all-tools` / `--allow-all-paths` are
-injected. Reflection is ON (preexisting default).
+By default, the launcher injects `--allow-all` without the granular flags.
+Reflection is on.
 
 ## Configuration Reference
 
@@ -154,15 +137,14 @@ injected. Reflection is ON (preexisting default).
 | `--reflection` | bool | `false` | Force reflection ON. Conflicts with `--no-reflection`. Overrides subprocess-safe default. |
 | `--no-reflection` | bool | `false` | Force reflection OFF. Conflicts with `--reflection`. |
 
-(All other flags — `--docker`, `--allow-all-paths`, etc. — behave as before.)
 
 ### Environment Variables
 
 | Variable | Effect |
 | --- | --- |
 | `AMPLIHACK_NONINTERACTIVE` | If `=1` → triggers subprocess-safe context. `amplihack recipe run` sets it for every step. |
-| `AMPLIHACK_AGENT_BINARY` | **No effect** on subprocess-safe (#1525). It selects the agent CLI only; see [Active Agent Binary](./reference/active-agent-binary.md). |
-| `AMPLIHACK_COPILOT_NO_ALLOW_ALL` | If `=1` → suppresses the preexisting `--allow-all` blanket injection (#303). **Not weakened** by subprocess-safe. (See [layering](#layering-with---allow-all) below.) |
+| `AMPLIHACK_AGENT_BINARY` | **No effect** on subprocess-safe. It selects the agent CLI only; see [Active Agent Binary](./reference/active-agent-binary.md). |
+| `AMPLIHACK_COPILOT_NO_ALLOW_ALL` | Set to `1` to suppress both blanket and granular permission grants. See [layering](#layering-with---allow-all). |
 | `RUST_LOG=debug` | Emits a `tracing::debug!` line documenting the resolved subprocess-safe + reflection decision and which signals fired. |
 
 ### Inspecting the decision
@@ -183,9 +165,8 @@ RUST_LOG=amplihack_cli::commands::copilot=debug amplihack copilot --subprocess-s
 
 ## Layering with `--allow-all`
 
-`amplihack copilot` already injected the blanket `--allow-all` flag for every
-invocation by default since [#303](https://github.com/rysweet/amplihack-rs/issues/303).
-That behavior is **unchanged** by this feature.
+The launcher injects `--allow-all` by default. Command deny rules apply even
+when you opt out of automatic permission grants.
 
 When subprocess-safe is also active, the resulting `copilot` argv contains
 **both** the blanket `--allow-all` and the granular `--allow-all-tools` /
@@ -196,8 +177,8 @@ tokens) without disturbing the broader `--allow-all` default.
 
 | Context | `--allow-all` | `--allow-all-tools` | `--allow-all-paths` |
 | --- | :---: | :---: | :---: |
-| Interactive TTY (no flag, no env) | ✅ (preexisting #303) | ❌ | ❌ |
-| Subprocess-safe active | ✅ (preexisting #303) | ✅ (new) | ✅ (new) |
+| Interactive TTY (no flag, no env) | ✅ | ❌ | ❌ |
+| Subprocess-safe active | ✅ | ✅ | ✅ |
 | Subprocess-safe + `AMPLIHACK_COPILOT_NO_ALLOW_ALL=1` | ❌ (opt-out) | ❌ (opt-out) | ❌ (opt-out) |
 | User passed `--allow-all` themselves | ✅ (user) | ❌ (suppressed by superset) | ❌ (suppressed by superset) |
 
@@ -230,38 +211,16 @@ AMPLIHACK_NONINTERACTIVE=1 amplihack copilot --docker -p "Run the tests"
     # No --no-reflection needed — auto-defaulted.
 ```
 
-### Engineer subprocess (replaces Simard PR #1720 workaround)
-
-Before:
+### Delegating from Rust
 
 ```rust
-// Simard engineer/launcher.rs (workaround)
-let argv = vec![
-    "amplihack", "copilot",
-    "--allow-all-tools",   // <-- workaround
-    "--allow-all-paths",   // <-- workaround
-    "--no-reflection",     // <-- workaround
-    "-p", &task,
-];
-```
-
-After:
-
-```rust
-// Simard engineer/launcher.rs (cleanup)
 let status = std::process::Command::new("amplihack")
     .args(["copilot", "-p", &task])
     .env("AMPLIHACK_NONINTERACTIVE", "1") // mark as delegated
     .status()?;
-// All three flags now auto-applied by amplihack-rs.
 ```
 
-> **Note:** The Simard workaround removal is a separate follow-up PR in that
-> repository. The change in amplihack-rs is backward-compatible — existing
-> callers that pass the granular flags explicitly continue to work (duplicate
-> suppression handles them). An earlier version of this example set
-> `AMPLIHACK_AGENT_BINARY=copilot` instead; that no longer marks a delegate
-> (#1525).
+> Callers that pass granular flags explicitly can rely on duplicate suppression.
 
 ### Recipe-runner subprocess agent
 
@@ -274,7 +233,7 @@ AMPLIHACK_AGENT_BINARY=copilot amplihack recipe run my-workflow
 
 ## Migration Guide
 
-### For amplihack callers (Simard, recipes, CI scripts)
+### For recipes and CI scripts
 
 If your code currently appends `--allow-all-tools`, `--allow-all-paths`, or
 `--no-reflection` to `amplihack copilot` invocations as a workaround:
@@ -282,27 +241,20 @@ If your code currently appends `--allow-all-tools`, `--allow-all-paths`, or
 1. **Set `AMPLIHACK_NONINTERACTIVE=1`** before invoking, OR pass
    `--subprocess-safe` explicitly. (`AMPLIHACK_AGENT_BINARY` does not count;
    see below.)
-2. **Remove the workaround flags** from your argv (they are now redundant —
-   though keeping them is harmless thanks to duplicate suppression).
+2. **Remove the workaround flags** from your argv if they duplicate the
+   subprocess-safe defaults.
 3. **Verify** with `RUST_LOG=debug` that `subprocess_safe_resolved=true` and
    the granular flags appear in the launched `copilot` argv.
 
-### For interactive `amplihack copilot` users
-
-**No action required.** Interactive TTY behavior is unchanged. The new
-defaults only fire when at least one subprocess-safe signal is present.
-Since #1525, exporting `AMPLIHACK_AGENT_BINARY` to choose an agent CLI no
-longer counts as one.
-
-### For callers that relied on `AMPLIHACK_AGENT_BINARY` alone (#1525)
+### For callers that set `AMPLIHACK_AGENT_BINARY`
 
 A delegate that is started at a terminal (for example in a detached tmux
-session) with only `AMPLIHACK_AGENT_BINARY` set now runs interactive defaults:
+session) with only `AMPLIHACK_AGENT_BINARY` set runs with interactive defaults:
 reflection on, launcher staging, and the power-steering prompt. Add
 `AMPLIHACK_NONINTERACTIVE=1` or pass `--subprocess-safe`. Callers with piped
 stdio, and every `amplihack recipe run` step, are unaffected.
 
-### For users who want the new flags in interactive shells
+### For users who want the flags in interactive shells
 
 Pass `--subprocess-safe` (or set `AMPLIHACK_NONINTERACTIVE=1` / use a non-TTY
 shell wrapper).
@@ -311,11 +263,8 @@ shell wrapper).
 
 This feature does **not**:
 
-- Modify the `copilot` CLI itself (no upstream changes).
-- Modify the Codex or Amplifier subcommands (Copilot subcommand only;
-  trivial extension if requested in a follow-up).
-- Modify the auto-mode helper path (`commands/auto_mode/helpers.rs:214`),
-  which already injects `--allow-all` separately. Documented as a follow-up.
+- Modify the Codex or Amplifier subcommands.
+- Change the separate `--allow-all` injection in auto mode.
 - Introduce any new sandbox / permission models — it composes existing
   `copilot` CLI flags.
 - Add telemetry beyond a single `tracing::debug!` decision audit at the
@@ -323,33 +272,25 @@ This feature does **not**:
 
 ## Security Considerations
 
-- **No new attack surface introduced.** The preexisting `--allow-all` default
-  (#303) already runs `copilot` with full permissions in every interactive
-  context. Subprocess-safe adds redundant granular flags only in subprocess
-  contexts where, by definition, no human is supervising stdio prompts
-  anyway. The granular flags do not relax any sandbox boundary that
-  `--allow-all` was already opening.
+- **Permission scope.** The blanket `--allow-all` default covers tools, paths
+  and URLs. Subprocess-safe mode makes the tool and path grants explicit.
 - **`AMPLIHACK_COPILOT_NO_ALLOW_ALL=1` opt-out is honored across the board.**
   The hardened-operator opt-out suppresses the broader `--allow-all`
   **and** the granular `--allow-all-tools` / `--allow-all-paths`. An
   operator who has explicitly disabled amplihack auto-permissioning of
   copilot keeps that posture even when subprocess-safe auto-detects.
   (See [layering](#layering-with---allow-all) above.)
-- **Trust model unchanged.** Anyone who can set `AMPLIHACK_NONINTERACTIVE` or
+- **Trust model.** Anyone who can set `AMPLIHACK_NONINTERACTIVE` or
   redirect stdio already controls process startup; subprocess-safe inherits
   that trust posture, never escalates it.
-- **Reflection auto-disable is a safety improvement.** Prevents nested
-  infinite recursion when amplihack invokes itself (the bug that motivated
-  issue #621).
+- **Reflection defaults off** to prevent recursion when amplihack invokes itself.
 - **No `unsafe` blocks; no `unwrap()` on env reads; no runtime-derived argv
   tokens.** The injected flag tokens are compile-time `&'static str` literals.
 
 ### Migration note: reflection in piped / CI contexts
 
-If you previously relied on amplihack `copilot` running its post-session
-reflection pass in a non-TTY context (CI logs, piped stdout, `tee`, `nohup`,
-…), be aware that reflection now defaults **off** when subprocess-safe
-auto-detects. To restore the prior behavior, pass `--reflection` explicitly:
+When CI or a pipe triggers subprocess-safe mode, reflection defaults to
+**off**. Pass `--reflection` to run the post-session reflection pass.
 
 ```bash
 amplihack copilot --reflection -p "build the thing" 2>&1 | tee out.log
@@ -359,9 +300,3 @@ amplihack copilot --reflection -p "build the thing" 2>&1 | tee out.log
 
 - [`COPILOT_CLI.md`](COPILOT_CLI.md) — Full Copilot integration overview
 - [`AUTOMODE_SAFETY.md`](AUTOMODE_SAFETY.md) — Automode safety guide
-- [Issue #621](https://github.com/rysweet/amplihack-rs/issues/621) — Source
-  issue
-- [Issue #303](https://github.com/rysweet/amplihack-rs/issues/303) — Preexisting
-  `--allow-all` default
-- [Simard PR #1720](https://github.com/rysweet/Simard/pull/1720) — Original
-  workaround (now removable)

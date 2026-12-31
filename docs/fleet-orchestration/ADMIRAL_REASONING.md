@@ -102,9 +102,9 @@ For non-thinking sessions, the admiral sends all gathered context to the LLM bac
 **Context format** (sent as user prompt):
 
 ```
-VM: dev, Session: cybergym-intg
+VM: vm-d, Session: example-repo
 Status: idle
-Repo: https://github.com/cloud-ecosystem-security/cybergym.git
+Repo: https://github.com/example-org/example-repo.git
 Branch: fix/webui-health-routing
 Files modified: nginx.conf, deploy.sh
 
@@ -159,18 +159,18 @@ In dry-run, the decision is displayed but not executed:
 
 ```
 ============================================================
-DRY RUN: dev/parallel-deploy-wk
+DRY RUN: vm-d/parallel-deploy-wk
 ============================================================
 Status: idle
 Branch: fix/acr-import
-Repo: https://github.com/cloud-ecosystem-security/cybergym.git
+Repo: https://github.com/example-org/example-repo.git
 
 Terminal (last 10 lines):
   | The deployment completed successfully in ~21 minutes...
   | ❯
 
 Decision:
-  Session: dev/parallel-deploy-wk
+  Session: vm-d/parallel-deploy-wk
   Action: send_input
   Confidence: 90%
   Reasoning: Deployment succeeded, agent needs to create PR.
@@ -236,7 +236,7 @@ Before executing any action, multiple safety checks are applied:
 `fleet advance` prompts for confirmation by default. Use `--force` to skip:
 
 ```
-  [dev/parallel-deploy-wk] reasoning...
+  [vm-d/parallel-deploy-wk] reasoning...
     -> send_input: "Great! Please create a comprehensive PR..." (conf=90%)
     Execute? [Y/n]:
 ```

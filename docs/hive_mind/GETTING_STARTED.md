@@ -51,8 +51,8 @@ Reuse an existing deployment instead of redeploying:
 
 ```bash
 SKIP_DEPLOY=1 \
-HIVE_NAME=amplihive3175e \
-HIVE_RESOURCE_GROUP=hive-pr3175-rg \
+HIVE_NAME=examplehive \
+HIVE_RESOURCE_GROUP=example-rg \
 ./run_distributed_eval.sh \
   --agents 100 \
   --turns 5000 \
@@ -75,6 +75,5 @@ That makes it possible to re-evaluate the same runtime against a different quest
 ## Where To Read Next
 
 - [Distributed Hive Evaluation](./EVAL.md)
-- [Current validation results](./current-validation-results.md)
 - [How to Run the Learning Eval Harness](../howto/agent-learning-eval-harness.md)
 - `amplihack-agent-eval/docs/distributed-hive-eval.md`

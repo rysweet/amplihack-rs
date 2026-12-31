@@ -168,14 +168,6 @@ To see which hooks Claude Code is actually using:
 
 Claude Code's current merge strategy replaces entire hook arrays rather than merging them. This is a limitation of Claude Code, not amplihack. We've kept our solution simple rather than building complex workarounds.
 
-## Future Improvements
-
-We're tracking this issue and may:
-
-1. Request Claude Code to implement additive hook merging
-2. Create a simple merge tool if many users need it
-3. Continue documenting workarounds as we discover them
-
 ## Getting Help
 
 If you're still having issues:
