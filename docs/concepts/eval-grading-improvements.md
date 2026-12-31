@@ -96,15 +96,6 @@ For questions requiring multi-hop reasoning across multiple entities:
 This handles questions like "Compare the response times of INC-2024-089 and
 INC-2024-102" where facts about both incidents must be retrieved.
 
-## Results
-
-These improvements increased evaluation accuracy:
-
-- Overall: 96.0% to 97.8% (+1.8%)
-- Temporal evolution: 86.6% to 99.8% (+13.2%)
-- Security log analysis: 88% to 100% (+12%)
-- 9 categories reached 100% accuracy
-
 ## Best Practices
 
 1. **Deterministic before semantic** — Check for exact/pattern matches first;
