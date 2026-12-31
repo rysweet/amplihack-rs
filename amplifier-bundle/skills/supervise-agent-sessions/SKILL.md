@@ -37,9 +37,8 @@ the supervisor service, its log and its restart limit.
 
 - Decide from evidence: the record, the supervisor log, the pane and the tail
   of the transcript. Never stop a session on the number of relaunches alone.
-- Do not write a script, a counter or a timer that stops sessions for you. A
-  count that stopped a session is the fault this design removed (issue
-  #2912).
+- Do not write a script, a counter or a timer that stops sessions for you.
+  A healthy session can relaunch repeatedly after hitting usage limits.
 - Stop a session only as set out in [Stop a crash loop](#stop-a-crash-loop).
 - Put every decision in the pass's report with the evidence it rests on.
 

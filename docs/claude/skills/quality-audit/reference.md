@@ -42,7 +42,7 @@ Detailed documentation for executing comprehensive codebase quality audits.
 │  Phase 3: Issue Assembly (Sequential)                           │
 │    └── findings → deduplicate → create GitHub issues            │
 ├─────────────────────────────────────────────────────────────────┤
-│  Phase 3.5: Post-Audit Validation (Sequential) [NEW]            │
+│  Phase 3.5: Post-Audit Validation (Sequential)                  │
 │    └── scan PRs → score confidence → auto-close/tag issues      │
 ├─────────────────────────────────────────────────────────────────┤
 │  Phase 4: Parallel PR Generation                                │
@@ -1003,7 +1003,3 @@ AUDIT_SEVERITY_THRESHOLD=high
 ```rust
 # Instead of "src/" use "src/auth/", "src/api/", etc.
 ```
-
----
-
-**Last Updated**: 2025-11-25

@@ -645,14 +645,6 @@ else
   fail "reference.md must include a 'Mermaid on Azure DevOps' section"
 fi
 
-# ADO native mermaid: documents that native PR-description/comment rendering is
-# now available (Sprint 274, 2026) and is the preferred path when supported.
-if grep_both "Sprint 274" && (grep_both "native" || grep_both "natively"); then
-  pass "documents ADO native mermaid rendering (Sprint 274) as the preferred path"
-else
-  fail "must document ADO native mermaid rendering (Sprint 274+) as preferred"
-fi
-
 # Note about verifying current support against release notes (rollout may vary).
 if grep_both "release notes" || grep_both "rollout" || grep_both "verify"; then
   pass "notes verifying current ADO support (release notes / rollout)"

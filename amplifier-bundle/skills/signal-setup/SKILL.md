@@ -46,7 +46,7 @@ Resolve the following paths from the folder of this SKILL.md.
 
 # Remote azlin VM (mint runs on the VM via az run-command; QR renders LOCALLY):
 ./scripts/signal-setup.sh \
-  --host deva --phone +15551234567 --resource-group rysweet-linux-vm-pool
+  --host demo --phone +15551234567 --resource-group demo-pool
 
 # Skip the daemon/self-group/post-test step:
 ./scripts/signal-setup.sh --host local --no-daemon
@@ -99,19 +99,15 @@ Environment overrides:
 
 ## ⚠️ Critical Signal-linking invariants
 
-### 1. The 60-second window (the real root cause)
+### 1. The 60-second window
 
 Signal's device-link **provisioning websocket** to `chat.signal.org` closes
-with **server code 1001 EXACTLY ~60 seconds** after it opens — verified in a
-`signal-cli -vv` trace: `onOpen` → `onClosing(1001)` at **+60s**. A minted link
-QR is therefore valid for only **~60 seconds** from mint. Any delivery path
-slower than a few seconds expires the QR and the phone shows
-**"invalid response from server"**.
+with **server code 1001** about **60 seconds** after it opens. In a
+`signal-cli -vv` trace, look for `onOpen` followed by `onClosing(1001)`.
+An expired QR can make the phone show **"invalid response from server"**.
 
-Routing the QR through a remote Signal daemon (azlin/bastion round-trip =
-40–60s) leaves no useful margin and causes expiry. The fix is
-**zero-latency, in-terminal delivery** so the phone scans a fresh QR within a
-couple of seconds.
+A remote daemon round trip can consume the scan window. Render the QR in the
+terminal and scan it within a few seconds.
 
 ### 2. ANSIUTF8i — inverted, for dark terminals
 
@@ -142,10 +138,9 @@ fast; the QR image never leaves your terminal.
 
 ### 4. NEVER route the QR through Signal
 
-Do **NOT** deliver the QR as a Signal message/attachment during linking. That is
-the **DEPRECATED slow path** (relay / daemon delivery) that reliably blew the
-60s window. The QR goes to the **terminal**, nowhere else. You must be on the
-phone's scan screen **before** the QR prints.
+Do **NOT** deliver the QR as a Signal message/attachment during linking. A
+relay or daemon delivery can exceed the 60s window. The QR goes to the
+**terminal**, nowhere else. Be on the phone’s scan screen **before** it prints.
 
 ---
 
@@ -187,7 +182,7 @@ assume you have already completed.
 - **tmux:** run `kill-server` and `kill-session -a` only with `-S <private socket>` or `-L <name>`, for a server you started; inside a tmux pane `$TMUX` overrides `TMUX_TMPDIR`, so without them the command reaches the user's own server, and a PreToolUse hook denies it.
 - **azlin invocation form**:
   ```bash
-  azlin connect <host> --resource-group rysweet-linux-vm-pool --no-tmux -y -- "<cmd>"
+  azlin connect <host> --resource-group demo-pool --no-tmux -y -- "<cmd>"
   ```
 
 ## Security model

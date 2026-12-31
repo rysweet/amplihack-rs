@@ -64,7 +64,7 @@ Overly broad permissions expose the GITHUB_TOKEN to compromise.
 ### Pattern to Detect
 
 ```yaml
-# VIOLATION — implicit all permissions (default behavior pre-2023)
+# VIOLATION — implicit permissions depend on repository defaults
 # No permissions key at all in workflow
 
 # VIOLATION — explicit write-all

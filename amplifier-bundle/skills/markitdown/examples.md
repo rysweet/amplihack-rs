@@ -610,4 +610,4 @@ markitdown complex.pdf
 
 ---
 
-All examples are tested and production-ready. For advanced patterns and optimizations, see [patterns.md](patterns.md).
+For advanced patterns and optimizations, see [patterns.md](patterns.md).

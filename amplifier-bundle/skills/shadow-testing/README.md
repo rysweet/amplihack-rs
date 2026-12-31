@@ -234,18 +234,6 @@ Shadow environments use this architecture:
 - **Shell Scripts**: `scripts/` (this directory)
 - **Docker Compose Examples**: `docker-compose/` (this directory)
 
-## Version
-
-**1.0.0** (2026-01-29)
-
-- Initial skill release
-- Complete documentation with progressive disclosure (Levels 1-3)
-- Generalizable shell scripts for DIY setup
-- Docker Compose examples for all use cases
-- Multi-language support (Python, Node, Rust, Go)
-- Integration patterns with qa-team
-- Philosophy alignment with ruthless simplicity
-
 ## Contributing
 
 This skill is part of the amplihack bundle. For issues or improvements:

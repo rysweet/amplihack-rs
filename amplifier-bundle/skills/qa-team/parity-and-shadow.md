@@ -409,14 +409,3 @@ See `SCENARIO_FORMAT.md` for the full specification.
        ▼
      DONE
 ```
-
-### Real-World Results
-
-Used for `amplihack-rs` migration validation (rysweet/amplihack-rs#25):
-
-- **118/118** comparison tests across 12 tiers
-- **619/619** hook golden file tests
-- **9/9** shadow harness cases
-- 5 Python bugs discovered and fixed
-- 1 recipe orchestrator bug discovered and fixed
-- Full launcher behavioral match achieved

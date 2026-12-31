@@ -634,11 +634,10 @@ for result in results:
 ## Next Steps
 
 - Review [SKILL.md](../SKILL.md) for complete API reference
-- Check [DEPENDENCIES.md](../DEPENDENCIES.md) for installation requirements
+- [Install dependencies](../DEPENDENCIES.md)
 - See [README.md](../README.md) for integration details
-- Run tests: `pytest tests/ -v`
+- [Verify dependencies](../DEPENDENCIES.md#verification)
 
 ---
 
-**Last Updated**: 2025-11-08
 **Maintained By**: amplihack project

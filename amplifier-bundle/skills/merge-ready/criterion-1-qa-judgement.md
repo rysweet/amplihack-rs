@@ -98,8 +98,8 @@ record with its reason.
 
 ## The declared QA command
 
-`qa_criterion1_declaration` comes from `.amplihack/qa.toml` at the merge base
-(#2458). Use it only if the measurement describes this PR's change. With
+`qa_criterion1_declaration` comes from `.amplihack/qa.toml` at the merge base.
+Use it only if the measurement describes this PR's change. With
 `multi-area-command`, the passing declared suite can be the outside-in
 evidence when it covers the change. With `ci-job:<name>`, the declared
 command and every check-run with that name must pass at the head.
@@ -139,7 +139,7 @@ Record the fields of `docs/reference/step-failure-recovery.md`:
   checked that way, record what you did not check.
 
 `gadugi-test --scenario` matches a substring of the scenario's `name:`, and
-scenarios sharing one directory share one runner (gadugi-agentic-test #207).
+scenarios sharing one directory share one runner.
 So stage each scenario alone, outside the repository, validate it, then run
 it by its `name:` value:
 

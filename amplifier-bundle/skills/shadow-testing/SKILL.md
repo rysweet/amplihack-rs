@@ -903,18 +903,6 @@ When shadow tests fail:
 - [ ] Use virtual environments (avoid PEP 668 errors)
 - [ ] Check container is running (`amplifier-shadow status`)
 
-## Changelog [LEVEL 3]
-
-### Version 1.0.0 (2026-01-29)
-
-- Initial skill release
-- Support for Amplifier, Claude Code, GitHub Copilot, manual DIY
-- Shell scripts for standalone usage
-- Docker Compose examples for CI integration
-- Complete CLI reference and troubleshooting guide
-- Integration patterns with qa-team
-- Philosophy alignment with ruthless simplicity
-
 ---
 
 **Remember**: Shadow environments let you test **exactly** what's on your machine (uncommitted changes and all) in a **clean, isolated environment** that mirrors CI. Use them before every significant push to catch issues early.

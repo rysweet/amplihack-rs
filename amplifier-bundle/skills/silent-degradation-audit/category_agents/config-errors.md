@@ -222,12 +222,12 @@ A finding is valid if:
 - Optional features with documented fallback behavior
 - Config that fails fast on startup (not silent)
 
-## Battle-Tested Insights (from CyberGym ~250 bug audit)
+## Audit priorities
 
-1. **Most common**: Missing env vars with silent defaults (35% of findings)
-2. **Most dangerous**: Security config defaulting to permissive (30%)
-3. **Most overlooked**: Type coercion hiding validation errors (20%)
-4. **Most fixable**: Add explicit validation on config load (75% quick wins)
+1. **Check**: Missing env vars with silent defaults
+2. **High risk**: Security config defaulting to permissive
+3. **Also check**: Type coercion hiding validation errors
+4. **Remedy**: Add explicit validation on config load
 
 ## Red Flags
 

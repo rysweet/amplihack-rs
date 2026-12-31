@@ -264,9 +264,7 @@ This skill improves through use. Share feedback on:
 
 ## Version
 
-**Current Version**: 1.0.0
-**Status**: Production Ready
-**Last Updated**: 2025-11-15
+**Version**: 1.0.0
 
 ---
 

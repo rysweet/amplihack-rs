@@ -2,7 +2,7 @@
 
 ## Overview
 
-The PPTX skill provides comprehensive PowerPoint presentation capabilities for Claude Code, enabling presentation creation, editing, analysis, and template-based workflows. This is the fourth and final Office skill integrated into amplihack, completing the full suite of document manipulation capabilities.
+The PPTX skill provides comprehensive PowerPoint presentation capabilities for Claude Code, enabling presentation creation, editing, analysis, and template-based workflows.
 
 ## Capabilities
 
@@ -30,7 +30,7 @@ The PPTX skill follows amplihack's brick philosophy:
 ## Quick Start
 
 1. Install dependencies (see [DEPENDENCIES.md](DEPENDENCIES.md))
-2. Verify installation: `python ../common/verification/verify_skill.py pptx`
+2. Run the [dependency checks](DEPENDENCIES.md#verification)
 3. Use the skill in Claude Code conversations
 
 Example conversation:
@@ -48,7 +48,6 @@ Claude: [Uses PPTX skill to create presentation with custom color palette and la
 - **scripts/**: PPTX-specific scripts (thumbnail.py, rearrange.py, inventory.py, replace.py, html2pptx.js)
 - **ooxml/**: Symlink to ../common/ooxml for shared OOXML manipulation scripts
 - **examples/**: Practical usage examples
-- **tests/**: Verification tests that skip gracefully if dependencies missing
 
 ## Dependencies
 
@@ -127,14 +126,7 @@ The PPTX skill emphasizes thoughtful design:
 
 ## Testing
 
-Run tests to verify the skill:
-
-```bash
-cd .claude/skills/pptx
-pytest tests/ -v
-```
-
-Tests will skip gracefully if dependencies are not installed, showing which features are available.
+Run the [dependency checks](DEPENDENCIES.md#verification) for the packages and tools your workflow uses.
 
 ## Usage Examples
 
@@ -167,7 +159,6 @@ This integration follows amplihack's core principles:
 - **Ruthless simplicity**: Leverages established tools (pptxgenjs, python-pptx, OOXML)
 - **Modular design**: PPTX skill is a brick with clear studs (public API)
 - **Explicit dependencies**: All requirements documented, no automatic installation
-- **Graceful degradation**: Tests skip cleanly if dependencies missing
 - **Documentation-first**: Complete docs before code execution
 - **Shared infrastructure**: Uses common OOXML scripts to avoid duplication
 
@@ -192,9 +183,9 @@ See [../common/ooxml/README.md](../common/ooxml/README.md) for OOXML infrastruct
 
 **ImportError for dependencies:**
 
-1. Run verification script: `python ../common/verification/verify_skill.py pptx`
+1. Run the [package checks](DEPENDENCIES.md#python-packages)
 2. Install missing dependencies from DEPENDENCIES.md
-3. Re-run tests to confirm
+3. Repeat the package checks to confirm the imports work
 
 **Node packages not found:**
 
@@ -234,17 +225,13 @@ This skill is sourced from Anthropic's official skills repository. For issues:
 - [SKILL.md](SKILL.md) - Official skill documentation
 - [DEPENDENCIES.md](DEPENDENCIES.md) - Complete dependency list
 - [examples/example_usage.md](examples/example_usage.md) - Usage examples
-- tests/test_pptx_skill.py - Verification tests
 - [../common/ooxml/README.md](../common/ooxml/README.md) - OOXML infrastructure
 - [Anthropic Skills Repository](https://github.com/anthropics/skills/tree/main/document-skills/pptx)
 
 ## License
 
-The PPTX skill is provided by Anthropic under their proprietary license. See SKILL.md and Anthropic's LICENSE.txt for complete terms. The amplihack integration code (this README, DEPENDENCIES.md, tests, examples) follows amplihack's license.
+The PPTX skill is provided by Anthropic under their proprietary license. See SKILL.md and Anthropic's LICENSE.txt for complete terms. The amplihack integration code (this README, DEPENDENCIES.md, examples) follows amplihack's license.
 
 ---
 
-**Integration Status**: Complete (PR #4)
-**Last Updated**: 2025-11-08
 **Maintained By**: amplihack project
-**Completion Milestone**: ALL 4 Office skills now integrated (PDF, XLSX, DOCX, PPTX)
