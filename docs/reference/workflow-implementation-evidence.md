@@ -126,7 +126,7 @@ bash "$H"
 `RECIPE_VAR_implementation_terminal_evidence__<field>` name or a bare name
 such as `IMPLEMENTATION_COMPLETED`. A missing field fails closed as missing
 evidence; see
-[Step outputs ignore inherited bare variables](auto-drive-to-merge.md#step-outputs-ignore-inherited-bare-variables).
+[Reading step outputs](loop-health-evaluator.md#reading-step-outputs-recipe_var-only).
 
 ---
 

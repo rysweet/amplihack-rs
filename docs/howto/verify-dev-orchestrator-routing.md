@@ -1,7 +1,6 @@
 ---
 title: Verify Dev-Orchestrator Routing
 description: Check that Development workstreams route to default-workflow or quick-change while hybrid non-Development workstreams keep their routes.
-last_updated: 2026-10-29
 review_schedule: quarterly
 owner: amplihack
 doc_type: howto

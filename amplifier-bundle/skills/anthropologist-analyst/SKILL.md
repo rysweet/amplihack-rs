@@ -1872,9 +1872,3 @@ This skill evolves through:
 - Decolonial and indigenous critiques
 - Applied and engaged work
 - Cross-disciplinary dialogue
-
----
-
-**Skill Status**: Complete - Comprehensive Anthropological Analysis Capability
-**Quality Level**: High - Rigorous anthropological reasoning across multiple traditions
-**Token Count**: ~9,500 words (target 6-10K tokens)

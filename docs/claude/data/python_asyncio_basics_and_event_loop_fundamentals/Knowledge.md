@@ -1,7 +1,5 @@
 # Knowledge Graph: Python asyncio basics and event loop fundamentals
 
-Generated: 2025-10-18 14:34:34
-
 ## Overview
 
 This knowledge graph contains 3 questions organized in a Socratic hierarchy:

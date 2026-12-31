@@ -260,12 +260,6 @@ See `HOW_TO_CREATE_YOUR_OWN.md` for guidance on:
 - Customizing analysis rules
 - Contributing new analysis patterns
 
-## Version History
-
-- **v1.0.0**: Initial release with multi-agent analysis
-- **v0.9.0**: Beta with security and performance focus
-- **v0.1.0**: Prototype in ai_working/
-
 ---
 
 _This tool follows amplihack's philosophy of ruthless simplicity and immediate value delivery._

@@ -1,8 +1,6 @@
 ---
 title: Git Repository Environment Helper
 type: reference
-updated: 2026-11-09
-related: issue #2033, issue #1984, issue #1278, issue #1764
 ---
 
 # Git Repository Environment Helper
@@ -10,7 +8,7 @@ related: issue #2033, issue #1984, issue #1278, issue #1764
 > [Home](../index.md) > Reference > Git Repository Environment Helper
 
 `amplifier-bundle/tools/git-repo-env.sh` is the one shell copy of the git
-variables that pick a repository (`GIT_DIR`, `GIT_WORK_TREE` and ten more)
+variables that pick a repository (`GIT_DIR`, `GIT_WORK_TREE` and others)
 and of the variables that name an outer recipe run. Every shell step that runs
 a repository's tests or hooks sources it and clears those variables first, so
 the tests act on their own checkout and their own run state.
@@ -38,16 +36,15 @@ then runs `git add` or `git commit` acts on the repository they name, not on
 the one it was started in. Git sets several of them for the hooks it runs.
 
 auto-drive runs other repositories' tests in its QA and merge-readiness
-steps. In example-org/repo-a an auto-drive merge-readiness phase
-ran that repository's tests with `GIT_*` set; the tests' git commands
-committed into the real PR worktree, about 1,900 deletions on PR #742
-(#2033). amplihack-rs's own pre-push hook already stripped these variables,
-but other repositories' hooks do not, so auto-drive now clears them itself.
+steps. With `GIT_*` set, the git commands of those tests act on the real PR
+worktree and can commit deletions into it. amplihack-rs's own pre-push hook
+strips these variables, but other repositories' hooks need not, so auto-drive
+clears them itself.
 
-The same kind of leak broke `recipe::run` unit tests run inside a recipe-run
+The same kind of leak breaks `recipe::run` unit tests run inside a recipe-run
 session: the outer run's `AMPLIHACK_RECIPE_RUN_ID`, `AMPLIHACK_RUN_DIR` and
-related variables reached the fake runner the tests start (#1984). The Rust
-side of that fix is in
+related variables reach the fake runner the tests start. The Rust
+side of the fix is in
 [Run recipe::run Tests Inside a Recipe Session](../howto/run-recipe-tests-inside-a-recipe-session.md).
 
 ## Quick start
@@ -82,8 +79,8 @@ command is a function definition, so sourcing it always returns 0.
 
 | Name | Kind | Value or effect |
 | --- | --- | --- |
-| `AMPLIHACK_GIT_REPO_ENV_VARS` | variable | The 12 git names, separated by spaces, in the order of [the git list](#the-git-list). |
-| `AMPLIHACK_RUN_IDENTITY_VARS` | variable | The 5 run-identity names, separated by spaces, in the order of [the run-identity list](#the-run-identity-list). |
+| `AMPLIHACK_GIT_REPO_ENV_VARS` | variable | The git names, separated by spaces, in the order of [the git list](#the-git-list). |
+| `AMPLIHACK_RUN_IDENTITY_VARS` | variable | The run-identity names, separated by spaces, in the order of [the run-identity list](#the-run-identity-list). |
 | `amplihack_clear_git_repo_env` | function | Unsets every name in `AMPLIHACK_GIT_REPO_ENV_VARS` that is set, and sets `AMPLIHACK_GIT_ENV_CLEARED`. Returns 0. |
 | `amplihack_clear_run_identity_env` | function | Unsets every name in `AMPLIHACK_RUN_IDENTITY_VARS` that is set, and sets `AMPLIHACK_RUN_ENV_CLEARED`. Returns 0. |
 | `AMPLIHACK_GIT_ENV_CLEARED` | variable, set by the function | The names that were set and are now unset, in list order, separated by spaces; or `none`. |
@@ -113,7 +110,7 @@ Behaviour that callers rely on:
 
 ### The git list
 
-The same 12 names, in the same order, as
+The same names, in the same order, as
 `amplihack_git::REPOSITORY_ENV_VARS` in
 [`crates/amplihack-git/src/lib.rs`](../../crates/amplihack-git/src/lib.rs):
 
@@ -154,16 +151,16 @@ recipe run, as amplihack-rs's do, must not join or write into the outer one.
 | --- | --- | --- | --- |
 | [`scripts/git-hook-cargo.sh`](../../scripts/git-hook-cargo.sh) (amplihack-rs `pre-commit` and `pre-push`) | yes | no | First thing after `set -euo pipefail`. |
 | [`autodrive_qa_evidence.sh`](../../amplifier-bundle/tools/autodrive_qa_evidence.sh) | yes | yes | Straight after its helper directory `H` is found, before `cd "$REPO_PATH"`, the scan subshell and `git rev-parse HEAD`. |
-| `autodrive-merge-evidence.yaml` `step-01-sync-with-base` | yes | yes | Before its first `git` command. The step only observes (it fetches and reads) and no longer pushes. |
+| `autodrive-merge-evidence.yaml` `step-01-sync-with-base` | yes | yes | Before its first `git` command. The step only observes (it fetches and reads) and does not push. |
 | `autodrive-merge-evidence.yaml` `step-02-qa-team-scenarios` | yes | yes | Before `git rev-parse` and before it runs `autodrive_qa_evidence.sh`. |
 | `autodrive-merge-loop.yaml` `step-03b-base-sync` (merge and resolve) | yes | yes | Before every shell call that runs tests, hooks, `cargo`, `npm` or `pytest` while it checks a resolved conflict. The merge loop has no round tools directory, so the line loads the helper from `$AMPLIHACK_HOME/amplifier-bundle/tools`. As in `step-04`, the prompt is advice to an agent, not a shell wrapper. |
-| `autodrive-merge-round.yaml` `step-04` (fix and commit) | yes | yes | Twice, because each of the agent's shell calls is a new process that inherits the agent's environment. The "Running tests or hooks" instruction tells the agent to start every shell call that runs tests, hooks, `cargo`, `npm` or `pytest` with the helper line, so the tests it runs while fixing blockers see no inherited `GIT_*`. The bash block that commits and pushes loads it again; there it replaces the old partial `unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE`, and `unset GH_REPO` stays. The prompt is advice to an agent, not a shell wrapper: a test command the agent runs without the line is not covered. |
+| `autodrive-merge-round.yaml` `step-04` (fix and commit) | yes | yes | Twice, because each of the agent's shell calls is a new process that inherits the agent's environment. The "Running tests or hooks" instruction tells the agent to start every shell call that runs tests, hooks, `cargo`, `npm` or `pytest` with the helper line, so the tests it runs while fixing blockers see no inherited `GIT_*`. The bash block that commits and pushes loads it again and also runs `unset GH_REPO`. The prompt is advice to an agent, not a shell wrapper: a test command the agent runs without the line is not covered. |
 
 [`autodrive_qa_sources.sh`](../../amplifier-bundle/tools/autodrive_qa_sources.sh)
 does not load the helper. Its only loader, `autodrive_qa_evidence.sh`, has
 cleared both lists before it sources the file.
 
-Steps that run no repository command are unchanged:
+Steps that run no repository command do not load it:
 the steps of `auto-drive-to-merge.yaml`, `autodrive-prerequisites`,
 `autodrive-check-unmerged`, and the `type: recipe` delegations (the delegated
 recipe's own steps do the clearing).
@@ -171,7 +168,7 @@ recipe's own steps do the clearing).
 `autodrive_trust_git` in `autodrive_trust.sh` does not source the helper.
 `autodrive_trust.sh` is one of the pinned trusted auto-drive files, so
 loading another helper there would widen that trusted set. It holds the one recorded copy instead:
-`AUTODRIVE_TRUST_GIT_UNSET_VARS` is the helper's 12 names, in the helper's
+`AUTODRIVE_TRUST_GIT_UNSET_VARS` is the helper's git names, in the helper's
 order, followed by `GIT_REPLACE_REF_BASE`, and `autodrive_trust_git` removes
 each of them with `env -u` before git runs. The
 [drift guard](#the-drift-guard) fails CI when that copy differs from the
@@ -195,8 +192,8 @@ be set at that point, and a planted worktree could then supply the file.
   merge-evidence runs on its own, that value is empty and the steps use
   `$AMPLIHACK_HOME/amplifier-bundle/tools`. The load line is the same as
   step-04's. Step-02 finds `autodrive_qa_evidence.sh` by searching
-  `$AMPLIHACK_HOME`, `$REPO_PATH`, `~/.copilot` and `~/.amplihack`. It no
-  longer searches the directory from `git rev-parse --show-toplevel` (`$TOP`).
+  `$AMPLIHACK_HOME`, `$REPO_PATH`, `~/.copilot` and `~/.amplihack`. It does
+  not search the directory from `git rev-parse --show-toplevel` (`$TOP`).
 
 Every loader refuses a helper that is missing or is a symbolic link, and
 stops with a non-zero exit:
@@ -215,7 +212,7 @@ three `STOP` lines, and the [end-to-end test](#the-end-to-end-test) checks the
 
 ## The QA evidence fields
 
-`qa-evidence.json` has two fields at the end of its one JSON line. Both are
+`qa-evidence.json` has these fields at the end of its one JSON line. They are
 strings and pass through the same `san` and `ascii` filters as the other
 fields. Programs that read the evidence look fields up by key, so existing
 readers (`autodrive_round_evidence.sh` and the Rust evidence reducer) are
@@ -270,7 +267,7 @@ a refusal message changes. It checks:
    `GIT_QUARANTINE_PATH`; only the helper may list the names. The one
    exception is `autodrive_trust.sh` (see [Who sources it](#who-sources-it)):
    its `AUTODRIVE_TRUST_GIT_UNSET_VARS` must equal the helper's list followed
-   by `GIT_REPLACE_REF_BASE`, and `autodrive_trust_git`, run with all 13 names
+   by `GIT_REPLACE_REF_BASE`, and `autodrive_trust_git`, run with all of them
    set, must start git with none of them in its environment.
 5. **The hook still clears.** The existing behaviour check runs
    `git-hook-cargo.sh` with every name set and confirms its children see none.
@@ -280,10 +277,6 @@ a refusal message changes. It checks:
    It checks that `autodrive-merge-evidence.yaml` steps 01 and 02 and
    `autodrive-merge-round.yaml` step-04 all contain the exact `STOP: cannot
    load git-repo-env.sh from the tools directory (#2033)` line.
-
-Before the change is merged, each check is shown to fail on a broken copy of
-the helper or list (a mutation check), and that failure is recorded in the
-pull request.
 
 Run it locally:
 
@@ -310,10 +303,10 @@ the hash of every worktree file, and the list of object files.
 
 | Case | Setup | Expected |
 | --- | --- | --- |
-| Control | The suite run directly, without the tool, with all 12 git names at a throwaway repository. | The suite fails and the throwaway repository's snapshot changes. This shows the suite can detect a leak. |
+| Control | The suite run directly, without the tool, with all the git names at a throwaway repository. | The suite fails and the throwaway repository's snapshot changes. This shows the suite can detect a leak. |
 | 1. Clean | No git or run-identity variable set. | `qa_status` is `PASS`; `git_env_cleared` and `run_env_cleared` are `none`; the caller's snapshot is unchanged. |
-| 2. Decoy | All 12 git names point into the decoy; all 5 run-identity names hold `outer-…` values. | Exit status and `qa_status` equal case 1. `head_sha` is the caller's commit. The caller's and the decoy's snapshots are both unchanged. `git_env_cleared` lists all 12 names in order; `run_env_cleared` lists all 5. |
-| 3. Self | All 12 git names point at `REPO_PATH`'s own `.git`, as in the repo-a #742 damage. | `qa_status` is `PASS` and the caller's snapshot is unchanged. |
+| 2. Decoy | All the git names point into the decoy; all the run-identity names hold `outer-…` values. | Exit status and `qa_status` equal case 1. `head_sha` is the caller's commit. The caller's and the decoy's snapshots are both unchanged. `git_env_cleared` lists all the git names in order; `run_env_cleared` lists all the run-identity names. |
+| 3. Self | All the git names point at `REPO_PATH`'s own `.git`, so a test's commit would damage the PR worktree. | `qa_status` is `PASS` and the caller's snapshot is unchanged. |
 | 4. Commit here (extra) | A suite that commits in `REPO_PATH` itself; git names at the decoy. | The commit lands in the caller and the decoy's snapshot is unchanged. This shows where git wrote, so it is not the acceptance proof. |
 | 5. Helper missing | `git-repo-env.sh` removed from a copy of the tools directory. | Exit 1, stderr contains the exact message `ERROR: autodrive-qa-helpers-not-found: autodrive_state.sh, autodrive_trust.sh or git-repo-env.sh is missing`, no evidence file, the caller's snapshot is unchanged. |
 | 6. Helper is a symlink | `git-repo-env.sh` replaced by a symbolic link. | The same as case 5. |
@@ -335,8 +328,8 @@ bash amplifier-bundle/recipes/tests/test-issue-2033-qa-git-env.sh
 | `AMPLIHACK_SESSION_DEPTH`, `AMPLIHACK_MAX_DEPTH` | They feed the recursion guard. Resetting them in a QA child would let it nest deeper than the outer run allows. (The Rust test helper does clear them; see the [how-to](../howto/run-recipe-tests-inside-a-recipe-session.md).) |
 | `AMPLIHACK_HOME`, `AUTODRIVE_*`, `RECIPE_VAR_*` | Inputs the QA tool and the steps read. |
 | `GIT_AUTHOR_*`, `GIT_COMMITTER_*` | Commit identity, set by `git-identity.sh`. |
-| `GIT_TERMINAL_PROMPT` | Keeps git from asking for credentials ([#1764](../howto/keep-tests-from-prompting-for-git.md)). |
-| `GIT_CONFIG_PARAMETERS`, `GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_<n>` | Not repository selectors. Adding them is a follow-up that changes the Rust constant and the helper together. |
+| `GIT_TERMINAL_PROMPT` | Keeps git from asking for credentials ([how-to](../howto/keep-tests-from-prompting-for-git.md)). |
+| `GIT_CONFIG_PARAMETERS`, `GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_<n>` | Not repository selectors. Adding them means changing the Rust constant and the helper together. |
 
 ## Limits
 
@@ -355,6 +348,5 @@ bash amplifier-bundle/recipes/tests/test-issue-2033-qa-git-env.sh
 ## Related
 
 - [Auto Drive To Merge Reference](auto-drive-to-merge.md) - the merge round and the QA evidence
-- [Run recipe::run Tests Inside a Recipe Session](../howto/run-recipe-tests-inside-a-recipe-session.md) - the Rust side of #1984
+- [Run recipe::run Tests Inside a Recipe Session](../howto/run-recipe-tests-inside-a-recipe-session.md) - the Rust side of the run-identity fix
 - [Keep Tests from Prompting for Git Credentials](../howto/keep-tests-from-prompting-for-git.md) - `GIT_TERMINAL_PROMPT` and the `[env]` table
-- [Git Utils API](git-utils-api.md) - the Rust git helpers

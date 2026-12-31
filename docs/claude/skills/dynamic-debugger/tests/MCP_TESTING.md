@@ -1,30 +1,20 @@
 # MCP Integration Testing Guide
 
-This document describes how to test the dynamic-debugger skill's MCP protocol layer (per issue #1549 requirement #9).
+This document describes how to test the dynamic-debugger skill's MCP protocol layer.
 
 ## Testing Layers
 
-### Layer 1: Infrastructure (Automated ✅)
+### Layer 1: Infrastructure
 
-**What's tested:**
-
-- Language detection
-- Config generation
-- dap-mcp server lifecycle (start/stop/status)
-- Script permissions and execution
-- JSON config validity
-
-**How to run:**
+From the repository root, run the bundle check.
 
 ```bash
-# Unit + integration tests
-pytest test_language_detection.py test_config_generation.py test_integration.py
-
-# MCP infrastructure test
-python3 test_mcp_integration.py
+bash amplifier-bundle/skills/dynamic-debugger/tests/test_e2e.sh
 ```
 
-**Status:** ✅ All passing (55 tests, 0.27s)
+It checks shell syntax and the presence of both debugger configurations.
+In a live session, verify language detection, generated configuration,
+JSON validity, script permissions and server startup, status and shutdown.
 
 ### Layer 2: MCP Protocol (Manual Testing Required ⚠️)
 
@@ -53,30 +43,32 @@ python3 -c "import debugpy; print('debugpy ready')"
 
 ### Test Scenario 1: Python Function with Logic Error
 
-**Test file:** `test_python_debug.py` (included)
+**Test file:** Create `debug_test_program.py` in a temporary directory with a function that averages a list.
 
-**Bug:** `calculate_average()` subtracts 1 from result (line 14)
+**Bug:** On line 9 of the file, have `calculate_average()` return `total / (len(numbers) - 1)`.
 
 **Expected behavior:**
 
 - Input: [10, 20, 30]
 - Expected output: 20.0
-- Actual output: 19.0 (due to bug)
+- Actual output: 30.0 (due to bug)
 
 **MCP Testing Steps:**
 
-1. **Start test:**
+1. **Start the test** from the bundle's dynamic-debugger directory.
+   Save just the `config` object from `configs/debugpy.json` as `debug.json`
+   beside the test file. Replace every `${project_dir}` with the directory's
+   absolute path and `${entry_point}` with `debug_test_program` (the template
+   adds `.py`). Set `config` to the absolute path of `debug.json`.
 
    ```bash
-   python3 test_mcp_integration.py
+   bash scripts/start_dap_mcp.sh start "$config"
    ```
-
-   This creates test program and starts dap-mcp server.
 
 2. **In Claude Code session, trigger skill:**
 
    ```
-   User: "Debug /tmp/debug_test_program.py - the average calculation is wrong"
+   User: "Debug debug_test_program.py - the average calculation is wrong"
    ```
 
 3. **Expected skill behavior:**
@@ -89,7 +81,7 @@ python3 -c "import debugpy; print('debugpy ready')"
 
    ```
    User: "Set breakpoint at line 9"
-   → Skill uses: set_breakpoint(file="/tmp/debug_test_program.py", line=9)
+   → Skill uses: set_breakpoint(file="debug_test_program.py", line=9)
 
    User: "Run to breakpoint"
    → Skill uses: continue_execution()
@@ -152,26 +144,25 @@ ps aux | grep -E "debugpy|dap_mcp"
 ls .dap_mcp.pid
 # Should not exist
 
-# Logs archived
+# Nonempty logs are archived
 ls .dap_mcp_*.log
-# Should contain archived log from session
 ```
 
-## Success Criteria (from issue #1549)
+## Success Criteria
 
-Per requirement #10, the skill succeeds when:
+The skill succeeds when:
 
 - ✅ Detects debugging need without explicit instruction 80%+ of time
   - **Test:** Try implicit triggers like "This function is wrong"
 
 - ✅ Correctly identifies project language 95%+ of time
-  - **Validated:** Unit tests cover manifest + extension detection
+  - **Test:** Check detection by manifest and extension
 
 - ✅ Starts appropriate debugger within 5 seconds
-  - **Validated:** test_mcp_integration.py shows <1 second startup
+  - **Test:** Time the interval until the debugger accepts a command
 
 - ✅ Cleans up all resources when finished
-  - **Validated:** test_integration.py verifies cleanup
+  - **Test:** Repeat the cleanup checks above
 
 - ✅ Uses <100 tokens for common debugging scenarios
   - **Test:** Monitor token usage during Claude Code session
@@ -223,20 +214,5 @@ When testing in Claude Code:
 
 **Cannot be automated:**
 The MCP protocol layer requires Claude Code environment to invoke MCP tools.
-Infrastructure tests validate everything up to MCP invocation, but actual
-debugging commands must be tested manually in Claude Code.
-
-**Workaround:**
-Run `test_mcp_integration.py` to validate infrastructure, then test MCP tools
-manually in a Claude Code session with the skill loaded.
-
-## Test Files
-
-- `test_python_debug.py` - Infrastructure test with bug demonstration
-- `test_mcp_integration.py` - Complete infrastructure + server lifecycle test
-- `MCP_TESTING.md` - This file (manual testing protocol)
-
----
-
-**Last Updated:** 2025-11-24
-**Requirement:** Issue #1549, Requirement #9 (Testing Scenarios)
+Run the bundle check first, then test MCP tools manually with the skill loaded.
+Use `bash scripts/cleanup_debug.sh` to clean up the session.

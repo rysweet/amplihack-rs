@@ -1,7 +1,6 @@
 ---
 title: amplihack hooks block
 description: The single definition of amplihack's Claude Code hooks, every place that writes it, the launch settings file, the doctor drift report and the file-safety rules.
-last_updated: 2026-11-10
 review_schedule: quarterly
 owner: amplihack-cli
 related:
@@ -49,11 +48,12 @@ one wrapper under its event name. The command is the quoted path to the
 | `PreCompact`       | `pre-compact`                      | 30          |              |               |
 | `SessionEnd`       | `session-stop-event`               | 30          |              |               |
 | `StopFailure`      | `limit-resume`                     | see below   | `rate_limit` | `true`        |
+| `Stop`             | `move-resume`                      | see below   |              | `true`        |
 
-That is nine entries across eight events. `StopFailure` is included only when
-the installed Claude Code supports it; on an older Claude Code it is left out
-and any existing amplihack `StopFailure` entry is removed (#1659). Its timeout
-is `LIMIT_RESUME_TIMEOUT_SECS`.
+The `limit-resume` and `move-resume` entries are included only when the
+installed Claude Code supports them; on an older Claude Code they are left out
+and any existing amplihack copy is removed. Their timeout is
+`LIMIT_RESUME_TIMEOUT_SECS`.
 
 A `PreToolUse` wrapper as written to a file:
 
@@ -110,8 +110,8 @@ hook list.
 | Launch settings file           | Each `claude` launch                                | `$AMPLIHACK_HOME/runtime/launch-hooks-settings.json`       | See [When the file is not used](#when-the-file-is-not-used)                                            |
 
 Nothing else in amplihack removes amplihack's hooks from a settings file. The
-session-start step in `amplihack-hooks` that used to delete the global hooks
-when a project also had project-local hooks no longer does so; see
+session-start step in `amplihack-hooks` keeps the global hooks when a project
+also has project-local hooks; see
 [Global hooks at session start and doctor](../HOOK_MIGRATION_AND_DOCTOR.md).
 
 ### Launch repair
@@ -123,7 +123,7 @@ is left absent. Any missing or differing event counts, so a file
 that lost only `StopFailure`, or holds a stale `StopFailure` entry, is repaired
 as well as a file that lost every hook.
 
-Issue #2589 added a second pass beside this one, which refreshes the
+A second pass runs beside this one and refreshes the
 dangerous-command deny entries in the same file. It is not part of the drift
 check: a file whose hooks block is clean is left by the repair and still
 reaches that pass, so a launch can change `permissions.deny` without the hooks
@@ -137,7 +137,7 @@ older. In that case `amplihack doctor` reports the drift and
 `amplihack install` repairs it.
 
 An unreadable or refused file produces one warning line from this repair and
-no write. Since #2589 the deny pass beside it reports the same file on its own
+no write. The deny pass beside it reports the same file on its own
 line, so a launch that meets one prints two warnings, one per pass. The
 wording below is an example; only the path and the reason in brackets are
 fixed:
@@ -192,7 +192,7 @@ The merge changes only `settings["hooks"]`.
   value, with the current hooks binary path, timeout, matcher and
   `asyncRewake`.
 - **Removed:** amplihack's own wrappers that are stale (an old binary path, a
-  duplicate, a `StopFailure` entry when `limit_resume` is off), any wrapper
+  duplicate, a resume entry when `limit_resume` is off), any wrapper
   whose command contains `tools/xpia/hooks/`, and any wrapper left empty by
   these removals. A wrapper whose `hooks` list was already empty is not
   amplihack's and is kept.
@@ -223,7 +223,7 @@ and no backup is made.
 No writer adds an XPIA hook, and every writer removes one it finds. No writer
 adds, changes or removes keys under `env`. Where `env.XPIA_ENABLED` is absent
 it stays absent; where it is `"false"` it stays `"false"`. XPIA asset checks
-in `amplihack install` (#1266) are unchanged.
+in `amplihack install` are separate from this.
 
 ### Backups
 
@@ -235,7 +235,7 @@ is written from the bytes already read, opened with
 backup over a settings file.
 
 Profile refresh, profile seeding and the rotator cycle call `merge_file` and
-make no backup. The #2589 deny pass calls `update_file` and makes none
+make no backup. The deny pass calls `update_file` and makes none
 either, so a launch that adds only the deny entries changes
 `~/.claude/settings.json` and leaves the backup directory empty. It adds
 entries and never removes or rewrites one, so there is nothing a backup would
@@ -260,7 +260,7 @@ returns three lists of event names.
 | ----------- | ------------------------------------------------------------------------------------------------------------------------------------- |
 | `missing`   | A spec entry for the event has no matching wrapper                                                                                    |
 | `differing` | amplihack's wrapper for the event exists but its binary path, timeout, matcher or `asyncRewake` differs, or it appears more than once |
-| `extra`     | The file holds an amplihack-owned wrapper not in the spec: an XPIA hook, or `StopFailure` when `limit_resume` is off                  |
+| `extra`     | The file holds an amplihack-owned wrapper not in the spec: an XPIA hook, or a resume entry when `limit_resume` is off                  |
 
 One event may appear in both `missing` and `extra`. A file is clean when all
 three lists are empty. The check is read-only.
@@ -282,10 +282,10 @@ claude --settings /home/you/.amplihack/runtime/launch-hooks-settings.json <your 
 The runtime home is `$AMPLIHACK_HOME` when it is set and non-empty and does
 not name a Git checkout. Otherwise it is `$HOME/.amplihack`. The resolved
 path must be absolute. This keeps the launch hooks file out of the checkout
-when a recipe sets `AMPLIHACK_HOME` to its bundle source (#2361).
+when a recipe sets `AMPLIHACK_HOME` to its bundle source.
 
 `--settings` is placed before the arguments you pass. The path is passed, never
-inline JSON, so no settings text appears in the process command line (#2030).
+inline JSON, so no settings text appears in the process command line.
 
 The file holds only the hooks object:
 
@@ -356,7 +356,7 @@ them. The file is private to the launch and is removed when the launch ends.
 If the merged file is larger than the 2 MiB Claude Code accepts, the launch
 stops with an error that names the extra hooks file and the reason. No hook is
 dropped silently. With the setting unset, launches use the shared settings
-file and behave as they did before.
+file.
 
 A recipe run keeps the `amplihack` it started with, so after a newer install
 its binary is older than the install stamp. Its Claude steps still start with
@@ -386,8 +386,8 @@ with the events that were left out:
 Foreground runs write the line to `recipe.log` in the run directory, and
 detached runs append it to the detached session log. If the append fails, the
 recipe reports the write error and the original notice in its run output, so
-a successful run still shows it. Extra hooks for Codex are tracked in #3480,
-equivalent Claude wildcard matchers in #3481, and Docker in #3485.
+a successful run still shows it. There are no extra hooks for Codex,
+no equivalent Claude wildcard matchers and no Docker support.
 
 The guidance check continues to use amplihack's own hooks.
 
@@ -461,9 +461,9 @@ The check fails when the home file is anything other than `clean`, when a
 profile or launch file that exists shows drift, is unparseable or is refused,
 or when a source cannot be listed. An absent profile or launch file passes.
 An absent home file passes only when the project-local
-`<cwd>/.claude/settings.json` is clean, which is a repo-local install (#1088).
-A project-local file is read only in that case and has no line of its own. Failure uses doctor's existing exit
-code; there is no new one.
+`<cwd>/.claude/settings.json` is clean, which is a repo-local install.
+A project-local file is read only in that case and has no line of its own. Failure uses doctor's ordinary exit
+code.
 
 The check is read-only: it changes no bytes and no modification times. Its
 output never contains file content, only paths, event names, fixed phrases,
@@ -503,15 +503,15 @@ The first write by this module sets the file mode to `0600`. A home
 
 A `settings.json` that is a symlink (for example one managed by GNU Stow or
 another dotfile manager) or has more than one hard link is refused by every
-writer, including `amplihack install`. Before this change install wrote
-through the link; now it prints a warning naming the file and the reason,
+writer, including `amplihack install`. Install does not write through the
+link; it prints a warning naming the file and the reason,
 reports "Settings.json configuration had issues" and finishes its other
 steps. `amplihack doctor` reports the file as refused. Replace the link with a
 regular file to let amplihack manage its hooks.
 
 Before any profile file is written, `hook_path_refusal` checks the profile
 root, so a test or tool running with a throwaway `HOME` cannot write a real
-profile (#1699).
+profile.
 
 If two processes change the `hooks` object at the same moment, the later write
 wins. There is no lock or retry.

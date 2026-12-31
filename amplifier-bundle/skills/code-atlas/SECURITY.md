@@ -61,7 +61,7 @@ cat .env                          # exposes values
 grep "DATABASE_URL" .env          # exposes connection string with password
 ```
 
-**Scope:** Layer 6b (env var inventory), Layer 1 discovery (Docker Compose env: blocks), Pass 1 orphan detection, all bug report evidence fields. **Scope extended in v1.1.0**: also covers all Layer 8 output files (`symbol-references.mmd`, `dead-code.md`, `mismatched-interfaces.md`, `README.md`) and all Pass 3 per-journey verdict blocks (SEC-09 extension).
+**Scope:** Layer 6b (env var inventory), Layer 1 discovery (Docker Compose env: blocks), Pass 1 orphan detection, all bug report evidence fields. This also covers all Layer 8 output files (`symbol-references.mmd`, `dead-code.md`, `mismatched-interfaces.md`, `README.md`) and all Pass 3 per-journey verdict blocks (SEC-09 extension).
 
 ---
 
@@ -163,7 +163,7 @@ def sanitize_label(raw: str) -> str:
         .replace("'", '&#39;'))
 ```
 
-**Scope:** All node labels, edge labels, subgraph titles, and inventory table cell values derived from source code identifiers, file paths, or route strings. Scope extended in v1.1.0 to include experiment docs under `docs/atlas/experiments/` (SEC-10 extension).
+**Scope:** All node labels, edge labels, subgraph titles, and inventory table cell values derived from source code identifiers, file paths, or route strings. This includes experiment docs under `docs/atlas/experiments/` (SEC-10 extension).
 
 ---
 
@@ -328,7 +328,7 @@ def safe_read_bounded(path: str) -> str | None:
 
 ---
 
-## Controls Added in v1.1.0 (SEC-11 through SEC-19)
+## Controls SEC-11 through SEC-19
 
 ### SEC-11: Layer 7 Service Name Sanitization (HIGH)
 

@@ -246,21 +246,12 @@ Benefit: 3x faster analysis
 3. Final quick review
 ```
 
-## Key Lessons from PR #44
+## Preventing unnecessary work
 
-**What went wrong:**
-
-- Created 7 agents when 2 sufficed
-- 915-line test file (violated Zero-BS)
-- Security issues found late
-- 2000+ lines removed in review
-
-**Why the new workflow prevents this:**
-
-- Stage 1 would reject 7-agent design
-- Stage 2 would stop at line 200 of tests
-- Security check happens BEFORE code
-- Continuous validation prevents accumulation
+- Reject an oversized agent design at Stage 1.
+- Stop at line 200 of tests for the Stage 2 check.
+- Check security before writing code.
+- Use continuous validation to catch redundant work early.
 
 ## Remember
 

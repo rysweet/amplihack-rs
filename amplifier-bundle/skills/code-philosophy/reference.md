@@ -174,8 +174,7 @@ language and categorize each match by pattern.
 
 Within Layer 3, **Pass 2 and Pass 3 are independent** — both depend on
 Phase 0 and Pass 1 but not on each other. Agent runtimes supporting
-parallel tool calls should execute them concurrently. Expected speedup:
-~40% reduction in Layer 3 wall-clock time on average.
+parallel tool calls should execute them concurrently.
 
 At the recipe level, Layers 1→2→3 must run sequentially (each receives
 prior findings for dedup). There is no safe parallelism across layers.

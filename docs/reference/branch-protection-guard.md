@@ -2,31 +2,22 @@
 
 > [Home](../index.md) > Reference > Branch Protection Guard
 
-> **Superseded in part, 9 Nov 2026:** the "require branches to be up to date
-> before merging" setting (strict) on `main` is now **off**, on purpose. The
-> current policy is in [Branch protection on main](../contributing/branch-protection.md).
-> This guard was written for the earlier policy and still treats strict being
-> off as drift. Do not turn strict back on to satisfy it; if it fails for that
-> reason, the guard is wrong. Retiring or inverting it is tracked in
-> [#2203](https://github.com/rysweet/amplihack-rs/issues/2203).
+> **Note:** the "require branches to be up to date before merging" setting
+> (strict) on `main` is **off**, on purpose. The policy is in
+> [Branch protection on main](../contributing/branch-protection.md).
+> This guard treats strict being off as drift. Do not turn strict back on to
+> satisfy it; if it fails for that reason, the guard is wrong.
 
-The branch protection guard is an in-repo check that notices when the strict
-up-to-date merge policy on `main` gets turned off, and fails a check so the team
-finds out and turns it back on. It is the automated follow-up to the prose-only
-merge policy described in the [Merge Flow Reference](merge-flow.md).
+The branch protection guard is an in-repo check that fails when the strict
+up-to-date merge setting on `main` is off.
 
-## What "strict" means and why it matters
+## What "strict" means
 
-`main` is protected so a pull request can only merge after its branch has been
-brought up to date with the latest `main`. GitHub calls this "Require branches to
-be up to date before merging" and stores it as
-`required_status_checks.strict = true`. This is what makes merges serial and
-keeps every merge preceded by an up-to-date CI run. The
-[Merge Flow Reference](merge-flow.md) explains why this must stay on.
-
-Before this guard existed, that requirement lived only in documentation. If
-someone turned strict off, nothing noticed. This guard closes that gap: it reads
-the live setting and fails if it is anything other than `true`.
+GitHub calls the setting "Require branches to be up to date before merging" and
+stores it as `required_status_checks.strict`. When it is `true`, a pull request
+can only merge after its branch has been brought up to date with the latest
+`main`, which makes merges serial. The guard reads the live setting and fails if
+it is anything other than `true`.
 
 ## Detection, not prevention
 
@@ -162,7 +153,7 @@ GH_TOKEN=<fine-grained PAT> PROTECTED_BRANCH=release scripts/check-branch-protec
 - Top-level `permissions: contents: read` (least privilege). The admin read
   comes from the PAT, not from `GITHUB_TOKEN`.
 - A `concurrency` group scoped to workflow and ref, `cancel-in-progress: true`.
-- A single job `strict-guard` on `ubuntu-latest`, `timeout-minutes: 5`, with a
+- A single job `strict-guard` on `ubuntu-latest`, with a
   SHA-pinned `actions/checkout`, that runs the script with
   `GH_TOKEN: ${{ secrets.BRANCH_PROTECTION_READ_TOKEN }}`.
 
@@ -198,17 +189,16 @@ needs no secret because it exercises only the script's logic.
 ## Responding to a red guard
 
 1. Open the failed run and read the `::error::` annotation.
-2. If it says strict is not `true`, go to Settings → Branches (or the ruleset)
-   for `main` and re-enable "Require branches to be up to date before merging".
-3. Re-run the guard (`workflow_dispatch`) to confirm it is green.
-4. If it says the token is missing or the API call failed, check that the
+2. If it says strict is not `true`, leave the setting off (see the note at the
+   top of this page).
+3. If it says the token is missing or the API call failed, check that the
    `BRANCH_PROTECTION_READ_TOKEN` secret exists and still has
    `administration: read` on this repository.
 
 ## See also
 
-- [Merge Flow Reference](merge-flow.md) - The serial, strict, up-to-date merge
-  policy this guard protects.
+- [Merge Flow Reference](merge-flow.md) - The serial, up-to-date merge flow that
+  strict enforces.
 - [CI Pipeline Reference](ci-pipeline.md) - Required checks and the `check` job
   the unit test runs in.
 - [CI Resource Discipline Reference](ci-resource-discipline.md) - Concurrency and

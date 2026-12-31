@@ -7,7 +7,6 @@ Model IDs in these examples are configuration placeholders. Replace `<configured
 Comprehensive skill providing Claude with deep knowledge of the Claude Agent SDK for building production-ready autonomous agents.
 
 **Version**: 1.0.0
-**Created**: 2025-11-15
 **Status**: Active
 
 ## What This Skill Provides
@@ -26,23 +25,17 @@ This skill enables Claude to:
 
 ```
 claude-agent-sdk/
-├── SKILL.md                    # Main entry point (~2,100 tokens)
+├── SKILL.md                    # Main entry point
 │   └── Core concepts, quick start, navigation guide
-├── reference.md                # Complete API reference (~3,900 tokens)
+├── reference.md                # Complete API reference
 │   └── Architecture, tools, hooks, permissions, MCP, skills
-├── examples.md                 # Working code examples (~3,200 tokens)
+├── examples.md                 # Working code examples
 │   └── Basic agents, tool implementations, hooks, advanced patterns
-├── patterns.md                 # Production patterns (~2,950 tokens)
+├── patterns.md                 # Production patterns
 │   └── Agent loop patterns, context management, security, anti-patterns
-├── drift-detection.md          # Update mechanism (~2,000 tokens)
-│   └── Drift detection strategy, update workflow, validation
-├── .metadata/
-│   └── versions.json           # Version tracking and content hashes
-└── scripts/
-    └── check_drift.py          # Drift detection script
+└── drift-detection.md          # Update mechanism
+    └── Drift detection strategy, update workflow, validation
 ```
-
-**Total Token Budget**: ~14,150 tokens (within Claude's context limits)
 
 ## Activation
 
@@ -126,26 +119,17 @@ Drift occurs when source documentation changes but skill content remains stale, 
 
 ### Detection Mechanism
 
-The skill includes automated drift detection:
+Compare sources manually or use the example in [drift-detection.md](drift-detection.md).
 
 - Content hashing (SHA-256) of all source URLs
 - Version tracking in `.metadata/versions.json`
-- Automated checking via `scripts/check_drift.py`
+- Optional automation with the example script
 
 ### Running Drift Detection
 
-```bash
-cd .claude/skills/claude-agent-sdk
-
-# Check for drift
-python scripts/check_drift.py
-
-# Check and update metadata
-python scripts/check_drift.py --update
-
-# JSON output for automation
-python scripts/check_drift.py --json
-```
+Compare the tracked source URLs and metadata manually, then update both
+the skill and metadata. The example script also supports `--update` to
+refresh hashes and `--json` for automation.
 
 ### Recommended Schedule
 
@@ -156,14 +140,14 @@ python scripts/check_drift.py --json
 
 ## Token Budget Compliance
 
-| File               | Words      | Est. Tokens | Budget     | Status |
-| ------------------ | ---------- | ----------- | ---------- | ------ |
-| SKILL.md           | 1,616      | 2,100       | 4,500      | ✓ 47%  |
-| reference.md       | 3,006      | 3,900       | 6,000      | ✓ 65%  |
-| examples.md        | 2,452      | 3,200       | 4,000      | ✓ 80%  |
-| patterns.md        | 2,268      | 2,950       | 3,500      | ✓ 84%  |
-| drift-detection.md | 1,541      | 2,000       | 2,000      | ✓ 100% |
-| **Total**          | **10,883** | **14,150**  | **20,000** | ✓ 71%  |
+| File               | Token budget |
+| ------------------ | ------------ |
+| SKILL.md           | 4,500        |
+| reference.md       | 6,000        |
+| examples.md        | 4,000        |
+| patterns.md        | 3,500        |
+| drift-detection.md | 2,000        |
+| **Total**          | **20,000**   |
 
 Token calculation: words × 1.3 (conservative estimate)
 
@@ -171,14 +155,14 @@ Token calculation: words × 1.3 (conservative estimate)
 
 ### Validation Checklist
 
-- [x] All required sections present in each file
-- [x] Token budgets not exceeded
-- [x] Internal markdown links functional
-- [x] Code examples syntactically valid (Python)
-- [x] YAML frontmatter valid
-- [x] All 5 sources incorporated
-- [x] Drift detection mechanism implemented
-- [x] No contradictions between files
+- [ ] All required sections present in each file
+- [ ] Token budgets not exceeded
+- [ ] Internal markdown links functional
+- [ ] Code examples syntactically valid (Python)
+- [ ] YAML frontmatter valid
+- [ ] All 5 sources incorporated
+- [ ] Drift detection mechanism implemented
+- [ ] No contradictions between files
 
 ### Content Coverage
 
@@ -231,14 +215,9 @@ Token calculation: words × 1.3 (conservative estimate)
 
 ### 1. Initialize Content Hashes (Required)
 
-The skill ships with placeholder content hashes. Generate real hashes:
-
-```bash
-cd .claude/skills/claude-agent-sdk
-python scripts/check_drift.py --update
-```
-
-This updates `.metadata/versions.json` with actual SHA-256 hashes from source URLs.
+Create `.metadata/versions.json` with a `sources` array containing one
+`{"url": "..."}` entry per source in `SKILL.md`. Record each source's
+SHA-256 hash as `content_hash` or use the example script with `--update`.
 
 ### 2. Verify Dependencies
 
@@ -263,7 +242,8 @@ The skill should auto-load and provide guidance from SKILL.md.
 
 ### 4. Weekly Drift Detection (Optional)
 
-Set up automated drift detection in CI/CD:
+For automated checks, save the example script as `scripts/drift` in the
+skill directory and install its dependencies in CI.
 
 ```yaml
 # .github/workflows/drift-check.yml
@@ -282,7 +262,7 @@ jobs:
       - name: Check for drift
         run: |
           cd .claude/skills/claude-agent-sdk
-          python scripts/check_drift.py
+          python scripts/drift
 ```
 
 ### Troubleshooting
@@ -290,8 +270,8 @@ jobs:
 **Issue**: "requests module not found"
 **Solution**: `pip install requests` or install via requirements.txt
 
-**Issue**: "Permission denied" when running check_drift.py
-**Solution**: Script should be executable (chmod +x). Already set to 755.
+**Issue**: "Permission denied" when running the example directly
+**Solution**: Make it executable with `chmod +x scripts/drift`.
 
 **Issue**: Skill doesn't auto-activate
 **Solution**: Verify YAML frontmatter in SKILL.md is valid and `auto_activate: true`
@@ -302,12 +282,12 @@ jobs:
 
 When drift is detected:
 
-1. **Verify Drift**: Run `check_drift.py` to identify changed sources
+1. **Verify Drift**: Compare hashes manually or run the example to identify changed sources
 2. **Fetch Content**: Get updated documentation
 3. **Analyze Changes**: Assess impact (minor, major, breaking)
 4. **Update Files**: Modify affected skill files
 5. **Validate**: Run self-validation checks
-6. **Update Metadata**: Run `check_drift.py --update`, increment version
+6. **Update Metadata**: Refresh the hashes manually or with `--update`, then increment the version.
 
 ### Version Numbering
 
@@ -365,19 +345,6 @@ class AmplihackLoggingHook(PreToolUseHook):
         return context
 ```
 
-## Future Enhancements
-
-Planned improvements:
-
-- [ ] Automated weekly drift detection via CI/CD
-- [ ] Smart diff analysis showing exact changes
-- [ ] Automated partial updates for minor drifts
-- [ ] Integration with Anthropic SDK changelog
-- [ ] Community contribution process for patterns
-- [ ] Performance benchmarks and optimization guide
-- [ ] Advanced subagent orchestration patterns
-- [ ] Error recovery decision trees
-
 ## Support
 
 For questions or issues:
@@ -394,6 +361,5 @@ This skill synthesizes publicly available documentation from Anthropic and commu
 
 ---
 
-**Last Updated**: 2025-11-15
 **Skill Version**: 1.0.0
 **Maintained By**: Amplihack Framework

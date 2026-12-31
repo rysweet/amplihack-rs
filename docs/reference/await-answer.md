@@ -1,8 +1,7 @@
 # Await-Answer: Pausing a Run on an Event
 
 A recipe run can pause until an event happens: an owner's answer, an answer
-file or comment, another pull request's merge, or a check result (issue
-#3931). A paused run leaves a record in its run folder and no process behind,
+file or comment, another pull request's merge, or a check result. A paused run leaves a record in its run folder and no process behind,
 so it spends no tokens and no CPU while it waits. `amplihack recipe resume`
 starts the same run again, under the same run id and with its saved context,
 once the event has happened.
@@ -68,7 +67,10 @@ next.
 ## Event kinds
 
 Each check runs once per call. A check that cannot run (a bad parameter, `gh`
-failing) is an error, never "not yet".
+failing) is an error, not "not yet". The exceptions are in the check
+`recipe await` makes before it pauses: an unread [`pr_end`](#event-kinds) pull
+request, and a read stopped by [GitHub's spent
+allowance](#a-spent-github-allowance).
 
 A step that reads `await_result` sees one JSON object, not the bare result:
 
@@ -92,7 +94,7 @@ the same pause.
 | --- | --- | --- | --- |
 | `question` | `question`, `owner`, `target`, `pr_end` (all optional) | A guidance entry newer than the recorded guidance mark is in the run's guidance folder or, when `target` is a pull request URL, that pull request's guidance folder. With `pr_end` (a pull request URL), also when `gh pr view` reports that pull request `MERGED` or `CLOSED`; guidance is read first. A `pr_end` that is not a pull request URL is refused at pause time. | `{"kind":"question","entry":<name>}` (with `pr_end` and `pr` added when the pull request is already merged or closed), or `{"kind":"question","pr_end":"merged"\|"closed","pr":<url>}` |
 | `answer` | `path` (absolute) | The file exists, is a regular file owned by this user and is not a symlink. A symlink, another user's file or a non-regular file is refused. | `{"kind":"answer","path","text"}`, text capped at 16 KiB |
-| `answer` | `comment_on` (pull request URL), `after` (comment id or RFC 3339 time, optional), `author` (GitHub login, optional) | A comment on that pull request has an id above `after`, or was created after it, and, with `author`, was written by that login (case-insensitive). With no `after`, `recipe await` sets it to the newest comment id on the pull request when the run pauses (0 when there is none), so the run's own comments, bot comments and any comment already there never answer it. An `after` that is not a comment id or an RFC 3339 time, or an `author` that is not a login, is refused at pause time. | `{"kind":"answer","comment_id","author","url","text"}` |
+| `answer` | `comment_on` (pull request URL), `after` (comment id or RFC 3339 time, optional), `author` (GitHub login, optional) | A comment on that pull request has an id above `after`, or was created after it, and, with `author`, was written by that login (case-insensitive). With no `after`, `recipe await` sets it to the newest comment id on the pull request when the run pauses (0 when there is none; the time of the pause when [GitHub's allowance is spent](#a-spent-github-allowance) and so stops the read for this missing mark, while a given or successfully read mark stays), so no comment already there answers it, the run's own and bot comments among them. A later comment counts whoever wrote it, unless `author` names a login. An `after` that is not a comment id or an RFC 3339 time, or an `author` that is not a login, is refused at pause time. | `{"kind":"answer","comment_id","author","url","text"}` |
 | `pr-merge` | `repo` (`owner/name`), `pr` (number) | `gh pr view` reports `MERGED` or `CLOSED` | `{"kind":"pr-merge","outcome":"merged"\|"closed","repo","pr"}` |
 | `check` | `repo`, `ref` (branch or SHA), `name` (optional) | Every check run on the ref (or every run with that name) has status `completed`, or has both a conclusion and a completion time, and there is at least one | `{"kind":"check","ref","checks":[{"name","conclusion"}]}` |
 
@@ -111,6 +113,26 @@ When `recipe await` cannot read a `pr_end` pull request (`gh` fails), it
 treats that as not yet, says so on standard error and writes the record, so
 the run still pauses. In `recipe resume` the same failure is an error: the
 run stays paused and nothing starts.
+
+### A spent GitHub allowance
+
+The check `recipe await` makes before it pauses also treats a read for `check`,
+`pr-merge` or `answer` on a comment as not yet when GitHub's allowance is spent:
+`gh` exits 75, or it fails and its standard error says `rate limit exceeded`,
+`rate limit already exceeded`, `secondary rate limit`, `abuse detection` or
+`HTTP 429`. The run says on standard error that the state could not be read and
+pauses. Any other failure ends `recipe await` with exit 1 at once, for example
+an unknown commit, a repository that does not exist, a failed sign-in or a
+plain HTTP 403. `recipe resume` is not affected: there the limit is an error
+and the run stays paused.
+
+When the limit stops the read that gives an `answer` its comment mark, the run
+pauses without reading the comments again. The record's params hold the time of
+the pause, taken after that read, in `after`, equal to `paused_at`, and
+`"mark_missing": true`. A comment created after that time answers, if it also
+matches `author` when one is given. GitHub gives a comment's time to the second,
+so a comment written in the same second as the pause does not count. The time is
+the host's clock, which is expected to be synchronised.
 
 ## Configured event sources
 
@@ -206,7 +228,12 @@ also 0600. Keys that name a secret (`TOKEN`, `SECRET`, `PASSWORD`,
 }
 ```
 
-`paused_at` is for display. Nothing compares it with the clock.
+`paused_at` is for display: `recipe waiting` shows the pause's age from it. It
+decides nothing. When the limit stops the read that gives an `answer` its
+missing comment mark, the same time is also copied to `after`, and `recipe
+resume` compares each comment's creation time with that value. A given or
+successfully read mark stays (see
+[A spent GitHub allowance](#a-spent-github-allowance)).
 
 A record is read only when it is a regular file owned by this user, not a
 symlink, readable and writable by no one else, at most 64 KiB, of version 1,
@@ -468,7 +495,7 @@ evidence (or `paused`, `closed` or `close_failed`) cannot be written to
 `loop-end.json`, the loop says so on standard error, naming the key and the
 evidence it would have held.
 
-An answer that came after the loop's last reading no longer ends the run: the
+An answer that came after the loop's last reading does not end the run: the
 end pauses as usual, and `recipe resume` finds the answer at once and starts
 the same run again with it, so the run keeps its context.
 
@@ -569,7 +596,7 @@ declare one. When such a child runs again in a resumed drive, it may restore
 those of its completed steps that its policy allows to be reused, and run the
 rest. Whether it does depends on that child's policy and saved state, not on
 the pause. The tests of this repository do not yet pin which child steps a
-resumed drive restores (issue #3944).
+resumed drive restores.
 
 The drive recipes are written for this. With `pr_url` or `pr_number` in the
 saved context, the build stage adopts that pull request and its branch
@@ -579,7 +606,7 @@ run twice, or put them after it. The usage-limit classification that a
 failed-drive pause keeps affects only the admission record and the
 failure-class marker. It does not make the resume replay steps. The tests of
 this repository pin the `usage_limit` admission of that pause but do not yet
-run a resume after it (issue #3944).
+run a resume after it.
 
 ## Known limits
 
@@ -587,11 +614,9 @@ run a resume after it (issue #3944).
   pull request is left open by it.
 - The turn agent of a drive has no `await` action of its own. It pauses through
   `wait-owner` or an end. `pr-merge`, `check` and `answer` pauses come from a
-  recipe step or a direct `recipe await` call. The shared turn-agent `await`
-  action promised in the design comment on #3931 is left to a follow-up.
+  recipe step or a direct `recipe await` call.
 - A hand-off that waits on another pull request does not pause on
-  `pr-merge` by itself; it pauses on a `question` for the operator. Routing it
-  to a `pr-merge` pause is left to the same follow-up.
+  `pr-merge` by itself; it pauses on a `question` for the operator.
 - `wait-checks`, the CI wait inside a turn, is unchanged. It is not a run end.
 - `recipe resume` has no `--detach` flag.
 - Two await-answer steps with the same kind and the same `resume_step`, or
@@ -601,18 +626,11 @@ run a resume after it (issue #3944).
   though: an `answer` file that satisfied the first also satisfies it when it
   is checked. An answer the same as one already recorded for that name is
   not recorded again. Give each step its own `resume_step` and its own event.
-- A resumed drive never merges, so issue #3931 outcome 2 (merge, then
-  cleanup, as the last stage with merging on) is not met for a drive that
-  has paused. `recipe resume` always passes `no_merge=true` and has no flag
+- A resumed drive never merges, so a drive that has paused does not reach merge
+  and cleanup. `recipe resume` always passes `no_merge=true` and has no flag
   that grants merge authority again, so such a drive ends at the merge-ready
   hand-off. Merging then takes a new drive with merging on for the same pull
   request.
-  This needs a maintainer decision, which is not yet recorded. The way to
-  build it, if the decision is to build it, is to have the pause record name
-  the captured invocation record (`invocation.json` and its
-  `policy_provenance` hash) rather than any context, and to grant merge on
-  resume only when that record is intact, says `no_merge: false`, and was
-  captured for this run id. Stored context must never carry merge authority.
 
 ## Related
 

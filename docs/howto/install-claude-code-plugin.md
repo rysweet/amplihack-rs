@@ -2,7 +2,6 @@
 title: Install amplihack as a Claude Code plugin
 description: Install the Claude Code plugin and its managed native runtime.
 type: howto
-updated: 2026-10-08
 ---
 
 # Install amplihack as a Claude Code plugin
@@ -253,9 +252,8 @@ unprefixed (`dev-orchestrator`), and the plugin's copies appear as
   Philosophy and pattern files live in the plugin at
   `amplifier-bundle/context/`.
 - **Tracking issues in cloud sessions.** The default workflow creates GitHub
-  issues and pull requests through `gh`. Cloud sessions block the GraphQL API
-  that `gh issue` and `gh pr` use
-  ([#1484](https://github.com/rysweet/amplihack-rs/issues/1484)).
+  issues and pull requests through `gh`. If the session blocks GraphQL,
+  `gh issue` and `gh pr` can fail.
 - **Skill-to-agent redirect.** The `pre-tool-use` hook's redirect from a skill
   name to the matching agent compares bare names. Plugin skills are namespaced
   (`amplihack:…`), so under the plugin that redirect does not trigger.

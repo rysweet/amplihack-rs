@@ -519,7 +519,7 @@ shell(git push -d:*)
 The `:*` suffix is the prefix form GitHub documents for shell rules:
 `shell(git:*)` matches `git push` but not `gitea`, while a bare value is
 documented as matching literally. See
-[Verified behaviour and open checks](./dangerous-command-policy.md#verified-behaviour-and-open-checks).
+[Verified behaviour and limits](./dangerous-command-policy.md#verified-behaviour-and-limits).
 
 The quotes in `--deny-tool 'shell(pkill:*)'` are shell syntax, needed only when
 you type the flag at a prompt yourself. The value amplihack passes holds no
@@ -543,8 +543,8 @@ amplihack passes both and does not enforce a precedence between them.
   when they are built, so no argument of yours can suppress one. If you deny
   the same prefix yourself, Copilot receives `--deny-tool` twice for it, in
   whichever spellings were used; both deny the same command. Whether Copilot
-  accepts the repetition is recorded as an open check in
-  [Verified behaviour and open checks](./dangerous-command-policy.md#verified-behaviour-and-open-checks).
+  accepts the repetition is not verified; see
+  [Verified behaviour and limits](./dangerous-command-policy.md#verified-behaviour-and-limits).
   Suppressing a duplicate by scanning adjacent arguments could drop a rule
   when Copilot reads `--deny-tool` as the value of another flag.
 - Entries from `policy.deny_commands` in `~/.amplihack/config.toml` follow the
@@ -554,11 +554,9 @@ amplihack passes both and does not enforce a precedence between them.
 
 Whether Copilot CLI resolves a `--deny-tool` over a session approval or an
 allow flag, and whether it accepts a multi-token prefix such as
-`shell(git push --force:*)` at all, are third-party behaviours recorded with the
-version they were checked against in
-[Verified behaviour and open checks](./dangerous-command-policy.md#verified-behaviour-and-open-checks).
-Until those checks are settled, the Copilot rendering is the weakest of the
-three.
+`shell(git push --force:*)` at all, are not
+[verified](./dangerous-command-policy.md#verified-behaviour-and-limits).
+That makes the Copilot rendering the weakest of the three.
 
 ---
 

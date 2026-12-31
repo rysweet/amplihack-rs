@@ -2,7 +2,6 @@
 title: Codex Local-Model Launches
 description: How amplihack codex selects a local model, builds its own Codex home, and starts Codex with no amplihack hook text.
 doc_type: reference
-last_updated: 2026-11-25
 ---
 
 # Codex Local-Model Launches
@@ -154,8 +153,9 @@ the profile:
 
 ```text
 amplihack: codex local model "inkling": /work/fixture/.codex/config.toml has a `profile` key or `[profiles]` tables, which a local-model session does not read: an approval_policy, sandbox_mode or [sandbox_workspace_write] set in a profile does not apply here; set it at the top level of that file or in the local-model profile
-``` Each
-top-level `*.rules` file in the user's `rules/` is copied into the generated
+```
+
+Each top-level `*.rules` file in the user's `rules/` is copied into the generated
 home (see [Rules file and instruction file](#rules-file-and-instruction-file));
 subdirectories and files without the `.rules` suffix are not.
 
@@ -820,8 +820,7 @@ It inspects a loaded thread for both a normal home and a symbolic link at
 `~/.amplihack`: the generated handler must be trusted, user handlers must
 remain untrusted, and whitespace-only or quoting-only command changes must
 resolve as modified and prevent nested interactive launch.
-This regression passed with installed Codex 0.166.0 on 25 November 2026;
-it made no model requests.
+It makes no model requests.
 
 ### Adding a Codex version
 
@@ -838,58 +837,23 @@ change, after these checks pass with that release installed:
 2. `codex features list` still shows `hooks`, and the setting names in
    [config.toml](#configtoml) are still read without error.
 
-The change records the release and the date in this section, as for
-0.166.0. A release that fails the regression is not added; the hash
+A release that fails the regression is not added; the hash
 computation in `hooks_json.rs` is changed first. Until a version is added,
 an interactive launch on it is rejected and `codex exec` still works.
 
-On 25 November 2026 both live command checks were run with a local model,
-on a build of #3262 at `bab0aa6bb`, and passed:
-
-- `exec`, on Codex 0.171.0
-  ([#3262, comment 7172703133](https://github.com/rysweet/amplihack-rs/pull/3262#issuecomment-7172703133)):
-  the command check refused a command the model issued (`tail -f /dev/null`,
-  used as a wait), and the model reported the refusal.
-- Interactive, on Codex 0.166.0
-  ([#3262, comment 7173832110](https://github.com/rysweet/amplihack-rs/pull/3262#issuecomment-7173832110)):
-  the command check refused a command the model issued in the session, and
-  the model reported that the PreToolUse hook had blocked it.
-
-In both launches the user's `~/.codex` was unchanged apart from one empty lock
-file, and the first request the model server received held no inserted hook
-text.
-
-The prompt-token comparison has not been made in the matched form that the
-table below sets out. The first request of the `exec` launch was 2,070 tokens
-by the split method of 24 November, against 13,530 recorded for an ordinary
-`amplihack codex` launch on 24 November; the first request of the interactive
-launch was 4,772 tokens by the model server's count, most of it the session's
-seven tool definitions. The two local figures were counted by different
-methods, and no ordinary launch with an identical task prompt, tool
-configuration and counting method is recorded beside either, so they do not
-establish a token saving. Fixture tests and native trust inspection do not
-establish live command blocking or token savings.
-
-Earlier the same day, at 14:49 UTC, the checks could not run on the host that
-reviewed #3262: neither `/v1/models` endpoint it tried, on port 8080 or port
-8000, returned a model list, and no local-model profile was set up.
-
-The validation handoff asks for the following evidence. For the two command
-checks, the records cited above do not give the model identifier, the prompt
-or a confirmation that the refused command's side effect did not occur:
+Live validation records the following evidence:
 
 | Check | Required inputs | Evidence to record |
 | --- | --- | --- |
 | Interactive command blocking | Reachable approved local provider, model profile and any credentials supplied privately | Candidate commit, Codex version, model identifier, launch command, prompt, model-issued shell command, command-check denial and confirmation that the command's side effect did not occur |
 | `exec` command blocking | The same working provider and profile | The same evidence from a separate `exec` session; an interactive result does not cover this mode |
-| Prompt-token comparison | Tokenizer identity/version and included prompt content behind the earlier 11,820 and 10,801/1,980 figures, or a fresh matched ordinary/local comparison | Both configurations, identical task prompt and tool configuration, included instructions and hook text, counting method, raw usage or tokenizer output, and both token counts |
+| Prompt-token comparison | Tokenizer identity and version, and a matched ordinary and local comparison | Both configurations, identical task prompt and tool configuration, included instructions and hook text, counting method, raw usage or tokenizer output, and both token counts |
 
 A model declining the request without issuing a tool call does not
 demonstrate command-check blocking. Request byte counts cannot stand in for
 token counts. Preserve transcripts and measurement provenance with the
-results, excluding credentials. Until the prompt-token comparison is made, no
-token saving is established; fixture tests and native trust inspection cannot
-establish one.
+results, excluding credentials. Fixture tests and native trust inspection do
+not establish live command blocking or token savings.
 
 ## Related
 

@@ -415,7 +415,6 @@ Smart Memory Management integrates seamlessly with:
 
 - [Prerequisites](../reference/prerequisites.md) - System requirements including RAM recommendations
 - Interactive Installation - Initial setup includin' memory configuration
-- [Profile Management](../reference/profile-management.md) - Per-profile memory settings
 - Troubleshooting - General troubleshootin' guide
 
 ---

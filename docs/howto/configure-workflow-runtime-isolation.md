@@ -3,8 +3,6 @@
 Use this guide to inspect, override, and troubleshoot where workflow runtime
 output is written.
 
-Updated: 2026-11-12
-
 ## Contents
 
 - [Use the default runtime root](#use-the-default-runtime-root)

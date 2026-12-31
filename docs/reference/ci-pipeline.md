@@ -20,20 +20,20 @@ push / pull_request / merge_group
    ├─ check (Lint & Format) ───── required
    ├─ test (Test) ─────────────── required
    ├─ install-smoke (Install Smoke Test) ── required
-   └─ cross-compile (Build <target>) × 4 ── required (all 4 legs)
+   └─ cross-compile (Build <target>) ── required (every leg)
 
 release ── (tag push only) needs: [test, cross-compile]
 ```
 
 The validation jobs **fan out from the trigger in parallel** — `check`, `test`,
-`install-smoke`, and the four `cross-compile` legs have no `needs:` dependency on
-each other, so none idles waiting on `check`. Only `release` declares
-`needs: [test, cross-compile]`, and it runs only on `v*` tags after `test` and
-every `cross-compile` leg succeed.
+`install-smoke`, and the `cross-compile` legs have no `needs:` dependency on
+each other, so none idles waiting on `check`. `release` declares
+`needs: [test, cross-compile]` and runs only on `v*` tags; `sccache-prune`,
+which tidies caches on `main`, waits for the validation jobs.
 
-Running `test` concurrently with `check` (rather than behind it) roughly halves
+Running `test` concurrently with `check` (rather than behind it) shortens
 the required-check critical path; a `check` failure still blocks the merge
-independently, so correctness is unchanged. See
+independently, so correctness does not depend on the order. See
 [CI Wall-Clock Parallelization](ci-wallclock-parallelization.md) for the timing
 rationale and the tag-conditional release-optimization profile.
 
@@ -42,8 +42,7 @@ rationale and the tag-conditional release-optimization profile.
 The workspace pins its Rust toolchain in `rust-toolchain.toml` at the repository
 root, so local `cargo`, pre-commit, and CI all resolve to the **same** compiler
 and lint set. A new stable release cannot introduce surprise clippy/fmt failures
-because the pinned channel does not move until the file is bumped (this replaces
-the `@stable` drift that forced the emergency lint fix in PR #878).
+because the pinned channel does not move until the file is bumped.
 
 ```toml
 # rust-toolchain.toml
@@ -53,8 +52,9 @@ components = ["rustfmt", "clippy"]
 ```
 
 Every job in **every** build workflow installs the toolchain with a
-version-pinned `dtolnay/rust-toolchain@1.97.0` action that matches the file.
-This includes `ci.yml` (build, test, clippy, and the cross-compile matrix), the
+version-pinned action that matches the file, written here as
+`dtolnay/rust-toolchain@1.97.0` (the workflows name a commit SHA with that
+version in a trailing comment). This includes `ci.yml` (build, test, clippy, and the cross-compile matrix), the
 `publish-snapshot.yml` release matrix, and the **Auto Release**
 (`release.yml`) cross-build matrix. Cross-compile legs add
 `targets: ${{ matrix.target }}` on top so the target's `rust-std` is installed
@@ -66,17 +66,14 @@ override is exactly why the action ref and the file **must** name the same
 version — a mismatch is not merely slower, it can be fatal on cross-compile
 legs:
 
-> **Why `@stable` breaks cross builds (issue #935).** When a workflow used
-> `dtolnay/rust-toolchain@stable` with `targets: ${{ matrix.target }}`, the
-> action installed the _stable_ toolchain and added the cross target's
-> `rust-std` **to stable**. At build time `rust-toolchain.toml` overrode
-> resolution back to `1.97.0` — a toolchain that never received the cross
-> target's `rust-std` — so `cargo build` failed with
-> `error[E0463]: can't find crate for std`. The `aarch64-unknown-linux-gnu` leg
-> (built on `x86_64` `ubuntu-latest`) failed on every `main` push. Pinning the
-> action to `@1.97.0` installs `rust-std` into the same toolchain that is used
-> at build time, resolving the error. The build matrix in `ci.yml` never hit
-> this because it was already pinned to `@1.97.0`.
+> **Why `@stable` breaks cross builds.** With
+> `dtolnay/rust-toolchain@stable` and `targets: ${{ matrix.target }}`, the
+> action installs the _stable_ toolchain and adds the cross target's
+> `rust-std` **to stable**. At build time `rust-toolchain.toml` overrides
+> resolution back to the pinned channel, which never received that `rust-std`,
+> so `cargo build` fails with `error[E0463]: can't find crate for std`. Pinning
+> the action to the file's version installs `rust-std` into the toolchain that
+> is used at build time.
 
 The rule: any `dtolnay/rust-toolchain@<ref>` that supplies `targets:` for a
 cross build **must** equal the `rust-toolchain.toml` channel. Prefer keeping
@@ -84,11 +81,11 @@ _all_ build-job refs pinned to the file's channel so target `rust-std` always
 lands in the resolved toolchain.
 
 CI's `aarch64-unknown-linux-gnu` check runs natively on `ubuntu-24.04-arm`.
-It uses the runner's C/C++ toolchain, avoiding the GNU cross-toolchain package
-installation that failed when Ubuntu's package mirrors could not be resolved.
-The target and required check name remain `aarch64-unknown-linux-gnu`.
+It uses the runner's C/C++ toolchain, so no GNU cross-toolchain package has to
+be installed from Ubuntu's mirrors. The target and required check name are
+`aarch64-unknown-linux-gnu`.
 
-The two macOS legs of the `ci.yml` build matrix also run
+The macOS legs of the `ci.yml` build matrix also run
 `cargo check --locked --tests -p amplihack-cli -p amplihack-utils -p amplihack-hooks`.
 The release build compiles neither `cfg(test)` nor `debug_assertions` code,
 so without this step no macOS job compiles the Unix test fixtures or
@@ -100,14 +97,14 @@ The step uses the dev profile, which keeps `debug_assertions` on; with
 
 The **Auto Release** workflow (`.github/workflows/release.yml`) builds a
 per-target artifact matrix. Its native-arch legs run on a host whose
-architecture already matches the target, but two legs cross-build:
+architecture already matches the target, but these legs cross-build:
 
 | Target                       | Runner          | Kind        |
 | ---------------------------- | --------------- | ----------- |
 | `aarch64-unknown-linux-gnu`  | `ubuntu-latest` | cross-arch  |
 | `x86_64-apple-darwin`        | `macos-latest`  | cross-arch  |
 
-Both cross legs install the toolchain with `dtolnay/rust-toolchain@1.97.0` and
+The cross legs install the toolchain with `dtolnay/rust-toolchain@1.97.0` and
 `targets: ${{ matrix.target }}`, matching `rust-toolchain.toml`:
 
 ```yaml
@@ -118,12 +115,9 @@ Both cross legs install the toolchain with `dtolnay/rust-toolchain@1.97.0` and
 ```
 
 Because the action ref equals the file's channel, the target's `rust-std` is
-added to the **same** `1.97.0` toolchain that `rust-toolchain.toml` resolves to
-at build time. This is exactly what fixed the every-`main`-push failure in which
-both cross legs aborted with `error[E0463]: can't find crate for std` while the
-native legs passed (issue #939). It is the same drift class first resolved for
-`publish-snapshot.yml` in #935/#948; `release.yml` is now pinned and fully
-covered by the regression guard below — there is no remaining tracked drift.
+added to the **same** toolchain that `rust-toolchain.toml` resolves to at build
+time. The [regression guard](#regression-guard-toolchain-ref-invariant) below
+covers `release.yml`.
 
 ### A release follows green CI on the same commit
 
@@ -140,12 +134,8 @@ on:
   workflow_dispatch:
 ```
 
-Auto Release previously ran on `push: branches: [main]` — a sibling of CI on the
-same event rather than a consumer of its result — so it built and published
-while CI was still deciding. Two releases went out over red CI and were then
-installed on hosts: `v1.2.163` (Auto Release run 43619141276, CI run
-43619141356 failed) and `v1.2.164` (Auto Release run 43647760173, CI run
-43647760163 failed). Issue #2740.
+A release started by the push itself would build and publish while CI was still
+deciding, and could put a release with red CI onto hosts.
 
 #### What admits a run
 
@@ -227,8 +217,8 @@ Either path therefore names the CI run that admitted the release.
   (`${{ github.workflow }}-${{ github.event.workflow_run.head_repository.full_name || github.repository }}-${{ github.event.workflow_run.head_branch || github.ref_name }}`)
   with `cancel-in-progress: false`. One release is in flight per branch and a
   second one queues behind it instead of cancelling it, so a stale run can
-  never stop a newer commit's release part-way through. #1356's invariant holds
-  without cancellation: nothing is written to `main` or to the tag namespace
+  never stop a newer commit's release part-way through. No partial release is
+  left behind without cancellation: nothing is written to `main` or to the tag namespace
   before the `release` job, so a run that never reaches that job leaves nothing
   behind either way. Queueing cannot resurrect an old commit, because a queued
   run that finally starts finds that `main` has moved past its commit and
@@ -282,7 +272,7 @@ Either path therefore names the CI run that admitted the release.
 
   One case is exempt: a commit that already carries a tag in this series. That
   short-circuit runs *before* the comparison and must stay there, because it is
-  the repair path for the one failure #1356 cannot prevent — `Push tag`
+  the repair path for the one failure that tagging last cannot prevent: `Push tag`
   succeeds, `Create GitHub Release` fails, and a public tag is left with no
   release behind it. The repair is a re-run, which reuses the original SHA, so
   by the time anyone notices, `main` has moved; behind the comparison the
@@ -443,7 +433,7 @@ Bump deliberately, in its own PR:
 
 1. Edit `channel` in `rust-toolchain.toml`.
 2. Update every `dtolnay/rust-toolchain@<version>` ref in the build workflows to
-   match — the four refs in `ci.yml`, the ref in `publish-snapshot.yml`, and the
+   match: those in `ci.yml`, the ref in `publish-snapshot.yml`, and the
    cross-build ref in `release.yml`.
 3. Run `cargo clippy -- -D warnings && cargo fmt --check && cargo nextest run
    --workspace --locked` locally, fix any new lints, and open the PR.
@@ -453,7 +443,7 @@ focused on lint fallout rather than mixing it with feature work.
 
 ### Regression guard: toolchain-ref invariant
 
-To stop this drift class from recurring, a static check asserts that every
+To prevent that mismatch, a static check asserts that every
 build-job `dtolnay/rust-toolchain@<ref>` in `.github/workflows/*.yml` equals the
 `rust-toolchain.toml` channel:
 
@@ -505,23 +495,23 @@ producer dies of `SIGPIPE` — or, where `SIGPIPE` is **ignored** (a disposition
 that survives `exec` and is common in CI), bash's `printf` reports
 `write error: Broken pipe` and returns 1. `pipefail` promotes either outcome to
 the pipeline's status, the command substitution yields `""`, and under `set -e`
-the step dies. This is the mechanism behind #1426.
+the step dies.
 
-Whether it fires at a given input size is a **race on the 64 KB pipe buffer**.
-The same code was green on bash 5.3.9 and red on the runner's 5.2.21, and an
-earlier 300-run attempt to reproduce a sibling failure came back clean. Execution
-cannot establish absence, so the invariant is asserted **statically**:
+Whether it fires at a given input size is a **race on the pipe buffer**, and it
+can differ between bash versions. Repeated clean runs do not show that it cannot
+happen, so execution cannot establish absence, and the invariant is asserted
+**statically**:
 
 ```bash
 bash tests/issue_1434_no_early_exit_pipelines.sh
 ```
 
 The guard derives its script list from `.github/workflows/*.yml` rather than from
-a path glob — a `tests/` glob misses the 17 scripts under
-`amplifier-bundle/recipes/tests/` — and fails on any `| head`, `| tail`, or
+a path glob (a `tests/` glob misses the scripts under
+`amplifier-bundle/recipes/tests/`), and fails on any `| head`, `| tail`, or
 `grep -m` stage in them. It first runs itself against known-bad and known-good
 fixtures, so a detector that has stopped discriminating fails loudly instead of
-passing vacuously. #1429's `D4-no-early-exit` applies the same rule to the
+passing vacuously. The `D4-no-early-exit` check applies the same rule to the
 branch-name derivation inside `workflow-worktree.yaml`.
 
 **Fix by removing the early exit, never by suppressing the status.** Use a shell
@@ -573,12 +563,12 @@ test:
   does not execute doctests — the explicit step preserves that coverage.
 - **`cache-targets: false`** — the workspace links large native artifacts (Kuzu,
   cxx); restoring `target/` can exhaust runner disk before tests start, so
-  target output is never cached (issue #744). nextest lowers peak disk; caching
+  target output is never cached. nextest lowers peak disk; caching
   `target/` here would fight that.
 - **One process locally, one per test in CI.** Every file in
   `crates/amplihack-cli/tests/` is a module of one test binary,
   `cli_integration` (crate root `crates/amplihack-cli/tests/main.rs`; the
-  package sets `autotests = false`). A former target is selected with a module
+  package sets `autotests = false`). One file's tests are selected with a module
   filter, for example
   `cargo test -p amplihack-cli --test cli_integration cargo_cxx_pin::`.
   nextest runs each test in its own process, but a local `cargo test` runs all
@@ -621,10 +611,8 @@ test binary**: the single `integration` target, whose crate root is
 file to `tests/integration/` and declare it in `main.rs` with
 `#[path = "<file>.rs"] mod <name>;`. Each separate test target is another
 binary that has to be linked, and sccache cannot cache test binaries, so the
-CI Test job pays for each one on every run. Merging the 74 former targets
-into one cut link work in the uncacheable tail roughly in half (measured
-locally: 235 -> 162 links, 872 s -> 324 s of link time). Run one former
-target's tests with:
+CI Test job pays for each one on every run. One binary keeps that link work
+low. Run one module's tests with:
 
 ```bash
 cargo test -p amplihack --test integration ci_speedup_optimization::
@@ -634,8 +622,8 @@ cargo nextest run -p amplihack -E 'binary(integration) and test(/^ci_speedup_opt
 The package's own `bins/amplihack/tests/` directory follows the same rule.
 Each file there is a module of the `amplihack_bin` target, whose crate root is
 `bins/amplihack/tests/main.rs`, and the package sets `autotests = false` so
-Cargo does not also build each file as a target of its own. A module keeps the
-name of its former target:
+Cargo does not also build each file as a target of its own. A module is named
+after its file:
 
 ```bash
 cargo test -p amplihack --test amplihack_bin spec_conformance_process::
@@ -654,8 +642,8 @@ and the test-target list is read from `cargo metadata`, not parsed from
 ## Disk management
 
 The `test` job frees runner disk with `jlumbroso/free-disk-space` before
-installing the toolchain, deterministically reclaiming tens of gigabytes and
-replacing the earlier hand-rolled `sudo rm -rf …` step (issue #744).
+installing the toolchain, deterministically reclaiming space that the workspace
+test build needs.
 
 ```yaml
 - uses: jlumbroso/free-disk-space@<sha>
@@ -670,9 +658,9 @@ replacing the earlier hand-rolled `sudo rm -rf …` step (issue #744).
 ```
 
 The step is scoped to `test` (highest peak footprint). `install-smoke` and
-`cross-compile` build the release profile without the test artifacts and have
-not hit the disk ceiling. If a future dependency pushes them against the limit,
-add the same step rather than caching `target/`.
+`cross-compile` build the release profile without the test artifacts and need
+less disk. If a dependency pushes them against the limit, add the same step
+rather than caching `target/`.
 
 ## Caching
 
@@ -703,7 +691,7 @@ usable binary the job writes `RUSTC_WRAPPER=`, skips the disk-cache steps and
 `sccache --show-stats`, prints
 `::warning::sccache binary unavailable (cache miss and download failed); building without RUSTC_WRAPPER`
 and builds uncached. There is no retry, sleep or timeout: a failed download is
-handled by building uncached, not by waiting (issue #2105). Test the fallback
+handled by building uncached, not by waiting. Test the fallback
 with `gh workflow run ci.yml --ref <branch> -f simulate_sccache_missing=true`;
 the dispatch input is declared in `.github/workflows/ci.yml`.
 
@@ -729,9 +717,9 @@ commit supplies the pin that the new pin is ordered against:
 
 For a pull request this means that a branch which leaves the pin alone is
 never flagged after `main`'s pin moves on, while a stale branch that changes
-the pin is judged against `main` as it is now. For example, a branch cut when
-the pin was `a70d522` that moves it to `b4a82e7` fails if `main` has since
-moved to `4d5187e`, because `b4a82e7` is an ancestor of `4d5187e`.
+the pin is judged against `main` as it is now. For example, a branch that moves
+the pin forward still fails if `main` has since moved to a descendant of the
+branch's new pin.
 
 A push whose `before` SHA is all zeros, as when a branch is created, has no
 baseline and passes with a notice. If the pin is unchanged against the
@@ -758,7 +746,7 @@ recognises only the trailer block in the final paragraph of a message. A
 check fails as if no trailer were present. When a trailer is found, the check
 passes and writes both SHAs, the relationship and every reason to the log and
 the step summary. The trailer is an audit record, not an approval; code review
-remains the control.
+is the control.
 
 Four limits apply. On push the check reports after the merge has happened. A
 squash merge keeps the trailer only if it survives in the final paragraph of
@@ -769,26 +757,19 @@ explains why none is available today. A push whose `before` commit is absent
 after a force-push exits 2, because there is no base to compare against; rerun
 or re-push to clear it.
 
-The check was added under issue #1593. `main`'s pin went from `a70d522` to
-`b4a82e7` and then to `4d5187e`, a descendant of `b4a82e7`; it was not rolled
-back on `main`. The `Argument list too long` failures that prompted the check
-returned locally when a runner built from `4d5187e`, which contains
-rysweet/amplihack-recipe-runner#161 and
-rysweet/amplihack-recipe-runner#162, was replaced in `~/.cargo/bin`
-by one built from `b4a82e7`. The [installer downgrade
-guard](recipe-runner-validation.md#installer-downgrade-guard) prevents that
-replacement; this check prevents the equivalent change reaching `main`.
+The [installer downgrade
+guard](recipe-runner-validation.md#installer-downgrade-guard) stops an older
+runner replacing a newer one on a host; this check prevents the equivalent
+change reaching `main`.
 
 ## Required checks and merge governance
 
-> **Updated 9 Nov 2026:** this section used to say only 3 checks were
-> required and that the other build legs ran in a merge queue. Both were
-> wrong. [Branch protection on main](../contributing/branch-protection.md) is
-> the record; where this section disagrees with it, that page wins.
+[Branch protection on main](../contributing/branch-protection.md) is the record;
+where this section disagrees with it, that page wins.
 
-Branch protection on `main` requires these 7 checks, all from `ci.yml`:
-**Lint & Format** (`check`), **Test** (`test`), **Install Smoke Test**, and all
-four `cross-compile` legs: **Build x86_64-unknown-linux-gnu**,
+Branch protection on `main` requires these checks, all from `ci.yml`:
+**Lint & Format** (`check`), **Test** (`test`), **Install Smoke Test**, and the
+`cross-compile` legs: **Build x86_64-unknown-linux-gnu**,
 **Build aarch64-unknown-linux-gnu**, **Build x86_64-apple-darwin** and
 **Build aarch64-apple-darwin**. The "require branches to be up to date"
 (strict) setting is off.
@@ -811,18 +792,16 @@ does not offer one on a user-owned repository. See
 Branch protection governs what reaches `main`. A separate rule governs what
 reaches a published release: on the automatic path **Auto Release** starts only
 from a successful `CI` run on a `main` push and builds the commit that run
-tested, so the seven required checks also stand between such a commit and its
+tested, so the required checks also stand between such a commit and its
 release. A `workflow_dispatch` release is held to a successful CI run on the
 same commit, but not to `main`: see
 [A release follows green CI on the same commit](#a-release-follows-green-ci-on-the-same-commit).
 
 ## Action pinning and token permissions
 
-Third-party actions that execute during a job are pinned to a full 40-character
-commit SHA with a trailing version comment (`taiki-e/install-action`,
-`jlumbroso/free-disk-space`), so a moved tag cannot change what runs. First-party
-GitHub actions and the widely used `Swatinem/rust-cache` / `dtolnay/rust-toolchain`
-keep their major-version / channel tags.
+Actions that execute during a job, GitHub's own included, are pinned to a full
+commit SHA with a trailing version comment, so a moved tag cannot change what
+runs.
 
 The workflow declares a least-privilege `permissions: contents: read` at the top
 level; only `release` escalates to `contents: write`, and only on `v*` tags.

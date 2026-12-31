@@ -42,6 +42,6 @@ no `Database` attribute. Keep the test directory out of the package namespace.
 
 - [LadybugDB Code Graph](../concepts/kuzu-code-graph.md) — Rust-native graph layer in amplihack-rs
 - [Resolve LadybugDB Linker Errors](../howto/resolve-kuzu-linker-errors.md) — Troubleshooting LadybugDB builds
-- [Ladybug Migration](../howto/ladybug-migration-guide.md) — `kuzu_store` → `ladybug_store` upgrade guide
+- The Rust memory backend uses native `lbug` bindings. It needs no Python `kuzu_store` import.
 - [pytest importorskip docs](https://docs.pytest.org/en/stable/reference/pytest.html#pytest.importorskip) — upstream library documentation
 - [kuzu Python bindings](https://docs.kuzudb.com/client-apis/python/) — upstream library

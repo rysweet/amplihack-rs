@@ -2,13 +2,9 @@
 
 This directory contains specialized agents that extend Claude Code's capabilities for the amplihack framework.
 
-## Recently Added Agents (2025-10-27)
+## Knowledge Work Agents
 
-### Knowledge Work Agents
-
-These agents were ported from amplifier to enhance amplihack's knowledge processing and complexity management capabilities:
-
-#### 1. knowledge-archaeologist
+### knowledge-archaeologist
 
 **Value: HIGH** - Traces evolution of knowledge and identifies valuable abandoned approaches
 

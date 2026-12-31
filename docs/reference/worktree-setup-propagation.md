@@ -121,7 +121,7 @@ parent run's value.
 root, and otherwise exits non-zero; each step assigns the result to a local
 `WORKTREE_SETUP_WORKTREE_PATH` and decides what a failure means (see the
 tool's header and
-[Step outputs ignore inherited bare variables](auto-drive-to-merge.md#step-outputs-ignore-inherited-bare-variables)).
+[Reading step outputs](loop-health-evaluator.md#reading-step-outputs-recipe_var-only)).
 
 ### Directory access tiers
 

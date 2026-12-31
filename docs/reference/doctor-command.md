@@ -24,12 +24,12 @@ amplihack doctor
 
 | Code | Meaning |
 |------|---------|
-| `0` | All 5 checks passed |
+| `0` | All checks passed |
 | `1` | One or more checks failed |
 
 ## Checks
 
-`doctor` runs 5 checks in order. Each check prints one line of output.
+`doctor` runs these checks in order.
 
 ### Check 1 — hooks installed
 

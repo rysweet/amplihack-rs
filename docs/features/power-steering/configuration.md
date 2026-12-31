@@ -652,7 +652,6 @@ git add .claude/tools/amplihack/considerations.yaml
 
 - [Technical Reference: Merge Preferences](../../reference/power-steering-merge-preferences.md) - Developer docs
 - [considerations.yaml Schema](../../reference/power-steering-checker-configuration.md) - Complete YAML reference (coming soon)
-- [USER_PREFERENCES.md Reference](../../reference/profile-management.md) - Complete preferences reference
 
 ---
 

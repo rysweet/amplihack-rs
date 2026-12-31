@@ -135,7 +135,7 @@ and recorded as resumable, and the same command launched again resumes at the
 step with its whole prompt. `issue_2911_prompt_loss_resumes` runs that path on
 the pinned runner. No amplihack code relaunches a run by itself; whatever
 started it does (auto-drive stops a drive as `USAGE_LIMIT`,
-[auto-drive](./auto-drive-to-merge.md#usage-limits-are-not-stuck-or-hand-off)).
+[auto-drive](./auto-drive-to-merge.md#how-a-run-ends)).
 The resume starts at the failed step when the checkout ignores
 `.claude/runtime/`, as the worktrees the bundled workflow uses do
 ([workflow runtime artifacts](./workflow-runtime-artifacts.md)); elsewhere it

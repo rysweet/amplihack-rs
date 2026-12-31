@@ -557,5 +557,4 @@ pip install --no-index --find-links=./packages defusedxml pytest
 
 ---
 
-**Last Updated**: 2025-11-08
 **Maintained By**: amplihack project

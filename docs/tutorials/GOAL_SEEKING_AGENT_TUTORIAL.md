@@ -558,11 +558,6 @@ Iteration 1:
   Result: ACCEPT (+0.05 L2, +0.25 L3, no regression)
 ```
 
-### Historical Results
-
-A 5-loop cycle improved overall scores from 83.2% to 96.6% (+13.4%). The
-biggest single win was source-specific fact filtering (+53.3% on L2).
-
 ### Exercise
 
 An agent has baseline L1=0.90, L2=0.40. After a change, L1=0.70, L2=0.80.

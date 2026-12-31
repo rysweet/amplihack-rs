@@ -1,7 +1,6 @@
 ---
 title: "Tutorial: Enable the Copilot parity control plane"
 description: "Launch amplihack with GitHub Copilot CLI, verify staged hooks, and validate the Rust-backed parity control plane end to end."
-last_updated: 2026-03-24
 review_schedule: as-needed
 owner: amplihack
 doc_type: tutorial

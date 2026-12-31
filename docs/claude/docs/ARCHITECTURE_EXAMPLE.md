@@ -280,7 +280,6 @@ This would create `~/.amplihack/.claude/docs/INVESTIGATION_HOOK_EXECUTION_BUG.md
 - **Choice**: Always prompt user for explicit consent
 - **Rationale**:
   - User control over filesystem operations
-  - Explicit requirement from issue #1097
   - Respects user workflow preferences
   - No surprise file creation
 - **Trade-offs**:

@@ -347,7 +347,7 @@ keeps the runner's own marker last.
 A supervising loop reads this field from the **last** marker in a child's log
 instead of searching the transcript. `autodrive_loop.sh` does so through
 `terminal_refusal` in
-[`autodrive_refusal.sh`](auto-drive-to-merge.md#autodrive_refusalsh), which
+[`autodrive_refusal.sh`](../../amplifier-bundle/tools/autodrive_refusal.sh), which
 treats a child as refused only when it exited `79` or its last marker has
 `"structural_refusal": true`:
 

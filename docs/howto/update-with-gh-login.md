@@ -1,7 +1,6 @@
 ---
 title: Update amplihack with gh's login
 description: Let amplihack update look up and download releases with the GitHub login that gh already holds, and read the message when GitHub refuses a request.
-last_updated: 2026-11-22
 review_schedule: as-needed
 owner: amplihack-maintainers
 doc_type: howto

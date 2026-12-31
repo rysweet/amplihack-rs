@@ -1,6 +1,6 @@
 # Gemini Agent Binary Reference
 
-`gemini` is an agent binary on a par with `codex` (issue #3819). This page
+`gemini` is an agent binary on a par with `codex`. This page
 says how amplihack resolves it, starts it, gives it a prompt and the
 system-prompt text, and delivers its hooks. The flags and payloads are those
 of Gemini CLI 0.74.0, read from its `gemini --help` (frozen in
@@ -8,9 +8,8 @@ of Gemini CLI 0.74.0, read from its `gemini --help` (frozen in
 and the documentation in its npm package.
 
 The model ids and the shapes of Gemini's JSON result and stop report are read
-from the released source at the v0.74.0 tag, not from a live run: no Gemini
-CLI or Gemini account was available when they were taken. The lines that
-decide them are frozen, with the archive's checksum, in
+from the released source at the v0.74.0 tag, not from a live run. The lines
+that decide them are frozen, with the archive's checksum, in
 `fixtures/gemini-models-0.74.0.ts.txt` and
 `fixtures/gemini-json-output-0.74.0.ts.txt`, and tests check the shipped ids
 and the parser's inputs against them. `fixtures/gemini-result-0.74.0.json`

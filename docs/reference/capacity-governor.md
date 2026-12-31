@@ -10,13 +10,12 @@ sustain. It never moves a login between accounts; that remains the
 
 The governor is off by default. Turn it on with
 `amplihack config set governor.enabled true`, or for one shell with
-`AMPLIHACK_GOVERNOR=1`. It ships off because the owner has retired every
-admission control and capacity hold: no amplihack-rs session may be paused,
-held back or queued behind a concurrency cap because of capacity unless the
-user asks for it. Turned on, the governor caps concurrent top-level starts
-(4 by default), so a default-on build would put that cap back on every host
-that installs it. `AMPLIHACK_GOVERNOR=off` turns it off again, whatever the
-config says.
+`AMPLIHACK_GOVERNOR=1`. It is off by default so that no amplihack-rs session is
+paused, held back or queued behind a concurrency cap because of capacity unless
+the user asks for it. Turned on, the governor caps concurrent top-level starts
+(`governor.max_concurrency`), so a default-on build would put that cap on every
+host that installs it. `AMPLIHACK_GOVERNOR=off` turns it off again, whatever
+the config says.
 
 ## Contents
 
@@ -169,8 +168,8 @@ The governor does not choose a profile. It charges the start to the active
 profile, the one the default-login pointer names. The pool it checks is the
 active profile plus every other listed profile that is eligible: profiles
 marked as overflow (credit-backed) or API-key profiles are left out, so their
-capacity never counts as room. Overflow stays behind the rotator's own gate
-([#1781](https://github.com/rysweet/amplihack-rs/pull/1781)). A start is
+capacity never counts as room. Overflow stays behind the rotator's own gate.
+A start is
 admitted when **any** profile in the pool has room after the reserve is
 applied.
 
@@ -216,7 +215,7 @@ A profile whose reading has a weekly window and no session window is
 
 A profile whose reading has neither window is unknown and is left out of the
 pool. So is a profile with a window that fails the rotator's plausibility
-rule, `usage::plausible` (issue #1844): a percentage that is not finite, or a
+rule, `usage::plausible`: a percentage that is not finite, or a
 `resets_at` more than one day before or eight days after the time the reading
 was observed. The governor calls that same function rather than keeping a
 plausibility rule of its own. A percentage outside 0 to 100 is clamped, not rejected: a stored 150% is an
@@ -249,7 +248,7 @@ window is exhausted, but never that it has room.
   while nothing runs. Left out, it counts as a profile with no reading.
 
 The rotator applies the same kind of test before it trusts a stored reading
-(`fresh_reading`, issue #1844), with its own limit,
+(`fresh_reading`), with its own limit,
 `AMPLIHACK_PROFILE_USAGE_PASSIVE_MAX_AGE_SECS` (default 300 seconds). That
 limit decides whether a stored reading may stand in for a direct read made
 just before a switch, so it is short. The governor reads only stored
@@ -511,8 +510,7 @@ sessions and detached runs.
 
 A start inside a running recipe is not held by weekly or session
 exhaustion either. The usage-limit supervisor owns that wait
-([usage-limit wait](profile-command.md#usage-limit-wait), issues #1618 and
-#1801), and the governor leaves it to the supervisor rather than running a
+([usage-limit wait](profile-command.md#usage-limit-wait)), and the governor leaves it to the supervisor rather than running a
 second, shorter wait of its own. The agent step starts, the provider prints
 its own limit message with the reset, and the supervisor waits for that
 reset or for any login with capacity, then runs the step again. A limit that
@@ -614,7 +612,7 @@ exit 80 with `wait-expired` when it runs out.
 
 The governor is off unless the user turns it on: `governor.enabled` defaults
 to `false`. While it is off it reads and writes no state, prints nothing, and
-the commands behave as they did before the governor existed.
+the commands behave as if there were no governor.
 `AMPLIHACK_GOVERNOR` set to `on`, `1` or `true` turns it on; `off`, `0` or
 `false` turns it off. The variable outranks `governor.enabled`; any other
 value is ignored.
@@ -864,9 +862,8 @@ Status never prints account keys, emails, task text or `claude` arguments.
 
 ## Fail-open compared with overflow
 
-The governor and the rotator's overflow gate
-([#1781](https://github.com/rysweet/amplihack-rs/pull/1781)) treat an unknown
-reading in opposite ways, on purpose.
+The governor and the rotator's overflow gate treat an unknown reading in
+opposite ways, on purpose.
 
 | | Rotator overflow gate | Capacity governor |
 |---|---|---|

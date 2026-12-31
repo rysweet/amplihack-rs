@@ -14,7 +14,7 @@ doc_type: reference
 - [Attributes](#attributes)
 - [String Representation](#string-representation)
 - [Step Results](#step-results)
-- [Progress and Failure Context](#progress-and-failure-context)
+- [Progress, Failure, and Correlation Context](#progress-failure-and-correlation-context)
 - [Terminal-state failures](#terminal-state-failures)
 - [Recovery metadata](#recovery-metadata)
 - [Usage Examples](#usage-examples)

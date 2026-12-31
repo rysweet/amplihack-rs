@@ -1,7 +1,6 @@
 ---
 title: Verify a PR with Auto-drive Without Merging
 description: verify-only usage after invocation-wide authorization is implemented and tested.
-last_updated: 2026-11-13
 review_schedule: quarterly
 owner: workflow-team
 doc_type: howto
@@ -128,7 +127,6 @@ unavailable OS/runtime coverage in the PR description. Verify-only execution
 does not demonstrate a real merge.
 
 See [workflow options](../reference/auto-drive-to-merge.md),
-[merge-ready round, merge and hand-off](../reference/autodrive-merge-ready-round.md),
 [round push before review](../reference/auto-drive-round-push.md),
 [evidence and outcomes](../reference/auto-drive-evidence.md), and
 [QA configuration](../reference/auto-drive-qa.md).

@@ -1,7 +1,6 @@
 ---
 title: "Stop Background Jobs by PID"
 description: "Stop a background job you started by its recorded PID or by a process group you created, never by name or command-line pattern, and time-box test runs with the test runner's own options."
-last_updated: 2026-12-24
 review_schedule: quarterly
 owner: rysweet
 doc_type: howto
@@ -13,21 +12,10 @@ related:
 
 # Stop Background Jobs by PID
 
-A pattern kill matches every process whose command line contains the pattern,
-not the one the agent meant. Four times an agent stopping its own hung job this
-way also stopped the recipe runners driving other runs on the same host,
-because their task text held a word from the pattern: once with
-`pkill -f "vitest.mjs"` on 13 November, and three times with
-`pkill -f "scripts/check full"` on 14 and 15 November
-([#2582](https://github.com/rysweet/amplihack-rs/issues/2582)).
-
-amplihack no longer puts that text on any command line it builds, but the
-hazard belongs to the pattern, not to one source of text: other processes on
-the host carry their own. This guide shows how to stop only the processes you
-started. It is written for recipe authors and for anyone running agents. The
-separate waves in which a `timeout` signalled a process group many runs shared
-are [#2674](https://github.com/rysweet/amplihack-rs/issues/2674); the guidance
-here does not address them.
+A command-line pattern can match unrelated jobs, including a recipe runner
+whose task text mentions the command. Record the PID of the job you start.
+If you need to stop its children too, create a separate process group first.
+A `timeout` that signals a shared group can stop other runs.
 
 ## Contents
 

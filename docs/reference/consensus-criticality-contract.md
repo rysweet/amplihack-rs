@@ -1,8 +1,6 @@
 ---
 title: Consensus Criticality Contract
 description: The required is_critical_code input to consensus-workflow, the values it accepts, the three checkpoints that enforce it and the errors they report.
-last_updated: 2026-11-08
-issue: 1966
 ---
 
 # Consensus Criticality Contract
@@ -18,8 +16,7 @@ it.
 The workflow fails with a named error when the input is missing or invalid,
 and again when the selected route did not run to completion. A run that
 succeeds has run exactly one complete implementation route and every review
-phase. This implements cc factory lesson 29
-(required-consensus-implementation-route).
+phase.
 
 For the workflow itself, see
 [Step 5 of the Consensus Workflow](../claude/workflow/CONSENSUS_WORKFLOW.md#step-5-implement-the-solution-n-version-for-critical-code).
@@ -141,11 +138,8 @@ route starts. Checkpoint 3 runs whatever the earlier steps did, so a run in
 which every route condition evaluated to false, or an agent step returned
 nothing, fails there instead of reporting success.
 
-The route steps themselves are unchanged. `step5-standard-implementation`
-runs when `is_critical_code == 'false'`, and the seven `step5-nversion-*`
-steps run when `is_critical_code == 'true'`. The requirements debate, design
-consensus, the Step 6 expert panel, PR review, philosophy review and the
-merge-finalize gates keep their step IDs and conditions.
+`step5-standard-implementation` runs when `is_critical_code == 'false'`, and
+the `step5-nversion-*` steps run when `is_critical_code == 'true'`.
 
 ## Route Outputs
 
@@ -300,8 +294,7 @@ The following are accepted limits and are not enforced:
   does would weaken checkpoint 3 and must be reviewed against this page.
 - **Helper lookup.** The lookup snippet that finds the helpers searches
   `AMPLIHACK_HOME`, `REPO_PATH`, the current directory, `~/.copilot` and
-  `~/.amplihack`. Searching the current directory is tracked as a separate
-  issue.
+  `~/.amplihack`.
 - **Very large values.** A value large enough to exceed the operating
   system's argument limit fails in the runner (E2BIG) before any checkpoint
   sees it.
@@ -359,4 +352,3 @@ silently. The static checks and the helper unit test do not need the runner.
   values reach Bash steps as `RECIPE_VAR_*`
 - [Large Payload Delivery](./large-payload-delivery.md#reading-a-context-value-in-a-bash-step):
   `write_context_value` and its exit codes
-- If `is_critical_code` is unset, the run fails before routing.

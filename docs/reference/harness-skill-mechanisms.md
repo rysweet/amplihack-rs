@@ -4,27 +4,16 @@
 down so nobody has to re-derive them from amplihack's own code. Claims are
 sourced from the harness itself — its `--help`, its debug output, the literals
 in its own binary, or a controlled experiment — never from what amplihack
-currently does, which is the thing that kept being wrong. **Anything that was
-reported rather than observed here says so explicitly, and anything that could
-not be determined is marked undetermined.** A guess is what created this
-situation; an honest gap is more useful than a confident invention.
+currently does. **Anything that was reported rather than observed here says so
+explicitly, and anything that could not be determined is marked
+undetermined.** An honest gap is more useful than a confident invention.
 
-**Why it exists.** The same bug shipped three times, each time as work that
-silently produced nothing:
+**Why it exists.** A skill or command published where the harness does not read
+it, or a name collision that aborts the whole registration, produces nothing,
+and the publishing step can still report success. Keep this document accurate
+before changing a publication path, and add a row when a harness is added.
 
-| Issue | What was published | What the harness actually reads | How it surfaced |
-| --- | --- | --- | --- |
-| #1344 | slash commands staged for Copilot only | `~/.claude/commands/<ns>/` | `/lock`, `/auto` etc. never existed in Claude |
-| #1438 | skills staged to `~/.amplihack/.claude/skills` | `~/.claude/skills/` | new bundle skills invisible until some later interactive launch |
-| #1449 | nothing — one name collision aborted the whole registration | `~/.claude/skills/` | all 129 skills gone; one warning line in the launch banner |
-
-All three were the same root problem: the requirement was never written down, so
-each publication path was built by guess and drifted on its own. Keep this
-document accurate before changing a publication path, and add a row when a
-harness is added.
-
-**Verified on:** Claude Code 2.1.247, GitHub Copilot CLI 1.0.83-3, on Linux,
-2026-09-03.
+**Verified on:** Claude Code 2.1.247 and GitHub Copilot CLI 1.0.83-3, on Linux.
 
 ## Summary
 
@@ -62,7 +51,7 @@ getSkills returning: 148 skill dir commands, 1 plugin skills, 40 bundled skills,
 * **Collisions are silent**, and a user-owned skill beats a plugin-supplied one
   of the same name (`Total plugin skills loaded: 1 (0 duplicate/user-owned
   entries skipped)`). Being shadowed is therefore *survivable* — being refused
-  publication is not, which is why #1449's fix skips rather than aborts.
+  publication is not, which is why publishing skips a collision rather than aborting.
 * **skills-dir plugin:** a directory at `~/.claude/skills/<name>/` containing
   `.claude-plugin/plugin.json` auto-loads next session as `<name>@skills-dir`,
   with its skills under `<name>/skills/<skill>/SKILL.md`. No settings entry, no
@@ -74,16 +63,15 @@ getSkills returning: 148 skill dir commands, 1 plugin skills, 40 bundled skills,
 * **Verification:** `claude plugin details <plugin>` lists the skills a plugin
   contributes by name; `claude plugin list [--json]` reports each skills-dir
   plugin as loaded or failed; `claude --debug-file F -p ''` prints the scan
-  roots, per-source counts, and dedup skips. `/skill-doctor` was removed in
-  2.1.247.
+  roots, per-source counts, and dedup skips. Claude Code 2.1.247 has no
+  `/skill-doctor` command.
 
 **What amplihack does:** publishes each canonical skill as a direct child of
 `~/.claude/skills` (`claude_plugin::sync_canonical_skills`), tracked by an
 ownership manifest, plus an `amplihack` skills-dir wrapper with agents,
 context and workflow. Slash commands are published only to
-`~/.claude/commands/amplihack/` (#1344). The wrapper has no `commands` folder,
-and publishing removes one that an earlier release left in a wrapper amplihack
-can verify (#3490). Both are driven from `install`, through
+`~/.claude/commands/amplihack/`. The wrapper has no `commands` folder,
+and publishing removes one found in a wrapper amplihack can verify. Both are driven from `install`, through
 `install::claude_publication::CLAUDE_DESTINATIONS`, and again on every launch.
 
 ## copilot — GitHub Copilot CLI
@@ -109,9 +97,8 @@ Custom    Directories added with `copilot skill add <directory>`
   personal skill of the same name.
 * **Precedence:** project > personal > plugin > builtin, and within project
   `.github/skills` > `.agents/skills` > `.claude/skills`. The loser disappears
-  from both the text and `--json` output with no warning. Observed directly:
-  `copilot plugin install` printed *"Installed 2 skills."* while only one was
-  ever discoverable.
+  from both the text and `--json` output with no warning. `copilot plugin install`
+  can report two installed skills while only one is discoverable.
 * **Plugins:** `plugin.json` at the plugin **root** (not `.claude-plugin/`),
   with `skills/<name>/SKILL.md`. Installed via `copilot plugin install`, or
   declared in `enabledPlugins` in `~/.copilot/settings.json`. There is no
@@ -170,7 +157,7 @@ which likewise carries its own source paths.
   be determined from strings alone. It has been reported that user-level
   candidates are `{s}.md`, `{s}/skill.md`, `{s}.yaml`, `{s}/skill.yaml` — i.e.
   lower-case only, so an upper-case `SKILL.md` would not be found there.
-  **Unverified; it needs a live run or the upstream source.** If true,
+  **Unverified.** If true,
   amplihack's user-level skills are invisible to `rusty`.
 * No skills-listing command was found. Collision behaviour: **undetermined**.
 
@@ -180,8 +167,7 @@ publication path — including a verification that checks the Claude layout.
 
 ## amplifier
 
-**Undetermined, and deliberately so.** `amplifier` is not installed on the
-machine this was written on, so nothing here was observed. It is reported to be
+**Undetermined.** It is reported to be
 a separate third-party Python CLI (`microsoft/amplifier`) whose extension unit
 is a bundle registered with `amplifier bundle register --path`, with no
 `SKILL.md` discovery. `crates/amplihack-cli/src/bootstrap.rs` installs it with
@@ -197,12 +183,12 @@ only cross-module reference is `pub use amplifier::AmplifierInfo` in
 
 ## Rules that follow from the table
 
-1. **A successful copy is not evidence of discovery.** Every one of #1344,
-   #1438 and #1449 printed a success line. Any publication path must end by
+1. **A successful copy is not evidence of discovery.** A publication that the
+   harness cannot see still prints a success line. Any publication path must end by
    asking the destination — or the harness — what it can actually see.
 2. **Provenance, not the name, decides whether a destination may be replaced.**
    After a successful publish every skill name "collides"; the question is
-   whether amplihack wrote what is there (#1449).
+   whether amplihack wrote what is there.
 3. **Never make one destination's problem every destination's problem.** Skip
    what cannot be published safely, publish the rest, and name what was
    skipped.

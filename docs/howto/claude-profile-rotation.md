@@ -20,15 +20,17 @@ The rotator normally moves only to a login that has room now. A login above
 95% of its week is chosen only as a last resort before credits. See
 [When a swap happens](#when-a-swap-happens).
 
-[Organisation affinity](../reference/profile-organisation-affinity.md) restricts
-selection before ranking: the rotator crosses to another organisation only
-when the live login has no room, or is on credits, and nothing in its own
-organisation qualifies. Upgrade moves never make a confirmed crossing; an
-unknown organisation is not a crossing, so missing metadata never
-keeps a session on an overflow login. The rotate log and `rotate status`
-distinguish confirmed crossings from unresolved affinity. A session stopped
-at a limit receives the warning with the resume that follows the swap, read
-from the swap record; a stop that does not end in a resume gets none.
+[Organisation affinity](../reference/profile-organisation-affinity.md)
+restricts selection before ranking: the rotator crosses to another
+organisation only when nothing in its own qualifies and the live login has no
+room, has week use at or above `--week-at`, is on credits, or has failed its
+probe (three times in a row when nothing else makes the move due). Upgrade
+moves never make a confirmed crossing; an unknown organisation is not a
+crossing, so missing metadata never keeps a session on an overflow login. The
+rotate log and `rotate status` distinguish confirmed crossings from unresolved
+affinity. A session stopped at a limit receives the warning with the resume
+that follows the swap, read from the swap record; a stop that does not end in
+a resume gets none.
 
 Use it when you run plain `claude` (no `CLAUDE_CONFIG_DIR`) and have several
 profiles. [Auto-switch](claude-profiles.md#switch-accounts-automatically) is
@@ -145,7 +147,7 @@ real run. Run a dry run first, and again whenever you change a threshold.
 `tests/qa/claude-profile-rotate-room.sh` runs the candidate binary against
 a temporary `HOME`, a fake `claude` and a loopback stand-in for the usage
 service, with no real login and no `CLAUDE_CONFIG_DIR`. It needs `socat`. It
-replays a day on which the live login filled while several others had room, and
+replays a case in which the live login filled while several others had room, and
 checks thirteen cases: a dry run that reports the swap to the login below
 `--session-at`; a one-shot cycle that moves `~/.claude` to it with
 `reason=plan-room`; the usage service answering HTTP 429 with a last good
@@ -157,17 +159,17 @@ move to qualifies, which says it would stay with the note; the stand-in's own
 guards, where a bad, missing or oversized request is refused and serves no
 fixture; a spend limit handed to the next cycle in a hand-off file, which
 that cycle passes over once, with one `limit:` line, before the next cycle
-moves to the login on its readings; the same day at
+moves to the login on its readings; the same case at
 `--session-at 95 --week-at 98`, where every login below 95% of its session
 is in the first tier and every week ends at the same time, so the rotator
 moves to the one with the most room now
 with no ALERT, records room for a waiting step, and stays without a note
-while the live login is below both thresholds; the 23 November replay, on a
-ledger an older binary wrote, where failing live probes and an old, roomy
+while the live login is below both thresholds; a ledger that holds an
+`overflow_blocked` map, where failing live probes and an old, roomy
 reading in the history lead to no swap at 95/98 or at 85/90, and the saved
-ledger drops the old `overflow_blocked` map; a session limit handed on by
+ledger drops that map; a session limit handed on by
 `profile note-limit` and a week limit handed on in a file, each passed over
-for one cycle; an older binary's `overflow_blocked` and `platform_block` on a
+for one cycle; `overflow_blocked` and `platform_block` entries on a
 login whose reading has room, which the cycle moves to and drops from the
 ledger; and plan logins near their session limit, where the cycle moves onto
 a marked credit login rather than to a login at 98%:
@@ -257,7 +259,7 @@ It also does three more things:
 - **Wakes sessions stopped by a usage limit.** A `switch` that moves a
   login writes a [swap record](#the-swap-record), as a rotator swap does,
   so the [limit-resume hook](#resume-sessions-stopped-by-a-usage-limit)
-  resumes sessions that stopped before it (issue #3771). The switch reads
+  resumes sessions that stopped before it. The switch reads
   no usage, so the record shows the login full only when the ledger holds
   it as full or its high-water peak is at 100%. A session it does not
   resume can be
@@ -276,8 +278,8 @@ the hold to that profile.
 
 ### First login of a new host
 
-A new host can have profiles that hold logins while `~/.claude` has none
-(issue #4137). Name the profile whose login should go there first:
+A new host can have profiles that hold logins while `~/.claude` has none.
+Name the profile whose login should go there first:
 
 ```bash
 amplihack profile switch spare
@@ -297,25 +299,9 @@ in to a profile there first, with `amplihack profile login <name>`.
 `switch` holds rotation on the login you chose, as it always does. To let the
 rotator choose again, run `amplihack profile switch --none`.
 
-On a host with many stored logins, an older release can refuse the switch with
-`identity read budget used up`. As long as such a release is installed, record
-the chosen profile first. The switch then does not have to compare its login
-with all the others:
-
-```bash
-amplihack profile seed-record spare          # preview
-amplihack profile seed-record spare --write
-amplihack profile switch spare
-```
-
-The older release still reads each login once within its 30-second allowance,
-so this is enough only when those reads fit in that time.
-
-`seed-record` refreshes no login. If it is refused with
-`profile <other> not read (token expired)`, run
-`amplihack profile usage <other>` to refresh that login, then run `seed-record`
-again. If the token stays expired, log that profile in again with
-`amplihack profile login <other>`.
+On a host with many stored logins and few
+[recorded accounts](../reference/profile-command.md#recorded-account), the
+switch takes longer, because it reads each login.
 
 The login is moved, not copied. The next swap returns it to `spare`. All the
 other checks of `switch` apply, so `~/.claude` must exist and be private to
@@ -348,7 +334,7 @@ If a different build runs the rotator, the switch still saves the incoming
 login's identity. When `spare` has no recorded account and the usual
 [ownership checks](../reference/profile-command.md#seeding-a-record) pass,
 the cycle logs `seeded: recorded account for live profile spare` and can
-swap in that same cycle. If an earlier switch already lost the identity,
+swap in that same cycle. If the identity is still missing,
 [check and record the account](#record-a-profile-that-shows-no-record).
 
 ### What the hold changes
@@ -365,8 +351,8 @@ swap in that same cycle. If an earlier switch already lost the identity,
 - **The hold gives way to a login that cannot serve.** When an agent step,
   the stop hook or `profile note-limit` hands on a limit the held login met,
   such as its organisation's monthly spend limit, its credit limit, or a
-  session or weekly limit, the cycle that reads it does not follow the hold
-  (issue #3981). The same applies while the login's last stored reading
+  session or weekly limit, the cycle that reads it does not follow the hold.
+  The same applies while the login's last stored reading
   shows its session or week at 100%, until that window's stated reset: for
   example a login you used by hand that filled its window. Such a cycle
   measures and can move to a login with room, after one line such as:
@@ -393,10 +379,9 @@ swap in that same cycle. If an earlier switch already lost the identity,
   `switch` onto a plan login never moves onto credits, even when every plan
   login runs out. Run `switch --none` to let the rotator decide again. See
   [Pin and overflow](../reference/profile-command.md#pin-and-overflow).
-- **An older rotator does not see it.** If the running rotator has not
-  recorded at start-up that it honours the hold, for example one from a
-  release before this record, `switch` still moves the login and exits 0,
-  but prints a warning:
+- **A rotator that does not know the hold does not see it.** If the running
+  rotator has not recorded at start-up that it honours the hold, `switch`
+  still moves the login and exits 0, but prints a warning:
 
   ```
   amplihack: the Claude login rotator (pid 48211) has not recorded that it honours the switch hold and may swap away; restart it: amplihack profile rotate stop && amplihack profile rotate start
@@ -441,7 +426,7 @@ then refuses. Without a pending recovery, a refusal changes nothing.
 | `a login appeared in ~/.claude; it stays and nothing was moved` | Someone logged in while `switch` was filling an empty `~/.claude`. Run `switch` again to swap that login out. |
 | `the account in ~/.claude is not the one the ledger names (live=work); no swap` | Someone ran `/login` in `~/.claude`; follow the steps in [Swap refused](#swap-refused). |
 | ``profile spare has no stored login; run `amplihack profile login spare` first`` | The profile has no `.credentials.json` of its own. Log it in, then switch. Not checked when `spare` is already live. |
-| `profile spare is not a rotate candidate (link not possible): ...` | Only on a host that cannot make the [credit link](../reference/profile-command.md#the-credit-link) (`~/.claude` and the profile root on different file systems, or no atomic exchange): a running session uses `spare` (`CLAUDE_CONFIG_DIR` set to its directory), and moving its login without a link would log that session out. End it, then switch. Where the link can be made, a running session refuses nothing: `switch` moves the login into `~/.claude` and leaves a link to it in `spare`'s folder, so the session keeps reading the same file (issue #3988). On a host without the link, a credit login (marked `overflow=`) with a running session is not refused: `switch` moves nothing, sets no pin, writes the default pointer so launches that read it use that profile's folder directly, and exits 0. It is still refused, with the `(leased)`, `(hosting)` or `(parked)` reason, when auto-switch also holds that login. A pin from an earlier switch stays in place, and `switch` prints a second line naming it. If the message says running sessions cannot be seen, `/proc` cannot be scanned here and no link can be made either, so `switch` refuses every profile but the live one and credit logins, changes nothing and exits 1. |
+| `profile spare is not a rotate candidate (link not possible): ...` | Only on a host that cannot make the [credit link](../reference/profile-command.md#the-credit-link) (`~/.claude` and the profile root on different file systems, or no atomic exchange): a running session uses `spare` (`CLAUDE_CONFIG_DIR` set to its directory), and moving its login without a link would log that session out. End it, then switch. Where the link can be made, a running session refuses nothing: `switch` moves the login into `~/.claude` and leaves a link to it in `spare`'s folder, so the session keeps reading the same file. On a host without the link, a credit login (marked `overflow=`) with a running session is not refused: `switch` moves nothing, sets no pin, writes the default pointer so launches that read it use that profile's folder directly, and exits 0. It is still refused, with the `(leased)`, `(hosting)` or `(parked)` reason, when auto-switch also holds that login. A pin from an earlier switch stays in place, and `switch` prints a second line naming it. If the message says running sessions cannot be seen, `/proc` cannot be scanned here and no link can be made either, so `switch` refuses every profile but the live one and credit logins, changes nothing and exits 1. |
 | `profile spare is not a rotate candidate (leased): ...`, `(hosting)`, `(parked)` | Auto-switch has lent `spare`'s login to another session, or `spare`'s directory holds another account's login. Wait for that session to end; auto-switch then returns the logins. |
 | `profile spare is not a rotate candidate (excluded): ...` | `spare` is in the auto-switch exclude list, which keeps it out of rotation; a switch is a rotation done by hand. Remove it with `amplihack profile auto-switch exclude --remove spare`, then switch. If `spare` is listed in the shared exclude file, remove it there instead; this command never changes that file. |
 | `profile spare is not a rotate candidate (no account): ...` | The login has no usable trusted account evidence. Resolve the identity-read failure; editing `oauthAccount` cannot authorize the switch. |
@@ -535,7 +520,7 @@ supervisor, use `amplihack profile rotate watch`. It takes the same flags as
 ## Start the rotator automatically
 
 When auto-switch is on, every amplihack launch of Claude checks whether the
-rotator is running and starts it if it is not. You no longer need to run
+rotator is running and starts it if it is not. You do not need to run
 `rotate start` after a reboot.
 
 ```bash
@@ -813,7 +798,7 @@ the owner. Stop it, then run `amplihack profile rotate owner clear`.
 Rotators started by `rotate start` or by a launch never claim ownership,
 because `INVOCATION_ID` is removed from their environment.
 
-An `amplihack` binary older than this feature ignores the marker. Upgrade
+An `amplihack` binary that does not know the marker ignores it. Upgrade
 every binary that launches Claude against the root.
 
 ## See who turned rotation off
@@ -920,7 +905,7 @@ the exact rules.
 | `--sign-in-end-margin DURATION` | `AMPLIHACK_ROTATE_SIGN_IN_END_MARGIN` | `2h` | Leave a login out of the choice of target from this long before its sign-in ends, and move off the live login then. A whole number with `s`, `m`, `h` or `d`; a bare number is seconds. `0` turns it off. See [Before a sign-in ends](#before-a-sign-in-ends). |
 | `--sign-in-end-alert-days N` | `AMPLIHACK_ROTATE_SIGN_IN_END_ALERT_DAYS` | `3` | Write an ALERT when a login's sign-in end comes within N days. `0` turns this ALERT off. |
 | `--models MODEL[,MODEL]` | `AMPLIHACK_ROTATE_MODELS` | none | List every model the sessions use (`Fable`, `Opus`, `Sonnet`). Only those model weeks and the all-models week count. The live login's week for them is read whenever it could matter, so the move comes before that week is spent, and the next login is chosen on its room for them. Before a move onto a login whose reading has no week for one, the rotator makes one call naming it; a record of a limit on a model not named does not keep a login out. |
-| `--credit-fallback PROFILE` | `AMPLIHACK_ROTATE_CREDIT_FALLBACK` | none | The profile the host takes, even with its usage reading full, when no plan login has room. It is ranked like any other login while its plan has room, and comes last only for credits. On credits, the host leaves it as soon as another plan login has room. When the fallback's own live read fails, HTTP 429 included, it leaves on the third failed read in a row; after a 429 that move is made unconfirmed on the target's last good reading, with no read (#3734). See [Rotate credit fallback](../reference/profile-command.md#rotate-credit-fallback). |
+| `--credit-fallback PROFILE` | `AMPLIHACK_ROTATE_CREDIT_FALLBACK` | none | The profile the host takes, even with its usage reading full, when no plan login has room. It is ranked like any other login while its plan has room, and comes last only for credits. On credits, the host leaves it as soon as another plan login has room. When the fallback's own live read fails, HTTP 429 included, it leaves on the third failed read in a row; after a 429 it takes a target that a read of this cycle shows with room, and moves unconfirmed on a last good reading only when none is confirmed. See [Rotate credit fallback](../reference/profile-command.md#rotate-credit-fallback). |
 | `--interval SECS` | `AMPLIHACK_ROTATE_INTERVAL` | `600` | Longest wait between cycles, for `start` and `watch` only. A limit record or a recorded reset runs a cycle sooner; see [Rotate wake](../reference/profile-command.md#rotate-wake). |
 
 A flag beats the variable, and the variable beats the default. For example, to
@@ -1077,11 +1062,11 @@ use this preference. A longer-lived login that fails an existing target
 rule cannot displace an eligible one.
 
 For example, with `--session-at 85`, `--week-at 90` and `--margin 3`, the live
-`rrowan` reaches 100% of its session. `login-al` reads `s=0%,w=95%` (room 5),
+`work` reaches 100% of its session. `login-al` reads `s=0%,w=95%` (room 5),
 `login-ar` `s=88%,w=20%` (room 12) and `login-aj` `s=90%,w=10%` (room 10).
 `login-al` is the only one below `--session-at`. With equal lifetime
 preference it ranks first, and the swap is made at once with `reason=plan-room`, because its week is past
-`--week-at`. Before the swap, `rrowan` at `s=86%,w=65%` had room 14, so it
+`--week-at`. Before the swap, `work` at `s=86%,w=65%` had room 14, so it
 stayed: `login-al` did not have `14 + 3`.
 
 The hold stops flapping. Just after a swap, the account that was swapped out
@@ -1106,11 +1091,12 @@ is read in the same cycle, until one is confirmed or none is left. If a
 confirmation shows no room, the rotator also tries the next candidate when
 the live session has reached `--session-at` or the live login cannot run.
 Below that threshold a weekly trigger alone allows just one answer.
-The cycle reads each target at most once and
-never swaps on a failed, unusable or older confirmation. This also applies
-when a limit on the live login was handed to the current cycle. A login with
-such a limit is never a target in that cycle. See the
-[confirmation reference](../reference/profile-command.md#rotate-confirmation).
+Each target gets at most one confirming read (a one-shot run may also have read
+it to rank it), and a failed, unusable or older read confirms none. The one
+move onto an unconfirmed target is off a live login that cannot run; see [When
+probes fail](#when-probes-fail). A login with a limit handed to the cycle is
+never a target in that cycle. See the [confirmation
+reference](../reference/profile-command.md#rotate-confirmation).
 
 If the `claude` fallback shows older usage for a login just left, the
 cycle line shows the usable held figures with their age (`cached=<n>s`).
@@ -1312,11 +1298,11 @@ reset time to compare, is read again. See the
 [cache recovery contract](../reference/profile-command.md#stale-live-reading).
 
 The `/usage` text can also show figures from before the last reading, with
-no time of its own (issue #3431). A text answer whose session or all-models
+no time of its own. A text answer whose session or all-models
 week is one point or more below the last reading, with no later reset, is
 old, unless its session is one point or more above the last reading's in the
 same session window, or its session window ends later. An old answer can show
-neither, so the lower week is a reset by the login's owner (issue #4031). For
+neither, so the lower week is a reset by the login's owner. For
 the live login an old answer normally triggers one re-read. A second
 such answer counts as a failed read. After an HTTP 429, the rotator
 uses the refusal instead, as described below. The
@@ -1342,8 +1328,8 @@ a move even if it was already at 98% when no other login had room.
 The move can cross organisations with `reason=threshold`. A projection
 alone cannot do that.
 
-Each cycle reads the live login itself with passive readings off as well
-(issue #3392). A stored reading is the server's figure when it was taken,
+Each cycle reads the live login itself with passive readings off as well.
+A stored reading is the server's figure when it was taken,
 up to 300 seconds ago, so it misses any use since then by another host on
 the same login. The live re-read uses the configured probe
 method with passive readings off. A direct read uses the credentials in `~/.claude` (the rotator
@@ -1430,8 +1416,7 @@ this swap, however many come in a row. The rotator stays and logs
 `stay: live read answered HTTP 429, not counted as a failed probe`. A limit
 handed to the cycle, such as a step's limit stop, still moves it. So does
 what the rotator already knows of a live plan login whose read failed,
-HTTP 429 or any other failure (issue
-[#3994](https://github.com/rysweet/amplihack-rs/issues/3994)): a step's limit
+HTTP 429 or any other failure: a step's limit
 record for a counted model that still stands, or a last good reading with
 the session, the all-models week or a counted model's week at 100%. The
 cycle then moves in that cycle to a plan login with room for that model, as
@@ -1443,23 +1428,25 @@ after a good read, and the swap line ends with the reason, for example:
 2026-10-20T09:00:10Z swap work->spare live unknown, HTTP 429, last s=10% w=40% cached=15s target s=0% w=20% reason=threshold; the live login's read failed and it hit its Fable limit until 2026-10-23T09:00:00Z
 ```
 
-Without such evidence a failed live read is decided as before. Two live
+Without such evidence a failed live read is decided as below. Two live
 logins are not given this exception: the credit fallback
 (`--credit-fallback`), and a login whose sign-in ends within
 `--sign-in-end-margin`. On those a 429 read counts as any failed probe, and
 a login whose sign-in is ending is left on the first such cycle when a
 target in its organisation has session room, and otherwise on the third
-failed read in a row. On both, after a live 429 the move is made unconfirmed
-on the target's last good reading, with no read (issue
-[#3734](https://github.com/rysweet/amplihack-rs/issues/3734)). See
+failed read in a row. On both, after a live 429 a target the
+cycle has already read with room is taken on that read, and any other
+candidate is read. The move is made unconfirmed, on a candidate's last good
+reading, only when no candidate is confirmed with room, and never onto one
+whose read did not answer while another's answered. See
+[Rotate confirmation](../reference/profile-command.md#rotate-confirmation) and
 [Rotate failed live probes](../reference/profile-command.md#rotate-failed-live-probes).
 
 The post-swap hold (`--hold`) does not keep a live login whose probe has
 failed three times in a row: the hold is for logins that can both run, and
 the failures are the event that ends it. No timer is added or shortened.
 A swap made inside the hold ends its line with
-`; hold ended: live probe of <login> failed <n> times in a row`
-([#3728](https://github.com/rysweet/amplihack-rs/issues/3728)). In this
+`; hold ended: live probe of <login> failed <n> times in a row`. In this
 example the new live login fails too. The count starts again after the swap,
 and the third failure comes inside the hold:
 
@@ -1480,9 +1467,8 @@ The one-shot `amplihack profile rotate` counts every failure as the first, so
 it never swaps because of a failed probe alone. The rotator swaps for this
 reason at most once every three cycles.
 
-A failed probe of a *candidate* only stops that candidate being chosen, as
-before. When every account is at or above a threshold, the rotator writes
-one `ALERT` and stays, as before.
+A failed probe of a *candidate* is not part of this count; see
+[When probes fail](#when-probes-fail).
 
 A probe that timed out or could not run shows as `<name>:failed` in the
 cycle line, never as a percentage, and writes
@@ -1490,14 +1476,14 @@ cycle line, never as a percentage, and writes
 `rotate.err`. A profile with no login to use is the one exception: it shows
 as `<name>:failed` but writes no warning line, to stderr or to `rotate.err`;
 see [Logins with no token](../reference/profile-command.md#logins-with-no-token).
-The rotator does not choose a failed profile, does not count or record it as
-exhausted, and probes it again on the next cycle.
+The failed read does not confirm that profile. The rotator does not count or
+record it as exhausted, and probes it again on the next cycle.
 A probe that timed out or could not run leaves that plan login's usage
 unknown, so while it lasts the rotator does not move onto
 [usage credits](#use-usage-credits-when-every-plan-login-is-exhausted); see
 [When a plan login cannot be measured](#when-a-plan-login-cannot-be-measured).
 A profile with no login is not unknown: it is read as `not_logged_in`, as
-when `claude` reported it, so it does not stop the move onto usage credits.
+when `claude` reports it, so it does not stop the move onto usage credits.
 A login that reached a limit shows the figures its probe read, with the
 window that ran out never below `100%`, so `work:s=100%,w=62%` is a login at
 its session limit with 38% of its week left. A login at its weekly limit
@@ -1524,7 +1510,7 @@ that login as *unknown*. It never counts it as exhausted. The cycle line shows
 the probe's own error beside the login it was for:
 
 ```
-2026-11-22T00:02:05Z cycle live=rrowan rrowan:s=100%,w=71% login-al:unknown, HTTP 429, last s=78%,w=92% 41m ago login-ar:unknown, HTTP 429 login-bf:failed
+2026-11-22T00:02:05Z cycle live=work work:s=100%,w=71% login-al:unknown, HTTP 429, last s=78%,w=92% 41m ago login-ar:unknown, HTTP 429 login-bf:failed
 ```
 
 | Shown as | Cause |
@@ -1544,18 +1530,31 @@ is at most 5 hours old and its weekly reset has not passed. It is shown as
 `last s=<n>%,w=<n>% <m>m ago`. The rotator adds no retry loop and no backoff
 timer: it asks again on the next cycle.
 
-A last good reading can rank a login but, on its own, never justifies a swap:
-the swap waits for successful direct confirmation, including when a limit on
-the live login was handed to the cycle. When the live login has no room and no candidate is
-confirmed, the cycle writes `stay: no candidate confirmed by a fresh reading`
+A last good reading can rank a login but does not confirm it: a swap normally
+waits for a successful read made in this cycle. The exception is a live login
+that cannot run (a limit handed to the cycle, a plan login whose session or
+all-models week is at 100%, or a live 429 when the move is already due). When
+no candidate is confirmed with room, it can be moved onto one whose read
+failed, on that candidate's last good reading, and the swap line says
+`unconfirmed`. A live credit login with a limit takes this move only after a
+429 in the cycle. A full window is no limit on it: it stays on credits when no
+plan login is confirmed with room and no other credit login takes the work.
+This is never done onto a candidate whose read did not answer while another's
+answered; the other conditions are under [Rotate
+confirmation](../reference/profile-command.md#rotate-confirmation). When the
+live login has no room, no candidate is confirmed, at least one was rejected on
+an unknown or superseded reading, and neither that move nor the credit fallback
+is possible, the cycle writes `stay: no candidate confirmed by a fresh reading`
 and a hard ALERT, which pauses session resumes until a later cycle finds room.
 When the live login still has room, the ALERT is advisory and the cycle stays.
+When every rejection showed no room, the [no-target
+line](../reference/profile-command.md#rotate-no-target) is written instead.
 
 When no login has a usable last good reading, the line says how many are
 unknown, and why, and does not claim that no login has capacity:
 
 ```
-2026-11-22T00:02:05Z ALERT: no capacity known live=rrowan s=100% w=71% (candidates: 2 unknown (HTTP 429), 1 failed)
+2026-11-22T00:02:05Z ALERT: no capacity known live=work s=100% w=71% (candidates: 2 unknown (HTTP 429), 1 failed)
 ```
 
 Use `amplihack profile usage --raw` to see the probe's answer for one login. The
@@ -1573,7 +1572,7 @@ The rotator measures each login as
 
 1. it uses a reading stored in the last 300 seconds, if there is one: by
    the status line, by `profile usage`, or by the rotator's own earlier read
-   (a build from before such reads were stored as `direct` cannot read them,
+   (a build that does not know the `direct` source cannot read them,
    so restart each running rotator after upgrading; see
    [Older builds and `direct` readings](../reference/profile-command.md#older-builds-and-direct-readings));
 2. otherwise it asks Anthropic's OAuth usage endpoint directly, with the
@@ -1630,8 +1629,8 @@ login: a login whose direct read fails reads as failed for that cycle, and
 overflow logins always do, with `direct read: overflow needs /usage`, so the
 rotator never moves onto one. The one `claude` it still starts is the
 spend-limit check of a held cycle whose pinned live login is an overflow
-profile; see [Pin and overflow](../reference/profile-command.md#pin-and-overflow). `AMPLIHACK_PROFILE_USAGE_PROBE=auto` goes back to the behaviour before
-direct reads (the `get_usage` request, then `/usage`), and `text` uses
+profile; see [Pin and overflow](../reference/profile-command.md#pin-and-overflow). `AMPLIHACK_PROFILE_USAGE_PROBE=auto` reads with `claude` first
+(the `get_usage` request, then `/usage`), and `text` uses
 `/usage` alone; use them only if the direct read gives wrong figures (see
 [Compare the two probe methods](claude-profiles.md#compare-the-two-probe-methods)),
 because every probe then starts `claude`. An empty value is treated as
@@ -1724,10 +1723,10 @@ ignores the status line's own readings.
 
 ## Remove logs left by old usage probes
 
-Before the probe sandbox, every `claude` usage probe wrote a small session
-log into `~/.claude/projects/<encoded home>`, for example
+A `claude` usage probe run without `--no-session-persistence` leaves a small
+session log in `~/.claude/projects/<encoded home>`, for example
 `~/.claude/projects/-home-you`. Thousands of them slow down any `/usage`
-run outside the sandbox. Remove them once, after upgrading:
+run outside the sandbox. To remove them:
 
 1. Check that no interactive `claude` session is open in your home
    directory. A session that has so far run only `/usage` looks like a
@@ -1816,7 +1815,7 @@ The file must be a regular file of yours that group and others cannot
 write. When it is missing, unsafe or has an invalid line, the local `exclude` list still
 applies, rotation goes on, and the rotate log and the stderr of
 `profile usage` say so with `shared exclude file unreadable or unsafe`.
-Older `amplihack` binaries count a settings file with `exclude_file=` as
+An `amplihack` binary that does not know `exclude_file=` counts the file as
 damaged and exclude every profile, so upgrade every binary that uses the
 root first, or use the variable. The full rules are in
 [Shared exclude file](../reference/profile-command.md#shared-exclude-file).
@@ -1847,25 +1846,36 @@ As soon as the rotate lock is released after each cycle, and once when the
 watch starts, a rotator writes its live login to one file of its own in the
 directory, named by a hash of its profile root and its host, as
 `{"version":1,"live":"<profile>","at":<epoch>}`. A cycle held by a `profile
-switch` pin writes it too. A cycle reads the other files before its usage
-reads, and, when its decision is a swap, again after them, before it
-confirms its target; when the logins live elsewhere changed in between, it
-decides again. Two rotators whose
-cycles overlap can still take one login between that second read and the
-swap; issue #3890 tracks an exclusive claim. The watch writes one line when
-it starts, saying whether the record is on and which folder it uses, and
-`rotate status` prints the folder as `shared live dir:`. A login live elsewhere ranks after every
-other candidate of its kind, in its organisation group, with room, in the
-background watch's read order and in every way a target is chosen, and is
-taken only when no other candidate of the same
-kind, in the same organisation group, has room. The kinds are the order of
+switch` pin writes it too. The rotator reads the other files before it reads
+usage. If it plans a swap, it checks the files again before confirming the
+target and updates its choice if the set of live logins has changed.
+
+Just before the swap, the rotator checks the files once more under the
+rotate lock. If another rotator has taken the target since the previous
+check, it prefers a free alternative with room confirmed in this cycle.
+The watch can confirm several logins during its walk. One-shot
+`profile rotate` reads every candidate but usually confirms only its
+chosen target, so it rarely has an alternative at this check.
+
+The rotator makes no further usage request. If no alternative qualifies,
+it stays on the current login for an upgrade and keeps the original target
+for any other move. The check reserves nothing, so two rotators can still
+take the same login if neither has published its choice yet.
+
+When the watch starts, it logs whether sharing is on and which folder it
+uses. `rotate status` prints the folder as `shared live dir:`.
+
+In the watch's read order and in target selection, a login live elsewhere
+ranks after every other candidate of its kind with room in its organisation
+group. The rotator takes it only when no other qualifying candidate of
+that kind in that group has room. The kinds are the order of
 [weekly room above the
 ceiling](../reference/profile-command.md#weekly-room-above-the-ceiling): a
 login under `--target-week-max` that is live elsewhere and has room is taken
 before a free login above it. It is
 never left out. Room here means model room and a session below
-`--session-at`. An upgrade, made while the rotator's own live login still
-has room, never moves onto a login live elsewhere: the cycle stays instead.
+`--session-at`. When choosing an upgrade while its own login still has
+room, the rotator stays if the best candidate is already live elsewhere.
 The record applies within the organisation group the rotator takes its
 target from, which is chosen first. A missing directory, an unreadable file or malformed content
 counts as not live elsewhere, with one `skip:` line in the rotate log naming
@@ -1874,8 +1884,8 @@ a failed write is logged and never
 stops rotation. Records do not expire: no rotator reads `at`, which is there
 for you. A rotator that crashes, or moves to another profile root, leaves its
 file, and that file keeps its login ranked after every other login of its kind with room on
-every other rotator until you delete it. Delete such a file by hand; issue
-#3858 tracks an expiry. `--dry-run` reads the folder once, before its usage
+every other rotator until you delete it. Delete such a file by hand.
+`--dry-run` reads the folder once, before its usage
 reads, so its report can differ from the next cycle's when another
 rotator's record changes during those reads. It writes nothing and prints its `skip:`
 lines. Without the setting, nothing is read or written and the ranking is
@@ -2058,11 +2068,11 @@ on a usage limit, amplihack's `limit-resume` hook waits for the rotator to
 swap `~/.claude` to a login with room, then continues the session.
 When the session runs on `~/.claude` and stopped on the rotator's live
 login, the hook first tells the rotator about the stop, so the rotator
-moves at once instead of at its next reading (issue #3392). This matters
+moves at once instead of at its next reading. This matters
 when another host uses the same login: this host's rotator cannot see that
 use until it reads the login again. The hook tells the rotator about a
 repeat of a stop it has already seen, and about a stop in a print-mode
-session, which it then leaves without a wait (issue #3896). A print-mode
+session, which it then leaves without a wait. A print-mode
 recipe step that amplihack supervises is the exception: the supervisor
 records that step's limit itself, by the step's own model, and the hook
 leaves it alone (see
@@ -2079,15 +2089,13 @@ once to check it is showing a screen the keys answer. It then types Esc,
 Ctrl+U, `continue` and Enter into that pane. Esc is the key that dismisses
 the usage-limit menu and the timed wait, which hold the input. The hook acts
 on its own session's pane only, and never targets any other pane.
-Its own run against a live usage limit is not yet confirmed; see
+Its own run against a live usage limit is not confirmed; see
 [The keys it sends](#the-keys-it-sends).
 
 When the hook cannot prove the pane, cannot recognise what the pane is
 showing, or the session does not run in tmux, it sends nothing to the
-terminal and falls back to the exit `2` wake. In the
-standing sessions reported in
-[#2695](https://github.com/rysweet/amplihack-rs/issues/2695), that wake has
-not released the menu, so the owner
+terminal and falls back to the exit `2` wake. In a
+standing session, that wake does not reliably release the menu, so the owner
 [continues that session by hand](#continue-a-session-yourself). The hook
 logs which case applied, and [Verify a wake](#verify-a-wake) shows how to
 read it.
@@ -2097,17 +2105,17 @@ You need:
 - Claude Code 2.1.306 or later (`claude --version`). For an older `claude`,
   `amplihack install` leaves the hook out and says so: Claude Code before
   2.1.78 does not know `StopFailure` and ignores a settings file that names
-  it. If an earlier amplihack already registered it, the next `amplihack`
+  it. If the hook is already registered, the next `amplihack`
   launch of Claude Code removes it, and an automatic re-stage after an
   upgrade warns and names `amplihack install`. Launches of copilot or codex
   do not check the `claude` version and leave the file as it is.
 - Linux. On any other system the hook cannot watch for the swap and ends as
   `watch-lost` without resuming.
-- `amplihack install` run with this version of amplihack, which registers the
+- `amplihack install`, which registers the
   hook in `~/.claude/settings.json`.
-- Auto-switch on, and a rotator from this version running. A rotator started
-  before the upgrade never writes the swap record the hook waits for; restart
-  it:
+- Auto-switch on, and a rotator from the same version running. A rotator that
+  does not write the swap record leaves the hook waiting; after an upgrade,
+  restart it:
   ```bash
   amplihack profile auto-switch on
   amplihack profile rotate stop
@@ -2116,8 +2124,8 @@ You need:
 - For a session held on the usage-limit menu or in Claude Code's timed wait:
   the session runs inside tmux, so that `$TMUX` and `$TMUX_PANE` are set in
   the hook's environment. The hook types into the session's own pane. Without
-  tmux it can only use the wake described below, which has not released the
-  menu in the sessions reported in #2695.
+  tmux it can only use the wake described below, which does not reliably
+  release the menu.
 
 Check that the hook is registered:
 
@@ -2176,7 +2184,7 @@ rotator puts them back at the end of its next cycle, and sessions started with
      ends as `moved-on`. Background task reports and `/usage` are not
      prompts and do not wake it. Claude Code's own automatic continue
      writes the same prompt marker, and when a login change stops it the
-     pane is left at `send a prompt to continue` (issue #3771). The marker
+     pane is left at `send a prompt to continue`. The marker
      is written when the prompt is submitted, and the hook wakes within
      milliseconds, which can be before Claude Code draws that line. So the
      hook proves the pane, reads the screen once, and keeps waiting while
@@ -2198,8 +2206,8 @@ rotator puts them back at the end of its next cycle, and sessions started with
    `send a prompt to continue`, Claude Code's spend-limit line (`You have
    hit your individual spend limit`, or the org's monthly spend limit) and
    its per-model stop lines (`You've hit your Opus limit`, `Sonnet limit`
-   or `Fable limit`), which it shows above an empty prompt and waits at
-   (issue #3784). Each
+   or `Fable limit`), which it shows above an empty prompt and waits at.
+   Each
    holds only with no conversation turn below it. The spend-limit line
    counts only as its whole sentence, so a reply that mentions a spend
    limit is a turn, not a stop line. Bare usage-limit text does not hold
@@ -2273,7 +2281,7 @@ After each successful swap, and only then, the rotator writes
 `reading` is the new login's usage as the rotator measured it in that cycle,
 rounded up to whole percent. The file holds only login names, numbers, flags
 and times. A [`profile switch`](#switch-to-a-login-by-hand) that moves a
-login writes one too, with figures from the ledger (issue #3771). A stay, an
+login writes one too, with figures from the ledger. A stay, an
 ALERT, a refused or failed swap and an in-session auto-switch swap write
 nothing. For a plan login, a swap whose target reading was not a
 measured reading, or whose session or weekly figure is not a finite number,
@@ -2298,7 +2306,7 @@ in the cycle that moved onto it (`spend_block`):
 Such a profile is billed per token, and a credit profile in use is often at
 100% of its plan week, so its room is whether it met a limit in that cycle,
 not its plan figures. A figure the rotator did not read is written as 100.
-A hook from a release before this field ignores it and judges the figures,
+A hook that does not know this field ignores it and judges the figures,
 so it waits on such a record or resumes on figures below 100%, and never
 fails on it.
 
@@ -2330,11 +2338,11 @@ It types the keys when that screen holds any of seven fixed phrases,
 matched without regard to case: `what do you want to do?`, `usage limit`,
 `continuing automatically`, `session limit`, `5-hour limit`, `weekly
 limit` or `send a prompt to continue`, or Claude Code's spend-limit line
-(#3784) or one of its per-model stop lines. The first two are the
-screens the sessions in #2695 and #2085 were held on; the next four are the
+or one of its per-model stop lines. The first two match the
+usage-limit menu and the timed wait; the next four are the
 window names Claude Code prints when a usage limit stops a turn. `send a
 prompt to continue` is the line a session is left on when its automatic
-continue stops after a login change (#3771).
+continue stops after a login change.
 
 The spend-limit line is matched as a whole sentence, not as the words
 `spend limit`, which are common in conversation. With box sides,
@@ -2359,7 +2367,7 @@ read and matched none of the phrases, `detail=screen-unreadable` when
 `tmux` printed nothing or could not be run, and
 `detail=account-change-menu` when the screen shows Claude Code's
 account-change menu (a line that is `Exit Claude Code` or `Exit and stop
-tasks` on its own), whose first option Enter would choose (#3771), and
+tasks` on its own), whose first option Enter would choose, and
 `detail=turn-in-view` when the phrases are all above a conversation turn
 (a submitted `> prompt`, a `●` reply line or `esc to interrupt`), so a
 person has taken the session on. A stop line still in view above a
@@ -2396,9 +2404,9 @@ rotate log gets one line per folder written, with the counts, or why no
 pair was added there. A folder that cannot be written does not stop the
 others.
 
-No run has yet shown that a session already running reads pairs written
-after it started. Until one does, expect a standing session to stop at the
-menu after a move as before. The limit-resume hook described above types
+It is not established that a session already running reads pairs written
+after it started, so expect a standing session to stop at the
+menu after a move. The limit-resume hook described above types
 nothing on that menu. The `move-resume` hook answers it, within the limits
 in [Login-move resume](../reference/profile-command.md#login-move-resume).
 
@@ -2450,12 +2458,9 @@ to the exit `2` wake. Finish by hand as in
 Typing `continue` is a prompt, so any other hook waiting for the same
 session ends as `moved-on`.
 
-These are the keys a person used by hand. In
-[#2085](https://github.com/rysweet/amplihack-rs/issues/2085), five sessions
-held on "Usage limit reached · Continuing automatically at 12:30am" resumed
-only when a person pressed Esc and typed `continue`. In
-[#2695](https://github.com/rysweet/amplihack-rs/issues/2695), three standing
-sessions held on the `What do you want to do?` menu were cleared by hand.
+These are the keys a person uses by hand: Esc and `continue` release a session
+held on "Usage limit reached · Continuing automatically at …" or on the
+`What do you want to do?` menu.
 The hook's own run against a live usage limit is not confirmed. What is
 tested is the sending: driven against a stand-in `tmux`, a session with
 room, a proved pane and a pane showing the menu receives one
@@ -2463,9 +2468,8 @@ room, a proved pane and a pane showing the menu receives one
 other; a session with no room, no proved pane, or a pane showing anything
 else receives none.
 
-The exit `2` wake cleared the `What do you want to do?` menu in a Claude
-Code 2.1.307 check. It has not released the menu in the standing sessions
-reported in #2695, which is why the keys path exists. A route that needs no
+The exit `2` wake does not reliably clear the `What do you want to do?` menu
+in a standing session, which is why the keys path exists. A route that needs no
 terminal input depends on Claude Code, and the
 [upstream request](../investigations/2695-claude-code-upstream-request.md)
 describes it.
@@ -2477,12 +2481,7 @@ room, check the hook's outcome and the terminal together.
 
 A session in Claude Code's timed wait ("Usage limit reached · Continuing
 automatically at …"), including one with a background agent running, gets the
-keys and logs `outcome=resumed-keys`. Logs written before the
-[#3156](https://github.com/rysweet/amplihack-rs/issues/3156) fix may show
-`outcome=pane-not-reading`, which the hook no longer writes. A hook that
-was already waiting when you installed a build with that fix is still the
-old binary, and may log `pane-not-reading` for that wake. Start a new
-session, or let the hook end, to get the new behaviour.
+keys and logs `outcome=resumed-keys`.
 
 - `outcome=resumed-keys keys_sent=4` records that tmux accepted all four
   inputs for the proved pane. No further action is needed unless the reply
@@ -2563,7 +2562,7 @@ id. The other outcomes are listed in the
   resumed onto a login the swap record lists in `no_room_models` for that
   model: its week for the model is at or above `--week-at`, or a step's
   record of that model's limit stands. The hook logs `swap-no-room` and waits
-  for the next swap (issue #3706).
+  for the next swap.
 - **Recorded before the keys, released if they fail.** The hook records the
   key resume under the lock before sending the first key, and releases that
   record if a key fails, so the next room event tries again. A wake (exit `2`)
@@ -2580,7 +2579,7 @@ id. The other outcomes are listed in the
   sees a prompt was sent during the wait, and the pane no longer shows
   `send a prompt to continue`, it logs `moved-on`.
 - **No count of resumes.** A session is resumed every time a login with
-  room follows a limit, however many limits it met that day (issue #2912).
+  room follows a limit, however many limits it met that day.
   The two rules above are what prevent a second resume for one event. Each
   log line carries `resumes=<n>`, the session's earlier delivered key
   resumes in 24 hours, as evidence only. A session record that cannot be
@@ -2683,12 +2682,9 @@ automatic wait. amplihack leaves this key for Claude Code and the user to
 manage. See
 [Claude Code settings precedence](https://code.claude.com/docs/en/settings#settings-precedence).
 
-Inspection of the Claude Code 2.1.325 binary suggested that billing type
-and a server-side flag affect whether a session waits for reset or opens
-the menu. It also suggested that a reset continuation could request
-another turn after a hook wake. These inferences remain unverified in
-live sessions. See the
-[usage-limit investigation](https://github.com/rysweet/amplihack-rs/issues/2695#issuecomment-6887891038).
+Billing type and a server-side flag may affect whether a session waits for
+reset or opens the menu, and a reset continuation may request another turn
+after a hook wake. Neither has been verified in live sessions.
 
 ### Continue a session yourself
 
@@ -2729,24 +2725,11 @@ tmux send-keys -t %5 Enter
 
 Find the pane id of the pane you are in with `echo "$TMUX_PANE"`.
 
-### Stop using the tmux nudger
+### Stop other tools that type into panes
 
-The hook replaces the tmux stopgap that watched panes and typed "please
-continue" into them (`~/.claude-profiles/.backups/limit-nudger.sh`). Once the
-hook is registered, stop the nudger so a session is not told to continue
-twice. List the processes running the script:
-
-```bash
-ps -eo pid=,args= | grep -F 'limit-nudger.sh' | grep -v grep
-```
-
-Each line is a pid followed by its command line. Check that the command line
-runs the script under `bash`, and is not an editor or `tail` that has the file
-open, then stop that pid only:
-
-```bash
-kill <pid>
-```
+Once the hook is registered, stop any script that watches tmux panes and
+types "please continue" into them, so that a session is not told to continue
+twice.
 
 ### Turn it off
 
@@ -2856,8 +2839,8 @@ There are two wordings, and they differ in what the rotator knows:
 Both end with the counts of what it found:
 
 ```
-2026-11-22T00:02:05Z ALERT: no capacity known live=rrowan s=100% w=71% (candidates: 6 unknown (HTTP 429), 3 failed)
-2026-11-26T08:00:05Z ALERT: no profile has capacity live=rrowan s=100% w=71% (candidates: 2 hit a limit this cycle, 5 exhausted)
+2026-11-22T00:02:05Z ALERT: no capacity known live=work s=100% w=71% (candidates: 6 unknown (HTTP 429), 3 failed)
+2026-11-26T08:00:05Z ALERT: no profile has capacity live=work s=100% w=71% (candidates: 2 hit a limit this cycle, 5 exhausted)
 ```
 
 The counts appear in this order, and a count of zero is left out: unknown
@@ -2952,8 +2935,8 @@ records room. The wait can last until that login's session window resets,
 which may be hours. The rotator moves to such a login only when no login
 below `--session-at` qualifies in the organisation group it may move within,
 because the ranking puts logins below `--session-at` first. A step woken on a
-login at or above `--session-at` would meet its limit at once, as runs did on
-19 November 2026, so the rotator does not wake it there. A `profile switch`
+login at or above `--session-at` would meet its limit at once, so the rotator
+does not wake it there. A `profile switch`
 still wakes it. Recipe steps waiting on a usage limit read the same test from
 the ledger (see [Steps that wait on a usage limit](#steps-that-wait-on-a-usage-limit)).
 
@@ -2966,7 +2949,7 @@ room. Look for the optional `last_cycle.live_room`
 field in `ledger.json`. A live plan login with a valid sign-in and no limit
 event records `true` when its session use is below `--session-at` and its week
 use is below 100%. A marked overflow login the cycle moved onto or stayed on (a
-credit profile or the API-key profile) is the exception (issue #3754): its
+credit profile or the API-key profile) is the exception: its
 `live_room` is `true` unless it met a limit in that cycle, whatever its figures:
 
 ```bash
@@ -3346,12 +3329,10 @@ every other plan login is either at or above it too or has its week above
 from one nearly full login to the next. It does not move from a login at
 100% onto one at 98% while a credit profile can be used. Such a login still
 keeps the API key unused, and with no usable credit profile the rotator
-moves onto it as before. See
+moves onto it. See
 [Plan logins near their session limit](../reference/profile-command.md#plan-logins-near-their-session-limit).
 
-Earlier releases moved onto credits as soon as every plan login had reached
-a threshold, and later ones waited until no plan login was below 100%. A
-credit profile now waits until no plan login has room below `--session-at`;
+A credit profile waits until no plan login has room below `--session-at`;
 until then the rotator spreads work over the plan-room targets and stays put
 when there are none.
 
@@ -3393,7 +3374,7 @@ This section applies only on a host that cannot make the
 the profile root on different file systems, or no atomic exchange. Where the
 link can be made, a session on a credit login keeps nothing out: the rotator
 moves the login into `~/.claude` and leaves a link in its folder, as for any
-other move in (issue #3988).
+other move in.
 
 On such a host, a credit login whose folder a running session uses
 (`CLAUDE_CONFIG_DIR` set to it) is never swapped into `~/.claude`: the swap would move its login file
@@ -3420,9 +3401,8 @@ release that saves that ledger cannot turn the rotator's pointer into a
 person's.
 
 With two or more usable credit logins all in use, no pointer is written and
-the host stays on the spent login
-([#3880](https://github.com/rysweet/amplihack-rs/issues/3880)). With a free
-credit login, the rotator swaps onto it as before; that is the overflow rule,
+the host stays on the spent login. With a free
+credit login, the rotator swaps onto it; that is the overflow rule,
 and no pointer is written.
 
 New launches then use the credit login's folder. Recipe steps do too,
@@ -3461,7 +3441,7 @@ gets `AMPLIHACK_CREDIT_POINTER_DIR` naming the folder. A nested
 `amplihack claude` or sub-recipe resolves its profile again. While the
 pointer is in place it runs on the credit login too; once the rotator has
 cleared it, the nested launch drops the inherited `CLAUDE_CONFIG_DIR` and runs
-on `~/.claude`. A `CLAUDE_CONFIG_DIR` set any other way is kept as before: a
+on `~/.claude`. A `CLAUDE_CONFIG_DIR` set any other way is kept: a
 launch that inherits one, set by a person or by a pinned launch, inside a
 recipe run or not, does not take the rotator's pointer at all, and its
 usage-limit wait watches that folder. A `CLAUDE_CONFIG_DIR` naming
@@ -3622,10 +3602,10 @@ nothing is handed on, and the step logs one line:
 
 A limit on one model is not handed on as an event, but the step records it
 for the login and model, until the stated reset or for at most seven days, or
-until a later reading shows that model's week below `--week-at` (issue #4031).
+until a later reading shows that model's week below `--week-at`.
 While the record stands, the rotator reads the login as having no room for
 that model, as it reads a login whose own week for that model is full, and
-the login keeps its room for every other model (issue #3706; see [A limit
+the login keeps its room for every other model (see [A limit
 on one model](../reference/profile-command.md#a-limit-on-one-model)).
 
 A step that meets a spend limit on a credit login hands it on whether the
@@ -3637,7 +3617,7 @@ live when the limit was met. A running session takes the account moved into
 again, under the root it read the start login from. When a swap record was
 written during the attempt, the live login differs from the one at the start,
 or the live login cannot be read, the step hands nothing on and waits as it
-would for an unknown login (issue #3783). It logs the same line as when the
+would for an unknown login. It logs the same line as when the
 step read no live login before the attempt:
 
 ```
@@ -3713,7 +3693,7 @@ To stay on it, remove the mark or stop the rotator.
 
 ### Upgrading and rolling back
 
-Older `amplihack` binaries do not know the new settings:
+Older `amplihack` binaries do not know the overflow settings:
 
 - they count a `.auto-switch` that has an `overflow=` line as corrupt, so
   auto-switch is off for them and the exclude list is ignored;
@@ -3827,7 +3807,7 @@ hint: nothing was moved; see "Swap refused" in docs/howto/claude-profile-rotatio
 | `~/.claude.json is not a JSON object` | The swap could not record the new account in `~/.claude.json`, so it refuses before anything moves. Repair the file so it holds a JSON object. |
 | `the login in ~/.claude is not the account recorded for profile <name>` | The live login would go back to `<name>`, but it is not the account recorded for `<name>`. Saving it there would leave `<name>` holding another account's login. See [The live login is not the profile's account](#the-live-login-is-not-the-profiles-account). |
 | `the recorded account could not be written to the .claude.json of profile <name>: <reason>` | The login in `~/.claude` is the account recorded for `<name>`, but `<root>/<name>/.claude.json` names another account and could not be updated. Moving the login there would leave the file naming the wrong account. Repair the file so it holds a JSON object, or check its ownership and mode; the next cycle writes it. |
-| `the incoming login is in a different organisation from the live login` | The rotator chose a login in another organisation, but the live login still has room or the move was an upgrade, and the rotator only crosses organisations when the live login has no room now, is on credits, or has failed its probe three times in a row. Nothing was moved. The next cycle decides again. If both organisations were unknown, the swap would have gone ahead with the unresolved-affinity warning. |
+| `the incoming login is in a different organisation from the live login` | The rotator chose a login in another organisation, but the move was an upgrade, or the live login still has room, has week use below `--week-at`, is not on credits and has not failed its probe. Nothing was moved. The next cycle decides again. If both organisations were unknown, the swap would have gone ahead with the unresolved-affinity warning. |
 
 Three situations write an ALERT instead of refusing:
 
@@ -3928,7 +3908,7 @@ that exists but cannot be read or trusted blocks the affected operation;
 it is not treated as a missing record. Resolve the record's permissions or
 contents before retrying. Do not delete a record merely to bypass a conflict.
 
-Supported legacy email-keyed records continue to match under the existing
+Supported legacy email-keyed records match under the existing
 [record compatibility rules](../reference/profile-command.md#recorded-account).
 A UUID is not newly required for every legacy account. A UUID-keyed record
 still needs evidence sufficient to match that UUID and organization;
@@ -4055,12 +4035,9 @@ profile `login-aw`, which also has its own login.
 
 For 10 minutes after a swap the rotator skips hand-change recovery,
 whatever `~/.claude.json` says. Normal swap authorization still requires
-trusted identity evidence. In
-[#1886](https://github.com/rysweet/amplihack-rs/issues/1886) the rotator
-swapped from `login-au` to `login-ah`, and two minutes later a running
-session still had `login-au` in `~/.claude.json`. An earlier release took
-that as a `/login` and moved `login-au`'s only login aside. Now the next
-cycles simply carry on:
+trusted identity evidence. A running
+session can still have the outgoing account in `~/.claude.json` minutes
+after a swap, so that is not taken as a `/login`. The next cycles carry on:
 
 ```
 2026-11-03T04:50:10Z swap login-au->login-ah live s=91% w=40% target s=3% w=22% reason=threshold
@@ -4069,10 +4046,9 @@ cycles simply carry on:
 
 After 10 minutes, the server reports `login-ah`'s account for the login in
 `~/.claude`, which is the account recorded for `login-ah`, so nothing
-happens then either. On 3 November the same pattern hit `login-ao` and
-`login-an`, whose usage windows reset at the same times; because identity
-is now the server's account, a swap between those two goes ahead with no
-note and no ALERT.
+happens then either. Because identity is the server's account, a swap
+between two logins whose usage windows reset at the same times also goes
+ahead with no note and no ALERT.
 
 #### One profile answers the same
 
@@ -4176,13 +4152,13 @@ live profile's record, and when it cannot it names the command to run; see
 and [Recorded account](../reference/profile-command.md#recorded-account).
 
 A legacy ledger containing only the user UUID cannot prove which
-organization owns an unrecorded outgoing login. The existing ledger now
+organization owns an unrecorded outgoing login. The ledger
 retains sanitized full identity after an authorized swap or confirmed
 credential recovery; ordinary observations do not upgrade legacy keys.
 An interrupted swap retains both authorized identities in its journal,
 so recovery cannot substitute a different unrecorded incoming account or
 lose outgoing ownership after the ledger has advanced. Missing legacy
-evidence refuses conservatively. New journals also retain preflight lock
+evidence refuses conservatively. The journal also retains preflight lock
 ownership before final requests; recovery of `checking` moves no login.
 
 #### When the rotator cannot tell
@@ -4240,11 +4216,11 @@ login-an -> no login
 login-ao -> user-an@example.com: MISMATCH, recorded for login-an
 ```
 
-Here `login-ao`'s folder holds `login-an`'s login, as the 3 November misfire
-left it. To correct a folder, run `amplihack profile login <name>` with the
-browser signed out of claude.ai or in a private window. Do not use the `--fix`
-flag until [#1960](https://github.com/rysweet/amplihack-rs/issues/1960) is
-closed. Run `amplihack profile verify` again afterwards; it exits 0 once every
+Here `login-ao`'s folder holds `login-an`'s login. To correct a folder, run
+`amplihack profile login <name>` with the browser
+signed out of claude.ai or in a private window. Do not use the `--fix` flag:
+it can move a valid borrowed login out of a profile that a running session
+uses. Run `amplihack profile verify` again afterwards; it exits 0 once every
 folder holds its recorded account. The full rules are in
 [profile verify](../reference/profile-command.md#profile-verify).
 
@@ -4258,8 +4234,8 @@ the sign of a retired refresh token.
 
 Plain `verify` shows `no record` for a profile the rotator has no recorded
 account for. The rotator cannot swap away from a live profile until it has
-ownership evidence. If the ledger predates login identities or an earlier
-build omitted the identity during a switch, the rotator logs:
+ownership evidence. If the ledger holds no login identity for it, the
+rotator logs:
 
 ```
 note: no record for live profile login-ax: the ledger has no login identity; nothing moved; run: amplihack profile seed-record login-ax
@@ -4267,8 +4243,8 @@ note: no record for live profile login-ax: the ledger has no login identity; not
 
 Do this once, in this order:
 
-1. Install the fixed build and restart the rotator. An older rotator running
-   beside a new record has not been tested.
+1. Restart the rotator, so that it runs the installed build:
+   `amplihack profile rotate stop`, then `amplihack profile rotate start`.
 2. Read the dry run. It must name the live login and report no identity alert:
 
    ```bash
@@ -4330,12 +4306,12 @@ Repair the reported file or permission problem and retry. Do not run
 [Stuck `~/.claude.json`](../reference/profile-command.md#stuck-claudejson).
 
 
-Some recovery diagnostics retain their earlier display-file wording. These
-messages describe file safety or older retained guidance; they never make
+Some recovery diagnostics speak of the display file. These
+messages describe file safety; they never make
 session account values proof of login ownership. A stale or missing
 `oauthAccount` alone does not trigger recovery. Resolve the actual reported
 file problem and trusted-identity refusal before following recovery guidance.
-The retained message grammar is:
+The message grammar is:
 
 ```text
 ALERT: the account in ~/.claude.json cannot be read (live=<L>); no swap this cycle, the next cycle reads it again; do not /login in ~/.claude, it would replace <L>'s login
@@ -4344,7 +4320,7 @@ fix 1: run claude with no CLAUDE_CONFIG_DIR and without /login, then quit it; if
 fix 2: or give <L> its login back and start over: close every claude session that uses ~/.claude, then run: test ! -e <root>/<L>/.credentials.json && mv -n <home>/.claude/.credentials.json <root>/<L>/ && rm <ledger>; then run claude with no CLAUDE_CONFIG_DIR and /login
 ```
 
-Older guidance can include `it has no oauthAccount block`. That display
+Guidance can include `it has no oauthAccount block`. That display
 condition cannot establish which account the moving credential belongs to.
 
 #### See the current state
@@ -4357,15 +4333,15 @@ last cycle: 2026-10-27T03:17:05Z alerted
 note: ~/.claude holds the same account as profile login-aw (ledger names login-ay); nothing moved, the next cycle reads again
 ```
 
-A profile that an earlier release recorded as having lost its login is
-still reported on every cycle, and in `status` as a `warning:` line, until
+A profile listed in the ledger's `lost_login`, as having lost its login, is
+reported on every cycle, and in `status` as a `warning:` line, until
 it is logged in again:
 
 ```
 2026-10-27T03:17:05Z ALERT: profile login-ay has no login anywhere: a manual /login in ~/.claude replaced it. Run: amplihack profile login login-ay
 ```
 
-The rotator no longer adds profiles to that list, because it refuses any
+The rotator adds no profile to that list, because it refuses any
 move that would leave a profile with no login.
 
 While a suspicion like this is open, `amplihack profile switch` refuses. If
@@ -4392,9 +4368,8 @@ would note: ~/.claude holds the same account as profile login-aw (ledger names l
 
 ### Go back to an older amplihack
 
-An amplihack older than
-[#1659](https://github.com/rysweet/amplihack-rs/issues/1659) cannot read the
-`last_cycle.measured_at` field this version writes to `ledger.json`. Its
+An older amplihack that does not know the
+`last_cycle.measured_at` field in `ledger.json` cannot read the file. Its
 rotator does not rewrite a ledger it cannot read, so it logs a failed cycle
 every interval and never swaps again, and the limit-resume hook waits its
 full 7 days for a swap record that does not come.
@@ -4413,8 +4388,8 @@ Before you run the older binary or launch anything with it while
    `~/.amplihack/claude-profiles/.auto-switch.d/rotate/ledger.json`.
 3. Start the older rotator: `amplihack profile rotate start`.
 
-A ledger written by an earlier release can hold `overflow_blocked` or
-`platform_block`. This version still loads such a ledger, and its next save
+A ledger written by another build can hold `overflow_blocked` or
+`platform_block`. The rotator loads such a ledger, and its next save
 omits both.
 
 After an upgrade, `amplihack install` and a one-shot `amplihack profile rotate`
@@ -4492,8 +4467,8 @@ not mark it. If the profile already has a mark from when it was a credit
 account, `kind set <name> api-key` warns you: that mark now allows per-token
 billing on the key. Run `overflow remove <name>` if you did not mean that.
 
-Hosts that relied on an earlier release, which used every API-key profile
-without a mark, must run this command once; nothing is marked for you.
+Nothing is marked for you, so each host that is to use an API-key profile
+needs this command once.
 
 The rotator checks for a key before every move onto the profile, in the
 files plain `claude` reads after the move: a non-empty `primaryApiKey` in
@@ -4745,9 +4720,8 @@ full rule is in
   exits 1. On Windows every `profile switch <name>` is refused the same way:
   it changes nothing, the default included, and exits 1.
   These hosts have no command that sets the default to a profile that is
-  not live. Before #3732 a refused `switch` set the default as a side
-  effect; that side effect is gone on purpose, because a command that
-  reports failure must not change state.
+  not live. A refused `switch` leaves the default alone, because a command
+  that reports failure must not change state.
 - **Token refresh race.** A `claude` process that refreshes its token during
   the two renames of a swap can write the old account's token into
   `~/.claude`. The rotator swaps only after taking Claude's refresh lock in
@@ -4769,8 +4743,7 @@ full rule is in
   remains between the check and the signal.
 - **Sessions keep their login until they reread it.** A running `claude` may
   keep using the outgoing account until it next reads its credentials. A
-  session that the hook resumes may therefore stop again at once
-  ([#4115](https://github.com/rysweet/amplihack-rs/issues/4115)):
+  session that the hook resumes may therefore stop again at once:
 
     - If it stops with the same text within about two seconds of the swap, the
       hook logs `duplicate` and does not wait. A later swap does not wake the
@@ -4800,10 +4773,10 @@ full rule is in
 - **Resume is Linux only.** The hook watches for the swap record with
   inotify and for the session's exit with a pidfd (kernel 5.3 or later).
   Elsewhere, or when either cannot be set up, it ends as `watch-lost`.
-- **The ledger records the user, not the organization.** The rotate ledger
-  is unchanged and names the account in `~/.claude` by user (or e-mail).
-  If someone runs `/login` in `~/.claude` and signs in to the same user in
-  another organization, the rotator does not see a hand change. Run
+- **The same user in another organization.** If someone runs `/login` in
+  `~/.claude` and signs in to the same user in another organization, that is
+  another account: where the live profile has a record, the login does not
+  match it and the rotator does not swap it back into the profile. Run
   `amplihack profile usage` to check: the live row then reports the other
   organization's usage, and if another profile already holds that
   organization, both commands warn about a duplicate login.
@@ -4812,7 +4785,7 @@ full rule is in
   and that a used-up spend limit shows there as `spend_limit`. A profile
   marked as overflow is always probed with `/usage`, so it always pays the
   transcript scan. A credit login whose probe fails stays a target, and the
-  call made before the move onto it decides (issue #3778).
+  call made before the move onto it decides.
 - **The warning can say exhausted while on credits.** The status line and
   `profile usage` do not know about credits and may record the no-capacity
   warning between cycles; the rotator's next cycle clears it.
@@ -4827,12 +4800,11 @@ full rule is in
   A manual `/login` onto an overflow profile's account is recovered the same
   way, and the same cycle then moves off it whenever a plan login has
   capacity, so a `/login` by hand never leaves work running on credits.
-- **A rotator started before an upgrade ignores `switch`.** The hold from
-  `profile switch` is a file the rotator reads on each cycle; a
-  `rotate watch` started by an older `amplihack` does not know about it and
-  may swap away. `switch` prints a warning when it finds one. Restart the
-  rotator after upgrading: `amplihack profile rotate stop`, then
-  `amplihack profile rotate start`.
+- **A rotator that does not know the hold ignores `switch`.** The hold from
+  `profile switch` is a file the rotator reads on each cycle. A running
+  `rotate watch` that has not recorded at start-up that it honours the hold
+  may swap away, and `switch` prints a warning when it finds one. Restart it
+  then: `amplihack profile rotate stop`, then `amplihack profile rotate start`.
 - **No early resume during a hold.** The limit-resume hook does not resume
   sessions while a `switch` hold is in force, because held cycles write no
   swap record, and the usage-limit wait reruns

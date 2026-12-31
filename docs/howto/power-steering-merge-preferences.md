@@ -255,7 +255,6 @@ Both examples activate the preference awareness feature.
 
 - [Power-Steering Overview](../features/power-steering/README.md) - What is Power-Steering
 - [Power-Steering Configuration](../features/power-steering/configuration.md) - General configuration
-- [USER_PREFERENCES.md Guide](../reference/profile-management.md) - Complete preferences reference
 - [Power-Steering Technical Reference](../reference/power-steering-merge-preferences.md) - Developer documentation
 
 ---

@@ -23,12 +23,12 @@
 #                            the cause and the human step, and names the PR.
 #     FAILED_IMPLEMENTATION  assess-finalization decided the work is not
 #                            complete, and named a pull request while doing
-#                            so. The crusty loop reviews exactly that.
+#                            so. The goal loop reviews exactly that.
 #     FAILED_REPORTING       assess-finalization decided the work is
 #                            published and only the reporting step failed,
 #                            and named the pull request. The reporting
-#                            narrative has no effect on the PR the loops
-#                            review and fix.
+#                            narrative has no effect on the PR the goal
+#                            loop reviews and fixes.
 #   Since #2343 the open-PR check that once had to confirm the request live
 #   (open, same-repo, run branch, head at or a fast-forward of the local HEAD)
 #   is gone, with the rest of the bash classifier. open_pr_confirmed_number is
@@ -60,7 +60,7 @@
 #   finalization_try_handoff_open_pr <state> <reason> <next> <evidence>
 #       The hand-off half of the above: exits 0 after a hand-off, otherwise
 #       restores the run's own PR evidence and returns 1, so a caller can
-#       emit its own failure (FAILED_REPORTING keeps finalizer_output_valid).
+#       emit its own failure.
 #   finalization_fail_or_handoff <state> <reason> <next> <evidence>
 #       Deprecated, kept unchanged for one release under the live-install rule
 #       (#3049) and removed in the release after the one that ships #2966.

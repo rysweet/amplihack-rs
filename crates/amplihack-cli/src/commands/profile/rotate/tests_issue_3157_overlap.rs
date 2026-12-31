@@ -94,9 +94,8 @@ fn the_record_is_written_when_the_lock_is_released() {
 }
 
 /// Minor 9: a record set aside is named once, not once a read: a watch
-/// reads the folder once a cycle, twice for a swap, and two cycles name it
-/// once. Its line
-/// is written again when the reason changes.
+/// may read the folder several times, but even across cycles the line
+/// appears again only when the reason changes.
 #[test]
 fn a_record_set_aside_is_named_once_until_it_changes() {
     let (a, _) = pair();
@@ -277,4 +276,84 @@ fn an_unreadable_ledger_at_watch_start_leaves_the_record() {
     shared_live::start(&on);
     let recs = records(dir.path());
     assert_eq!(recs.get(&own(&b)).map(|r| &r["live"]), Some(&"aa".into()));
+}
+
+/// Publish the competing record in the locked snapshot, after the gate
+/// confirms the cached favourite. The next best reading is also cached,
+/// so only the walk's direct read of the spare can offer another target.
+fn late_record_cycle(
+    mode: Mode,
+    work: Probed,
+    sharing: bool,
+    spare: impl FnOnce() -> Probed,
+) -> (CycleOutcome, Fleet) {
+    use crate::commands::profile::auto_switch::kit::Liveness;
+
+    thread_local! {
+        static PUBLISH: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
+    }
+
+    let a = fleet(&["aa", "bb"], &[]);
+    let dir = a.e.home.join("shared");
+    std::fs::create_dir(&dir).unwrap();
+    table(work);
+    set("aa", rd(10.0, 20.0, Some(clock())));
+    set("bb", rd(20.0, 30.0, Some(clock())));
+    set("spare", spare());
+    let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
+    let (_env, mut c) = ctx_env(&a, sharing.then_some(&dir));
+    c.reread = Some(|ctx, who, _| {
+        assert_eq!(who.as_str(), "aa", "only the original target needs a read");
+        PUBLISH.set(Some(ctx.home.join("shared")));
+        (with_room(), None)
+    });
+    c.scan = |_| {
+        if let Some(dir) = PUBLISH.take() {
+            shared_live::write(&dir, "other.json", Some("aa"), clock()).unwrap();
+            shared_live::LISTED.set(false);
+        }
+        Liveness::Known(Default::default())
+    };
+    set_clock(clock() + 60);
+    let outcome = run_cycle(&mut c, mode).unwrap();
+    assert!(
+        dir.join("other.json").is_file(),
+        "record appeared after confirmation"
+    );
+    assert_eq!(shared_live::LISTED.get(), sharing);
+    (outcome, a)
+}
+
+fn swap_after_confirmation(sharing: bool, confirmed_spare: bool, expected: &str) {
+    let spare = || rd(40.0, 50.0, (!confirmed_spare).then(clock));
+    let (outcome, a) = late_record_cycle(Mode::Watch, at_threshold(), sharing, spare);
+    assert_eq!(outcome, CycleOutcome::Swapped, "{}", log_of(&a.e));
+    assert!(a.live_is(expected), "expected {expected}, {}", log_of(&a.e));
+}
+
+#[test]
+fn late_record_prefers_another_confirmed_login_with_room() {
+    swap_after_confirmation(true, true, "spare");
+}
+
+#[test]
+fn late_record_keeps_the_target_without_another_confirmed_login() {
+    swap_after_confirmation(true, false, "aa");
+}
+
+#[test]
+fn late_record_is_not_listed_when_sharing_is_off() {
+    swap_after_confirmation(false, true, "aa");
+}
+
+/// Only the target qualifies for an upgrade. The one-shot cycle confirms
+/// it alone. The watch also confirms a spare with too little improvement.
+#[test]
+fn late_record_keeps_the_live_login_when_no_other_upgrade_qualifies() {
+    for mode in [Mode::OneShot, Mode::Watch] {
+        let spare = || rd(60.0, 60.0, None);
+        let (outcome, a) = late_record_cycle(mode, upgradable(), true, spare);
+        assert_eq!(outcome, CycleOutcome::Stayed, "{mode:?}: {}", log_of(&a.e));
+        assert!(a.live_is("work"), "{mode:?}: {}", log_of(&a.e));
+    }
 }

@@ -215,8 +215,7 @@ orphaned: parent recipe run 412337 exited; stopping
 The final correlation record has `status: "orphaned"`; see
 [Recipe Run Correlation Reference](./recipe-run-correlation.md#final-statuses).
 When `AMPLIHACK_AUTODRIVE_STATE_DIR` is set, the run also writes
-`orphaned.json` there; see
-[Orphaned rounds](./auto-drive-to-merge.md#orphaned-rounds). `recipe run`
+`orphaned.json` there. `recipe run`
 removes `AMPLIHACK_AUTODRIVE_STATE_DIR` from its runner's environment, so runs
 nested below that level never write the file.
 
