@@ -1,10 +1,8 @@
 # MCP Manager
 
-A command-line tool for managing MCP (Model Context Protocol) server configurations in Claude Code's settings.json file.
+This example shows how to design a configuration manager for MCP (Model Context Protocol) servers. The directory contains a [guide to building your own tool](HOW_TO_CREATE_YOUR_OWN.md) and a [sample configuration](tests/fixtures/sample_config.json). It ships no executable or Python library.
 
-## Overview
-
-MCP Manager provides safe, atomic operations for managing MCP servers with automatic backup and rollback capabilities. It follows the amplihack philosophy of ruthless simplicity and modular design.
+The operations and outputs below describe the interface to implement.
 
 ## Features
 
@@ -15,44 +13,16 @@ MCP Manager provides safe, atomic operations for managing MCP servers with autom
 - **Rollback on errors** to prevent data loss
 - **Immutable operations** for safety
 
-## ⚠️ Important: Schema Compatibility
+## Schema Compatibility
 
-**Current Status**: This tool uses an **extended object schema** for MCP server configuration. Claude Code's actual schema may differ and requires verification.
+The example stores server objects in `enabledMcpjsonServers`. Check the schema of your installation before adapting it. A setting that expects a list of server names cannot accept these objects.
 
-**What this means**:
-
-- **Current implementation**: Stores full MCP server configs as objects in `~/.amplihack/.claude/settings.json`
-- **Claude Code standard** (per azure-admin docs): May expect servers defined in global `~/.config/claude-code/mcp.json` with project settings only referencing server names as strings
-
-**Impact**:
-
-- Tool works for **standalone project-level MCP management**
-- Compatibility with Claude Code's global MCP system **unverified**
-- Full schema refactor may be needed after testing with actual Claude Code
-
-**Next Steps**:
-
-1. Test with actual Claude Code installation
-2. Verify schema compatibility
-3. Refactor to support global mcp.json if needed (see issue #1547)
-
-This limitation is documented in PR #1550 and will be addressed in a future update.
-
-## Installation
-
-No installation required. Run directly from the scenarios directory:
-
-```bash
-cd /path/to/amplihack3/.claude/scenarios/mcp-manager
-python cli.py <command>
-```
-
-## Usage
+## Example operations
 
 ### List All MCP Servers
 
-```bash
-python cli.py list
+```text
+list
 ```
 
 Output:
@@ -68,14 +38,14 @@ Output:
 
 ### Enable an MCP Server
 
-```bash
-python cli.py enable <server-name>
+```text
+enable <server-name>
 ```
 
 Example:
 
-```bash
-python cli.py enable test-server-2
+```text
+enable test-server-2
 ```
 
 Output:
@@ -87,14 +57,14 @@ Successfully enabled server: test-server-2
 
 ### Disable an MCP Server
 
-```bash
-python cli.py disable <server-name>
+```text
+disable <server-name>
 ```
 
 Example:
 
-```bash
-python cli.py disable test-server-1
+```text
+disable test-server-1
 ```
 
 Output:
@@ -106,8 +76,8 @@ Successfully disabled server: test-server-1
 
 ### Validate Configuration
 
-```bash
-python cli.py validate
+```text
+validate
 ```
 
 Output (valid):
@@ -126,7 +96,7 @@ Configuration validation errors:
 
 ## Architecture
 
-MCP Manager follows a modular brick architecture with clear separation of concerns:
+Divide the implementation into four modules.
 
 ### Module 1: config_manager.py
 
@@ -147,7 +117,7 @@ MCP Manager follows a modular brick architecture with clear separation of concer
 - `disable_server()` - Disable server (immutable)
 - `validate_config()` - Validate entire configuration
 
-### Module 3: cli.py
+### Module 3: Command handlers
 
 **Purpose**: Command-line interface
 
@@ -157,7 +127,7 @@ MCP Manager follows a modular brick architecture with clear separation of concer
 - `cmd_validate()` - Validate command handler
 - `main()` - CLI entry point
 
-### Module 4: **init**.py
+### Module 4: `__init__.py`
 
 **Purpose**: Public API surface
 
@@ -165,7 +135,7 @@ Exports all public functions and classes for programmatic use.
 
 ## Configuration Schema
 
-MCP Manager operates on `~/.amplihack/.claude/settings.json` with this structure:
+The example uses this structure for the settings file:
 
 ```json
 {
@@ -215,13 +185,13 @@ Business logic operations:
 
 - Never modify input config
 - Always return new config dict
-- Safe for concurrent use
+- Keep reads and writes separate from server selection
 
 ## Programmatic Usage
 
-You can also use MCP Manager as a Python library:
+After implementing the modules, try this example on a temporary copy of `sample_config.json` in your working directory.
 
-```rust
+```python
 from pathlib import Path
 from mcp_manager import (
     read_config,
@@ -232,7 +202,7 @@ from mcp_manager import (
 )
 
 # Read config
-config_path = Path(".claude/settings.json")
+config_path = Path("sample_config.json")
 config = read_config(config_path)
 
 # List servers
@@ -242,38 +212,31 @@ for server in servers:
 
 # Enable a server
 backup_path = backup_config(config_path)
-new_config = enable_server(config, "my-server")
+new_config = enable_server(config, "test-server-2")
 write_config(config_path, new_config)
 ```
 
 ## Testing
 
-Run the test suite with pytest:
+Use a temporary copy of [the fixture](tests/fixtures/sample_config.json) to check the implementation.
 
-```bash
-cd /path/to/amplihack3/.claude/scenarios/mcp-manager
-pytest tests/
-```
-
-Test coverage:
-
-- `test_config_manager.py` - Config I/O operations
-- `test_mcp_operations.py` - Business logic
-- `test_cli.py` - CLI interface
+- List both servers and confirm only `test-server-1` starts enabled.
+- Enable `test-server-2` and verify that `hooks` and `permissions` are unchanged.
+- Simulate a failed update and compare the restored configuration with the backup.
 
 ## Error Handling
 
 ### Server Not Found
 
-```bash
-$ python cli.py enable nonexistent
+```text
+enable nonexistent
 Error enabling server (rolled back): Server not found: nonexistent
 ```
 
 ### Invalid Configuration
 
-```bash
-$ python cli.py validate
+```text
+validate
 Configuration validation errors:
   - Server '' (index 0): Server name is required
   - Server 'Bad Name' (index 1): Server name must be lowercase with no spaces
@@ -281,28 +244,14 @@ Configuration validation errors:
 
 ### File Not Found
 
-```bash
-$ python cli.py list
+```text
+list
 Error listing servers: Configuration file not found: .claude/settings.json
 ```
 
-## Phase 2 Commands (Coming Soon)
+## Design principles
 
-The following commands are planned for Phase 2:
-
-- `add` - Add a new MCP server
-- `remove` - Remove an MCP server
-- `show <name>` - Show detailed server information
-- `edit <name>` - Edit server configuration interactively
-
-## Philosophy Compliance
-
-MCP Manager follows amplihack's core principles:
-
-✓ **Ruthless Simplicity** - Each module has ONE clear purpose
-✓ **Modular Design** - Self-contained bricks with clear contracts
-✓ **Zero-BS Implementation** - No placeholders, everything works
-✓ **Regeneratable** - Can be rebuilt from specification
+Give each module one responsibility and keep the operations independent of file I/O.
 
 ## Contributing
 
@@ -312,7 +261,3 @@ When extending MCP Manager:
 2. Maintain immutability in operations
 3. Add tests for new functionality
 4. Update this README
-
-## License
-
-Part of the amplihack3 project.

@@ -1,9 +1,5 @@
 # PM Architect Cognitive Offloading Patterns
 
-**Pattern Category**: Amplifier P1 - Cognitive Offloading via Agent Specialization
-**Created**: 2025-11-22
-**Source**: Microsoft Amplifier Pattern Integration
-
 ## Overview
 
 This document describes how PM Architect decomposes product management tasks into specialized agent-solvable units, reducing token pressure and enabling parallel execution.
@@ -40,7 +36,7 @@ When facing complex feature planning, decompose into specialized analysis tasks:
 
 **Benefits**:
 
-- 6x parallel speedup vs sequential analysis
+- Independent analyses can run concurrently
 - Each agent focuses on specific domain expertise
 - Token context optimized for specific analysis type
 - Reusable agents for future epics
@@ -88,7 +84,7 @@ When coordinating 5+ workstreams simultaneously:
 
 **Benefits**:
 
-- 5x performance improvement (5 workstreams analyzed concurrently)
+- Concurrent analysis of five workstreams
 - Independent analysis per workstream
 - Comprehensive coordination view
 - Scalable to enterprise-level projects
@@ -110,7 +106,7 @@ When maintaining PM context across sessions:
 
 **Benefits**:
 
-- 95% reduction in repeated questions
+- Fewer repeated questions
 - Institutional memory across sessions
 - Stakeholder preference learning
 - Faster decision-making
@@ -239,43 +235,10 @@ let recommendations = generate_recommendations(&workstream_analyses, &conflicts)
 
 ## Success Metrics
 
-### Capability Metrics
-
-- **Backlog capacity**: 10 items → 100+ items
-- **Analysis speed**: 30 min/feature → 6 min/feature (5x parallel)
-- **Context preservation**: 0% → 95% across sessions
-- **Decision reuse**: 0% → 40% from past sessions
-
-### Efficiency Metrics
-
-- **Repeated questions**: Baseline → 80% reduction
-- **Token usage**: Optimized through focused agent contexts
-- **Parallel speedup**: 5x for 5 concurrent workstreams
-- **Batch throughput**: 10 items/hour → 50+ items/hour
-
-### Quality Metrics
-
-- **Decision quality**: Improved through past learning
-- **Risk identification**: Earlier detection through specialized agents
-- **Stakeholder satisfaction**: Better alignment through preference profiles
-
-## Implementation Status
-
-### Completed Patterns
-
-- ✅ Batch Status Tracking (`amplihack batch`)
-- ✅ Session State Management (`amplihack session-state`)
-- ✅ Parallel Execution (`amplihack coordinate --parallel`)
-- ✅ Transcript Search (`amplihack search-decisions`)
-- ✅ Cognitive Offloading Documentation (this file)
-
-### Future Enhancements
-
-- [ ] Stakeholder preference profiler agent
-- [ ] Risk assessment agent
-- [ ] MVP scope optimizer agent
-- [ ] Roadmap dependency mapper agent
-- [ ] Acceptance criteria generator agent
+Compare backlog capacity, analysis time per feature, repeated questions,
+token use and batch throughput with the same tasks run sequentially.
+Check whether the next session can recover context and reuse decisions.
+Track missed risks and stakeholder feedback alongside speed.
 
 ## Usage Examples
 
@@ -292,7 +255,7 @@ amplihack batch --processor refine_backlog --batch-size 10
 ### Example 2: Multi-Workstream Coordination
 
 ```bash
-# Parallel analysis (5x faster for 5 workstreams)
+# Analyze five workstreams in parallel
 amplihack coordinate --parallel
 
 # Output includes:

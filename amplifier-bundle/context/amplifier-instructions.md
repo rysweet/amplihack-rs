@@ -109,7 +109,7 @@ Amplihack provides three complementary task tracking systems:
 
 - `todo`: Breaking down current work into tracked steps (e.g., "Implement auth", "Write tests", "Update docs")
 - `memory`: Storing decisions, patterns, or discoveries for future sessions (e.g., "Why we chose X over Y")
-- `issues`: Managing external work items, PRs, and project tracking (e.g., GitHub issue #2015)
+- `issues`: Managing external work items, PRs, and project tracking
 
 ## Hook Modules (9 Total)
 

@@ -11,7 +11,7 @@ live `git worktree` topology and, when the branch a recipe wants is already
 checked out by a **different** recipe's worktree, hands back a fresh, distinct,
 provably-free branch name instead of destroying the other recipe's work.
 
-With `--base <ref>` (issue #1565) it also hands back a fresh name when the
+With `--base <ref>` it also hands back a fresh name when the
 branch at **this** recipe's own path holds work: uncommitted or untracked
 changes, or commits ahead of `<ref>`. A re-run then keeps the earlier work and
 gets its own branch. See
@@ -42,39 +42,11 @@ issue number and the same task-description file**, they derive the **identical
 branch slug**. Each run computes its own worktree path
 (`<repo>/worktrees/<branch>`).
 
-Previously, the setup step's idempotency state machine assumed that a branch it
-found was one of its *own* prior runs. In the "State-2" path (branch exists,
-worktree missing at *this* recipe's path, and the branch has commits ahead of
-base) it ran:
-
-```bash
-git branch -D "${BRANCH_NAME}"
-```
-
-If that branch was, at that very moment, checked out by a **foreign** worktree
-belonging to a concurrently-running recipe at a *different* path, git refused:
-
-```
-error: cannot delete branch 'feat/issue-200-fix-bug' used by worktree at
-'/repo/worktrees/feat/issue-200-fix-bug'
-```
-
-...and the whole recipe aborted. The existing worktree-existence probe only
-matched *this* recipe's exact path via `grep -Fx`, so a foreign worktree owning
-the branch elsewhere was invisible to the state machine.
-
-A foreign-owned branch breaks the State-2 path at **two** points, both resolved
-by renaming this run's branch upstream of the state machine:
-
-- when the branch is **ahead of base**, `git branch -D` fails as shown above; and
-- even when it is **clean**, the fallback `git worktree add "${WORKTREE_PATH}"
-  "${BRANCH_NAME}"` (attach without `-b`) fails with `fatal: '<branch>' is
-  already used by worktree at '<foreign path>'` — git will not check out one
-  branch in two worktrees.
-
-This helper detects that foreign ownership **before** any destructive or reuse
-decision is made, and resolves it by *renaming this run's branch* rather than
-by destroying the other run's branch or worktree.
+A missing worktree at the intended path does not mean the branch is
+free. Git refuses to delete a branch checked out elsewhere or attach it
+to a second worktree. The helper checks ownership across all worktrees
+before setup decides whether to create or reuse one. A conflicting run
+gets a new branch and leaves the existing checkout alone.
 
 ## What it guarantees
 
@@ -148,7 +120,7 @@ NEW_BRANCH="$(bash workflow_worktree_deconflict.sh resolve \
 | ---- | ---------------------------------------------------------------------------------- |
 | `0`  | A usable branch name was resolved and printed to stdout.                            |
 | `1`  | Bad arguments (including `--base` with a missing or empty value), or all bounded retries (`≤ 5`) were exhausted without a free name. |
-| `2`  | `resolve`: git cannot list the worktrees, so the helper cannot tell whether another worktree holds the branch (#3843). |
+| `2`  | `resolve`: git cannot list the worktrees, so the helper cannot tell whether another worktree holds the branch. |
 
 ## The `--base` flag
 
@@ -215,7 +187,7 @@ The helper parses `git worktree list --porcelain` (the stable, machine-readable
 form — never the human `git worktree list` output) and pairs each
 `worktree <path>` record with its `branch refs/heads/<name>` record. Both the
 live worktree path and the intended path are normalized (symlinks and `..`
-resolved, `pwd -P`-style, matching the existing issue #858 caller-checkout
+resolved, `pwd -P`-style, matching the caller-checkout
 logic) before comparison.
 
 | Situation                                                        | Classification | Action without `--base`                 | Action with `--base`                                   |
@@ -271,22 +243,13 @@ The internal `readonly DECONFLICT_MAX_BRANCH_LEN` (80) caps the length of a
 renamed branch on the deconfliction path — see the [algorithm](#deconfliction-algorithm),
 step 2. It is a constant, not an environment knob.
 
-Resolution of the helper path in the recipe follows the same **best-effort
-ladder** modeled on `workflow_worktree_sweep.sh` (issue #829/#840 precedent). As
-wired in `workflow-worktree.yaml`, the call site probes, in order,
-`$TOOLS_DIR/workflow_worktree_deconflict.sh` and then
-`$REPO_PATH/amplifier-bundle/tools/workflow_worktree_deconflict.sh` (falling
-back to the current directory only when `$REPO_PATH` is unset). `$TOOLS_DIR` is
-not a separate ladder: step-04 sets it to the directory where it found
-`workflow_worktree_sweep.sh` (`$AMPLIHACK_HOME`, `$REPO_PATH`, the current
-directory, `~/.copilot`, `~/.amplihack`), so the deconflict helper is taken
-from the same bundle as the sweep helper (see the snippet under
-[Integration in the recipes](#integration-in-the-recipes)). A **missing** helper
-is guarded by `-f`, and only fails the step when work is present: a clean
-State 1, a State 2 with no commits ahead, State 3 and a foreign branch proceed
-as before, while a dirty State 1 or an ahead State 2 hits the recipe's own
-re-check, which fails loud instead of resetting (see
-[Integration in the recipes](#integration-in-the-recipes)). A helper that
+When `AMPLIHACK_BUNDLE_ROOT` is set, setup uses that bundle alone.
+Otherwise step-04 looks for the sweep helper under `$AMPLIHACK_HOME`,
+`$REPO_PATH`, the current directory, `~/.copilot` and `~/.amplihack`.
+It uses the helper's directory unless it lacks required tools and the
+checkout has a complete set. If the deconfliction helper is missing
+there, setup checks the repository copy. If neither exists, setup still
+refuses to discard changes or commits ahead of the base. A helper that
 **runs but exits non-zero** (retries exhausted, misconfig, or an old copy that
 rejects `--base` as a bad argument) makes step-04 print
 `ERROR: worktree branch deconfliction failed for '<branch>' …` and exit `1`
@@ -294,17 +257,15 @@ instead of falling back to the conflicting name.
 
 ## Integration in the recipes
 
-### `workflow-worktree.yaml` — executable path (primary fix)
+### `workflow-worktree.yaml` — executable path
 
-The call site sits immediately after `WORKTREE_PATH` is computed
-(~L292) and **before** the idempotency state machine's
-`BRANCH_EXISTS`/`WORKTREE_EXISTS` probes and the State-2 `git branch -D`
-(~L308–334):
+Setup checks ownership after computing `WORKTREE_PATH` and before
+testing whether the branch and worktree already exist.
 
 ```bash
-# --- Foreign-worktree and kept-work deconfliction (#829/#840, #1565) ---
+# Choose a free branch if another worktree owns it or it holds work.
 DECONFLICT_HELPER="$TOOLS_DIR/workflow_worktree_deconflict.sh"
-[ -f "$DECONFLICT_HELPER" ] || DECONFLICT_HELPER="${REPO_PATH:-$(pwd)}/amplifier-bundle/tools/workflow_worktree_deconflict.sh"
+[ -n "${AMPLIHACK_BUNDLE_ROOT:-}" ] || [ -f "$DECONFLICT_HELPER" ] || DECONFLICT_HELPER="${REPO_PATH:-$(pwd)}/amplifier-bundle/tools/workflow_worktree_deconflict.sh"
 if [ -f "$DECONFLICT_HELPER" ]; then
   # Fail loud on non-zero exit; let the helper's stderr surface.
   if ! RESOLVED_BRANCH="$(bash "$DECONFLICT_HELPER" resolve --base "$BASE_REF" "$BRANCH_NAME" "$WORKTREE_PATH" "$MAIN_REPO_PATH")"; then
@@ -318,7 +279,7 @@ if [ -f "$DECONFLICT_HELPER" ]; then
     # kept-work rename. The helper's own INFO/WARNING line says which it was.
     echo "INFO: using branch '${RESOLVED_BRANCH}' instead of '${BRANCH_NAME}'." >&2
     BRANCH_NAME="$RESOLVED_BRANCH"
-    WORKTREE_PATH="${MAIN_REPO_PATH}/worktrees/${BRANCH_NAME}"
+    WORKTREE_PATH="${WT_BASE}/${BRANCH_NAME}"
   fi
 fi
 ```
@@ -353,7 +314,7 @@ further changes. `derived_branch_name` is the name before deconfliction. It
 equals `branch_name` when the helper returned the candidate unchanged.
 
 A branch that setup creates new from the base has no upstream until its first
-push (#3592). A branch that setup resumes keeps or gets its link to
+push. A branch that setup resumes keeps or gets its link to
 `origin/<branch>` when that remote-tracking ref exists. Setup resumes a branch
 in three cases: a clean branch reused with its worktree, a clean branch
 attached to a new worktree, and the `existing_branch` / `pr_number` path. A
@@ -363,25 +324,19 @@ on `origin`. The consensus setup step below links upstreams in the same way.
 ### `consensus-issue-worktree.yaml` — mirror (guidance)
 
 The consensus setup step is an `agent:` step (`amplihack:worktree-manager`)
-whose bash lives inside a natural-language `prompt:` block. Since #1626 it
+whose bash lives inside a natural-language `prompt:` block. It
 calls `resolve --base "$BASE_REF"` like step-04, validates the answer (it must
 pass `check-ref-format`, use only `[A-Za-z0-9._/-]`, and equal the candidate or
 start with `<candidate>-`), and never resets or deletes a branch that holds
-work: its guard refuses instead. It finds the helper with step-04's
-five-place `$TOOLS_DIR` order (`$AMPLIHACK_HOME`, `$REPO_PATH`, the current
-directory, `~/.copilot`, `~/.amplihack`), then the `${REPO_PATH:-$(pwd)}`
-fallback. Unlike step-04, which probes each place for
-`workflow_worktree_sweep.sh`, step3 probes for
-`workflow_worktree_deconflict.sh`, so a stray sweep helper cannot pick the
-directory. `REPO_PATH` is used only when inherited from the environment;
-step3 never sets it. Every place in that order is a place code is run from:
-the answer checks limit the branch name a helper can return, not what it does
-while it runs. Set `AMPLIHACK_HOME` to an installed bundle to make that copy
-win over one in the repository. If no helper is found, step3 warns; it then
-refuses when the branch holds work and reuses a clean branch. The prompt bash
+work. Its guard refuses instead. It looks for the helper itself. An explicit
+`AMPLIHACK_BUNDLE_ROOT` fixes its location. Otherwise the search starts
+at `AMPLIHACK_HOME`, then checks `REPO_PATH` (or the current directory),
+`~/.copilot` and `~/.amplihack`. Only use trusted locations. Checking the
+returned branch name cannot restrict what a helper does while running.
+If no helper is found, step3 warns. It then refuses when the branch holds work and reuses a clean branch. The prompt bash
 is extracted and run end to end by
 `amplifier-bundle/recipes/tests/test-issue-1626-consensus-rerun-preserves-work.sh`;
-see [issue-1565-rerun-preserves-worktree.md](../../docs/recipes/issue-1565-rerun-preserves-worktree.md).
+see [how re-runs preserve work](../../docs/recipes/issue-1565-rerun-preserves-worktree.md).
 
 ## Examples
 
@@ -438,21 +393,17 @@ otherwise the helper returns a fresh name and the branch is kept.
 
 ## Preserved behaviors
 
-The deconfliction gate is purely additive. Every existing behavior remains
-intact:
-
 - **State-1 same-path resume** — a clean worktree is reused with
   `created=false`.
-- **Issue #200 no stale state, issue #1565 no lost work** — dirty or ahead
-  work is kept, and the run moves to a new branch (#1565). Stale state is
-  still never reused (#200). To continue a kept branch on purpose, pass
+- **No stale state or lost work** — the run keeps dirty or ahead branches
+  intact and uses a fresh branch. To continue a kept branch, pass
   `existing_branch=<branch>`; see
   [Continuing an earlier branch on purpose](../../docs/recipes/issue-1565-rerun-preserves-worktree.md#continuing-an-earlier-branch-on-purpose).
-- **Issue #342 `existing_branch` / `PR_NUMBER` targeting** — explicit
+- **`existing_branch` / `PR_NUMBER` targeting** — explicit
   branch/PR targeting is honored.
-- **Issue #858 caller-checkout refusal** — refusing to hijack a branch the
+- **Caller-checkout refusal** — refusing to hijack a branch the
   caller has checked out.
-- **Issue #3023 empty-slug hardened fallback** — `feat/task-unnamed-<ts>`.
+- **Empty-slug fallback** — `feat/task-unnamed-<ts>`.
 - **The sanitized slug pipeline** — `tr -cd 'a-z0-9-'`, `git check-ref-format`,
   and the hardcoded `feat/` fallback prefix.
 
@@ -468,7 +419,7 @@ intact:
 - **Deny by default (`--base`):** a failed `status` or `rev-list`, a
   non-numeric count or an unresolvable base all lead to a rename, never to
   reuse. `status` runs with `--no-optional-locks` so the helper never takes a
-  live worktree's index lock (#1560).
+  live worktree's index lock.
 - **Path spoofing / traversal:** both the intended and live worktree paths are
   `pwd -P`-normalized (symlinks and `..` resolved) before equality comparison,
   so a symlinked path cannot masquerade as same-path.
@@ -486,8 +437,7 @@ intact:
 Behavioral and static coverage lives in
 `amplifier-bundle/recipes/tests/test-foreign-worktree-deconflict.sh`, wired as a
 named step in `.github/workflows/ci.yml` alongside the other per-recipe tests
-(and a shellcheck step for the helper). It follows the issue #840 harness
-template (`set -euo pipefail`, `extract_step()` awk, `mktemp -d` fixtures,
+(and a shellcheck step for the helper). The harness uses temporary worktrees (`set -euo pipefail`, `extract_step()` awk, `mktemp -d` fixtures,
 `trap cleanup EXIT`, pass/fail counters).
 
 It asserts:

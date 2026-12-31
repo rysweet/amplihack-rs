@@ -23,7 +23,7 @@ Use for **operations with multiple viable approaches**:
 ## Cost-Benefit
 
 - **Cost:** 1.1-2x execution time (only on failures)
-- **Benefit:** 95%+ reliability vs 70-80% single approach (from research PR #946)
+- **Benefit:** A fallback can preserve service when the primary fails
 - **ROI Positive when:** Operation reliability > availability requirements
 
 ## How It Works
@@ -263,11 +263,9 @@ N-Level: Custom cascade for complex scenarios
 
 ## Success Metrics
 
-From research (PR #946):
-
-- **Reliability Improvement**: 95%+ vs 70-80% single approach
-- **Graceful Degradation**: 98% of failures handled successfully
-- **User Impact**: 90%+ users unaware of fallbacks occurring
+- **Reliability**: Compare completion rates with and without fallbacks.
+- **Graceful degradation**: Count primary failures that a fallback handles.
+- **User impact**: Track visible changes in service quality.
 
 ## Limitations
 
@@ -397,5 +395,3 @@ Ask for each level:
 
 **Pattern Type:** Fault Tolerance - Fallback Cascade
 **LOC:** 0 (markdown orchestration)
-**Research:** PR #946
-**Phase:** 1 (Markdown-First Patterns)

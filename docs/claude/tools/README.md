@@ -22,13 +22,7 @@ This directory contains the core infrastructure for the Amplihack framework's in
 ```
 .claude/tools/
 ├── amplihack/                  # Main amplihack framework tools
-│   ├── hooks/                  # Claude Code lifecycle hooks
-│   │   ├── hook_processor.py   # Base class for all hooks
-│   │   ├── session_start.py    # Session initialization
-│   │   ├── stop.py             # Stop event handling with lock support
-│   │   ├── user_prompt_submit.py # User preference injection
-│   │   ├── post_tool_use.py    # Tool usage tracking
-│   │   └── pre_compact.py      # Conversation export before compaction
+│   ├── hooks/                  # Hook documentation and templates
 │   ├── builders/               # Transcript and documentation builders
 │   │   ├── claude_transcript_builder.py    # Session transcripts
 │   │   ├── codex_transcripts_builder.py    # Codex-optimized exports
@@ -70,155 +64,41 @@ This directory contains the core infrastructure for the Amplihack framework's in
 
 ## Hook System
 
-The hook system integrates with Claude Code's lifecycle events to provide session management, preference enforcement, and context preservation.
-
-### Hook Lifecycle
-
-```
-1. session_start        → Initialize session, inject context
-2. user_prompt_submit   → Inject user preferences (every turn)
-3. [tool operations]    → Normal Claude Code operations
-4. post_tool_use        → Track tool usage metrics
-5. pre_compact          → Export conversation before compaction
-6. stop                 → Check lock flag, trigger reflection
-```
+Claude Code runs a subcommand of `amplihack-hooks` for each configured
+event. See the [hook command table](amplihack/hooks/README.md) for the
+mapping between events and commands.
 
 ### Available Hooks
 
-#### `session_start.py`
+#### `session-start`
 
-**Purpose**: Initialize session with context and preferences
+Capture the original request and load project context, workflow guidance
+and user preferences. Claude Code receives the context in
+`hookSpecificOutput.additionalContext`.
 
-**What it does**:
+#### `user-prompt-submit`
 
-- Injects project context (PHILOSOPHY.md, DISCOVERIES.md)
-- Loads and enforces USER_PREFERENCES.md (MANDATORY)
-- Captures original request for context preservation
-- Stages UVX framework if deployed via uvx
-- Provides workflow information
+The [prompt hook](amplihack/hooks/USER_PROMPT_SUBMIT_README.md) can remind
+the model of user preferences. Recipe steps skip these reminders.
 
-**Returns**: `{"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": "..."}}`
+#### `post-tool-use`
 
-**Example**:
+Check file operations and record the tool name, category and timestamp
+in the session's `metrics/post_tool_use_metrics.jsonl` under the hook state root.
 
-```rust
-# Automatically triggered by Claude Code on session start
-# Injects context visible to Claude in the conversation
-```
+#### `pre-compact`
 
-#### `user_prompt_submit.py`
+The hook preserves the original request if needed and appends the transcript
+path and byte count to the session's `logs/compaction_metadata.jsonl`.
+The transcript stays in place. The hook returns `{}` on success and a
+`systemMessage` if it cannot write the record.
 
-**Purpose**: Inject user preferences on every user message
+#### `stop`
 
-**What it does**:
-
-- Reads USER_PREFERENCES.md on each user prompt
-- Extracts key preferences (communication style, verbosity, etc.)
-- Caches preferences for performance (invalidates on file change)
-- Injects concise preference context to enforce behavior
-
-**Returns**: `{"additionalContext": "🎯 ACTIVE USER PREFERENCES (MANDATORY): ..."}`
-
-**Example**:
-
-```rust
-# Automatically triggered on every user message
-# Ensures preferences persist across conversation turns
-```
-
-#### `post_tool_use.py`
-
-**Purpose**: Track tool usage and collect metrics
-
-**What it does**:
-
-- Logs every tool invocation
-- Saves structured metrics (tool name, duration)
-- Categorizes tools (bash, file operations, search)
-- Detects and logs tool errors
-
-**Returns**: `{}` or `{"metadata": {"warning": "..."}}`
-
-**Example**:
-
-```rust
-# Automatically triggered after each tool use
-# Metrics saved to <hook state root>/runtime/sessions/<session_key>/metrics/
-# <hook state root> is $AMPLIHACK_HOME when that is an absolute path with no
-# `..` component and not a Git checkout, and $HOME/.amplihack otherwise
-# Nothing is written into the session's working directory
-```
-
-#### `pre_compact.py`
-
-**Purpose**: Export conversation before context compaction
-
-**What it does**:
-
-- Receives full conversation history from Claude Code
-- Exports to CONVERSATION_TRANSCRIPT.md
-- Preserves original request if available
-- Creates timestamped backup copies
-- Saves compaction event metadata
-
-**Returns**: `{"status": "success", "message": "...", "transcript_path": "..."}`
-
-**Example**:
-
-```rust
-# Automatically triggered before Claude Code compacts context
-# Ensures no conversation history is lost
-```
-
-#### `stop.py`
-
-**Purpose**: Control stop behavior with lock flag
-
-**What it does**:
-
-- Checks for lock flag (`<project>/.claude/runtime/locks/.lock_active`)
-- Blocks stop if lock is active (continuous work mode)
-- Triggers reflection analysis if enabled
-- Creates reflection pending marker
-
-**Returns**:
-
-- `{"decision": "approve"}` - Allow stop
-- `{"decision": "block", "reason": "..."}` - Continue working
-
-**Example**:
-
-```rust
-# Automatically triggered when Claude tries to stop
-# Lock flag enables continuous multi-turn work
-```
-
-### Base Hook Processor
-
-All hooks inherit from `HookProcessor` which provides:
-
-```rust
-// use amplihack_hooks::hook_processor:: HookProcessor
-
-class MyHook(HookProcessor):
-    def __init__(self):
-        super().__init__("my_hook")
-
-    def process(self, input_data: Dict[str, Any]) -> Dict[str, Any]:
-        # Your hook logic here
-        self.log("Processing hook")
-        self.save_metric("metric_name", value)
-        return {"result": "success"}
-```
-
-**Features**:
-
-- JSON input/output handling
-- Structured logging to `~/.amplihack/.claude/runtime/logs/`
-- Metric collection to `~/.amplihack/.claude/runtime/metrics/`
-- Error handling with graceful fallback
-- Path validation and security
-- Session data management
+At the end of a turn, the hook checks the project lock in
+`.claude/runtime/locks/.lock_active`. It can return
+`{"decision": "block", "reason": "..."}` to continue work.
+Use `session-end` for whole-session teardown.
 
 ## Builders
 
@@ -678,12 +558,9 @@ print(f"Issue URL: {result['url']}")
 
 ### 1. Basic Hook Usage
 
-Hooks are automatically triggered by Claude Code. To enable:
-
-```bash
-# Hooks are in .claude/tools/amplihack/hooks/
-# Claude Code automatically discovers and runs them
-```
+In `settings.json`, set the command for the `PreCompact` event to
+`amplihack-hooks pre-compact`. See the [hook guide](amplihack/hooks/README.md)
+for the other events.
 
 ### 2. Session Management
 
@@ -785,53 +662,10 @@ with toolkit.session("comprehensive_analysis") as session:
 
 ### Custom Hook Example
 
-```rust
-// use amplihack_hooks::hook_processor:: HookProcessor
-from typing import Any, Dict
-
-class CustomHook(HookProcessor):
-    """Custom hook for specific workflow needs."""
-
-    def __init__(self):
-        super().__init__("custom_hook")
-
-    def process(self, input_data: Dict[str, Any]) -> Dict[str, Any]:
-        """Process custom logic."""
-        # Log activity
-        self.log("Custom hook triggered")
-
-        # Extract data
-        prompt = input_data.get("prompt", "")
-
-        # Your logic here
-        if "special_keyword" in prompt:
-            self.log("Special keyword detected")
-            self.save_metric("special_triggers", 1)
-
-            return {
-                "additionalContext": "Special mode activated!"
-            }
-
-        # Default behavior
-        return {}
-
-def main():
-    hook = CustomHook()
-    hook.run()
-
-if __name__ == "__main__":
-    main()
-```
+See [Creating a New Hook](amplihack/hooks/README.md#creating-a-new-hook)
+and the implementation in `crates/amplihack-hooks/src/pre_compact/mod.rs`.
 
 ## Performance Considerations
-
-### Hook Performance
-
-- **session_start**: < 500ms (includes file I/O)
-- **user_prompt_submit**: < 50ms (cached preferences)
-- **post_tool_use**: < 10ms (async metrics)
-- **pre_compact**: < 1s (depends on conversation size)
-- **stop**: < 100ms (simple flag check)
 
 ### Memory Operations
 
@@ -869,10 +703,8 @@ Reflection system uses `security.py` to sanitize all content before GitHub issue
 
 ### Hook Not Running
 
-1. Check `~/.amplihack/.claude/tools/amplihack/hooks/` exists
-2. Verify hooks are executable
-3. Check logs in `~/.amplihack/.claude/runtime/logs/<hook_name>.log`
-4. Enable debug mode: `export AMPLIHACK_DEBUG=1`
+Check that `amplihack-hooks` is on the host's `PATH` and the event in
+`settings.json` selects the right subcommand.
 
 ### Memory Not Persisting
 
@@ -893,7 +725,7 @@ Reflection system uses `security.py` to sanitize all content before GitHub issue
 When adding new tools to this directory:
 
 1. **Follow the structure**: Place tools in appropriate subdirectories
-2. **Use HookProcessor**: Extend the base class for new hooks
+2. Implement the `Hook` trait in `amplihack-hooks` for new hooks.
 3. **Document thoroughly**: Update this README with new capabilities
 4. **Add examples**: Provide usage examples in docstrings
 5. **Write tests**: Add tests to `tests/` subdirectories
@@ -908,6 +740,5 @@ When adding new tools to this directory:
 
 ---
 
-**Last Updated**: 2025-01-05
 **Maintainer**: Amplihack Framework Team
 **Questions**: Check `~/.amplihack/.claude/context/DISCOVERIES.md` for known issues and solutions

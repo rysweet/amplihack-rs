@@ -114,10 +114,8 @@ skills:
   researching-topics: { path: skills/research/researching-topics/SKILL.md }
 
 # Amplifier-native agents
-# WORKAROUND: Agent instructions are defined inline due to microsoft/amplifier#174
-# where resolve_agent_path() is never called in the spawn pipeline.
+# Keep descriptions inline while the spawn pipeline skips resolve_agent_path().
 # The session-start hook also populates agent configs from agents/*.md files.
-# REMOVE WORKAROUND when microsoft/amplifier-foundation#30 is merged.
 agents:
   # Core agents (7)
   amplihack:api-designer:
