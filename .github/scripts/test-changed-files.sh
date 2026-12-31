@@ -6,6 +6,8 @@ root=$(mktemp -d)
 trap 'rm -rf "$root"' EXIT
 export GITHUB_REPOSITORY=example/project GITHUB_REF=refs/heads/main
 export HOME="$root" PATH="$root:$PATH" GIT_CONFIG_NOSYSTEM=1
+# A caller's GIT_CONFIG_GLOBAL would otherwise receive the writes below.
+export GIT_CONFIG_GLOBAL="$root/gitconfig"
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX
 git config --global user.name fixture
 git config --global user.email fixture@example.invalid
@@ -17,6 +19,15 @@ set -eu
 jq -r "$4" "$HOME/runs.json"
 GH
 chmod +x "$root/gh"
+
+# A git whose diff fails, for the one case that puts it on PATH.
+mkdir "$root/nodiff"
+cat > "$root/nodiff/git" <<GIT
+#!/usr/bin/env bash
+[[ \$1 != diff ]] || exit 128
+exec "$(command -v git)" "\$@"
+GIT
+chmod +x "$root/nodiff/git"
 
 commit_files() {
   local path
@@ -39,6 +50,9 @@ jobs:
   check:
     steps:
       - run: scripts/check.sh
+      - run: scripts/check-proofs.sh
+      - run: .github/scripts/sccache-cache.sh
+      - run: .github/scripts/test-sccache-bin.sh
   cross-compile:
     steps:
       - run: tests/build.sh
@@ -98,6 +112,9 @@ pr '' docs/guide.md
 pr '' README.md changelog.d/x.md crates/a/README.md bins/b/README.md mkdocs.yml LICENSE
 pr 'build rust test' docs/guide.md crates/a/src/x_tests.rs
 pr 'build rust test' crates/a/tests/example.rs
+pr 'build rust test' tests/support/example.rs
+pr 'build rust test' tests/integration/recipe_step_body.rs
+pr 'build rust test' tests/golden/run_golden.rs
 pr 'rust test' tests/integration/example.rs
 pr "$bundle" amplifier-bundle/recipes/example.yaml
 pr "$bundle" docs/claude/commands/x.md
@@ -110,6 +127,11 @@ pr 'build install rust shell test' .github/scripts/changed-files.sh
 pr 'shell test' .github/workflows/other.yml
 pr 'shell test' examples/example.md
 pr 'shell test' scripts/check.sh
+pr 'rust shell test' scripts/check-proofs.sh
+pr 'rust shell test' .github/scripts/sccache-cache.sh
+pr 'rust shell test' .github/scripts/test-sccache-bin.sh
+pr 'rust shell test' rustfmt.toml
+pr 'build install rust shell test' .github/actions/example/action.yml
 pr 'build shell test' tests/build.sh
 pr 'install shell test' tests/install.sh
 pr 'build install shell test' scripts/helper.sh
@@ -134,6 +156,8 @@ expect pull_request full
 commit_files docs/x
 export MERGE_GROUP_BASE="$base"
 expect merge_group ''
+PATH="$root/nodiff:$PATH" expect merge_group full
+grep -q 'cannot read changed files' "$root/err"
 missing=$(git hash-object --stdin </dev/null)
 export MERGE_GROUP_BASE="$missing"
 expect merge_group full
@@ -163,6 +187,8 @@ runs "$green"
 expect push ''
 runs "$green,$(run push failure 4 5 "$base")"
 expect push full
+runs "$green,$(run push timed_out 4 5 "$base")"
+expect push full
 runs "$green,$(run schedule failure 0 1 "$base")"
 expect push ''
 runs "$green,$(run schedule failure 1 4 "$base")"
@@ -186,7 +212,6 @@ git tag v1.2.11-rc
 git checkout -q main
 commit_files docs/guide.md
 expect workflow_run ''
-expect workflow_dispatch full
 git checkout -qb bundle
 commit_files amplifier-bundle/tools/tool
 expect workflow_run "$bundle"

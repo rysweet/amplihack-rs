@@ -19,6 +19,7 @@ on:
       - "!**/tests_*.rs"
       - "crates/amplihack-cli/tests/main.rs"
       - "crates/amplihack-cli/tests/support/**"
+      - "tests/support/**"
       - "crates/amplihack-cli/tests/issue_3162_nested_recipe_guidance.rs"
       - "amplifier-bundle/recipes/**"
       - "amplifier-bundle/tools/**"

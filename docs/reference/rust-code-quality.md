@@ -125,7 +125,9 @@ Run `cargo fmt --all` to apply; `cargo fmt --all --check` to verify.
 
 ## CI Integration
 
-The quality gates run in `.github/workflows/` on every push and PR:
+The quality gates run in `.github/workflows/`. A push or PR runs them when its
+changed files ask for Rust checks or full tests (see
+[Work by changed files](ci-pipeline.md#work-by-changed-files)):
 
 ```
 lint job      → cargo clippy -- -D warnings

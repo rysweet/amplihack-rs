@@ -146,8 +146,10 @@ jobs:
       - name: Toolchain refs — cross-target steps pinned to channel (issue #935)
         if: steps.changed.outputs.rust != 'false' || steps.changed.outputs.shell != 'false'
         run: scripts/check-toolchain-refs.sh
-      # Cases that need the real binary may print SKIP only when this job fell
-      # back (RUSTC_WRAPPER is empty, e.g. under simulate_sccache_missing).
+      # Cases that need the real binary may print SKIP only when RUSTC_WRAPPER
+      # is empty: the changed files ask for no Rust work, or the job fell back
+      # (e.g. under simulate_sccache_missing). A change of this test or of an
+      # sccache script asks for Rust work.
       - name: sccache binary — script behaviour (issue #2105)
         if: steps.changed.outputs.shell != 'false'
         shell: bash

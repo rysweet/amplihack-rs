@@ -97,10 +97,10 @@ while IFS= read -r -d '' path; do
       if [[ $path == amplifier-bundle/tools/statusline.sh ]]; then build=true; fi
       ;;
     docs/*|changelog.d/*|mkdocs.yml|LICENSE|crates/*/README.md|bins/*/README.md) ;;
-    tests/golden/*) test=true ;;
     crates/*/tests/*|crates/*_tests/*|crates/*_tests.rs|crates/*/tests.rs|crates/*/tests_*.rs|\
-    tests/support/*.rs|tests/integration/recipe_step_body.rs)
+    tests/support/*.rs|tests/integration/recipe_step_body.rs|tests/golden/*.rs)
       build=true rust=true test=true ;;
+    tests/golden/*) test=true ;;
     bins/*/tests/*|tests/*.rs)
       rust=true test=true ;;
     .github/workflows/ci.yml|.github/actions/*|.github/scripts/changed-files.sh)
@@ -111,7 +111,7 @@ while IFS= read -r -d '' path; do
       if [[ $jobs == *build* ]]; then build=true; fi
       if [[ $jobs == *install* ]]; then install=true; fi
       case "$path" in
-        scripts/check-proofs.sh|.github/scripts/sccache-*) rust=true ;;
+        scripts/check-proofs.sh|.github/scripts/sccache-*|.github/scripts/test-sccache-bin.sh) rust=true ;;
       esac
       ;;
     .github/*|.gitignore|.pre-commit-config.yaml|.amplihack-artifact-allowlist|rustfmt.toml|\

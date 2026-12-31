@@ -64,11 +64,15 @@ diff is unavailable, the script requests all work.
 | Program sources, Cargo files, build settings and toolchain | Builds, install, Rust checks, full tests and release |
 | Bundle, skills, package assets, `.claude-plugin/` and installed commands under `docs/claude/` | Install, shell checks, full tests and release. The status line also runs in the macOS build job. |
 | Rust tests | Rust checks and full tests, plus builds for tests compiled on macOS |
-| Golden fixtures | Full tests |
-| Scripts and shell tests | Shell checks and full tests, plus the build or install that names the script. Unlisted helpers request both. |
+| Golden fixtures (`tests/golden/`, apart from Rust files) | Full tests |
+| Scripts and shell tests | Shell checks and full tests, plus the build or install that names the script. Unlisted helpers request both. `scripts/check-proofs.sh`, `.github/scripts/sccache-*` and `.github/scripts/test-sccache-bin.sh` add the Rust checks. |
 | `ci.yml`, local actions or the selector itself | All CI checks |
-| Other workflows | Shell checks and full tests |
+| Other files under `.github/`, `agents/`, `examples/`, `observability/`, `prompts/`, `.pm/`, `.gitignore`, `.pre-commit-config.yaml`, `.amplihack-artifact-allowlist`, `tsconfig.json`, `rustfmt.toml` | Shell checks and full tests. `rustfmt.toml` adds the Rust checks. |
 | `claude-plugin/` or an unclassified path | All work, including release |
+
+To see why a job left out steps, open the log of its step **Select work by
+changed files**. It names the base commit and the number of changed files, or
+the reason for full work.
 
 For a new Rust test that reads a document, include `doc` in its function,
 module or test binary name. Keep shell tests that read documents
