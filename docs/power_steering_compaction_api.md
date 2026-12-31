@@ -692,9 +692,3 @@ def check_session_completeness(transcript: list[dict], session_id: str):
 - `CompactionValidator` is stateless and thread-safe
 - Multiple validations can run concurrently
 - No shared mutable state
-
----
-
-**Version:** v1.0
-**Status:** Implemented
-**Last Updated:** 2026-01-22

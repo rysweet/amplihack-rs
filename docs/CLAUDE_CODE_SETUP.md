@@ -19,7 +19,7 @@ Claude Code requires an Anthropic API key OR a Claude Max/Pro subscription:
 
 **Option B: Claude Max subscription (flat rate)**
 
-If you have a Claude Max subscription ($100/month as of Feb 2026), Claude Code is included. Run `claude` and follow the OAuth login flow.
+If you have a Claude Max subscription, Claude Code is included. Run `claude` and follow the OAuth login flow.
 
 ## Cost Expectations
 

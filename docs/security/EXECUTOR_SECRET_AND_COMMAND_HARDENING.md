@@ -2,8 +2,7 @@
 
 > [Home](../index.md) > [Security](./README.md) > Executor Secret & Command Hardening
 
-> Status: Implemented · Severity: P1 (security hardening) · Crate: `amplihack-remote`
-> Resolves: [#997](https://github.com/rysweet/amplihack-rs/issues/997)
+> Crate: `amplihack-remote`
 
 ## Summary
 
@@ -79,14 +78,11 @@ trust boundary continues to provide transport authentication.
 > behavior for a non-interactive command). The remote `IFS= read -r` consumes
 > exactly one line — the key — before any user prompt is processed.
 
-### Regression guard (issue #867)
+### Terminal isolation
 
-The interactive-orchestrator TTY protection from #867 is preserved by
-construction. #867 used `Stdio::null()` to stop the child from stealing the
-orchestrator's terminal; the hardened path instead hands the child a
-**one-shot pipe** — written once, flushed, and its handle dropped — never a live
-terminal. The child still cannot read the orchestrator's interactive TTY, and it
-receives exactly one line (the key) followed by EOF.
+The child receives a **one-shot pipe** for stdin. The parent writes one line
+with the key, flushes the pipe and drops the handle. The child sees EOF and
+cannot consume input from the orchestrator's terminal.
 
 ### Error handling
 

@@ -1,33 +1,12 @@
 # Launch Target Resolution
 
-**Issues:** [#1266](https://github.com/rysweet/amplihack-rs/issues/1266) (the defects this closes) · [#585](https://github.com/rysweet/amplihack-rs/issues/585) (the npm hang this must not regress)
-**Status:** Implemented. `amplihack_utils::launch_target::resolve` is the one
-resolver; `bootstrap::ensure_tool_available`, `launcher_core::get_claude_cli_path`,
+`amplihack_utils::launch_target::resolve` is the shared resolver.
+`bootstrap::ensure_tool_available`, `launcher_core::get_claude_cli_path`,
 and the fleet reasoner all read through it.
 **Scope:** `crates/amplihack-utils` — `launch_target`, `claude_native` · `crates/amplihack-cli` — `bootstrap`, `launcher`, `commands/launch` · `crates/amplihack-launcher` — `launcher_core`
 
-> **Verification snapshot.** Measured on the dev VM (Linux x86_64) against
-> `@anthropic-ai/claude-code`. The native binary is **338,860,336 B** at
-> **2.1.238** and **342,563,120 B** at **2.1.239** — the size tracks the
-> release, so it is quoted with a version or not at all. The copilot shim is
-> **1185 B**, the unrepaired claude stub is **~500 B**, a warm `npm show` is
-> **~0.3 s**, and a host launch settles at **0.45 s**.
-> `npm show` corrected the design's earlier 351 ms estimate.
->
-> Code comments say "~339 MB", which is 2.1.238's 338,860,336 B in decimal MB.
-> An earlier draft of this page rendered the same quantity as "327 MiB" — that
-> is 2.1.239's 342,563,120 B in binary MiB, i.e. a different release *and* a
-> different unit presented as the same number. Prose below says "hundreds of
-> megabytes" where the point is the order of magnitude; exact figures appear
-> only here, where they are measured and labelled.
->
-> Two figures remain **design estimates, not observations**: the per-resolution
-> timings (151 ms → 116 ms → 0.14 ms) and the 60.0 s drain overrun against the
-> 10 s budget. The workspace has no benchmark harness, so neither is
-> reproducible from a `cargo` invocation; both are labelled where they are used
-> below. Sizes and versions drift with every upstream release — read the
-> absolute numbers as of the stated version, and the ratios as the durable
-> claim.
+> Native binaries can be hundreds of megabytes. Size varies by platform and
+> release, so a size check alone cannot establish whether a binary works.
 
 ## Overview
 
@@ -98,7 +77,7 @@ pub enum Rejection {
     ProbeTimedOut,      // `--version` exceeded the per-candidate budget
     UnparseableVersion, // `--version` succeeded but emitted no semver
     NotProbed,          // never examined — see "Stopping early is recorded"
-    // The binary RAN and died. Never evidence of a missing install (issue #1424).
+    // The binary RAN and died. Never evidence of a missing install.
     KilledBySignal { signal: i32, stderr_tail: String },
     // The host would not run it, or took it down for want of resources.
     ResourceExhausted { detail: String },
@@ -112,7 +91,7 @@ pub struct Resolution {
 /// Where `AMPLIHACK_<TOOL>_BINARY_PATH` came from. There is deliberately no
 /// `Default`: the safe-looking default is `User`, the *strict* arm, so a caller
 /// that forgot to thread the value would turn a preference into a hard launch
-/// failure. Making every call site name the origin is the point (issue #1276).
+/// failure. Making every call site name the origin is the point.
 pub enum OverrideOrigin {
     /// The variable came from the caller's environment. A failing override is a
     /// hard error — the user named a binary, and amplihack must not quietly run
@@ -237,7 +216,7 @@ the candidate at all — see "Stopping early is recorded".
 
 #### A candidate that ran is not a candidate that is missing
 
-Issue #1424. `output.status.success()` is false for three unrelated events, and
+`output.status.success()` is false for three unrelated events, and
 only one of them is repaired by an install:
 
 | What happened | Verdict | `decide_install` |
@@ -370,20 +349,12 @@ called from `label_failed_probe`, on the `ProbeFailed` path, and from nowhere
 else. It lives in `claude_native`, beside `is_materialized` and
 `MIN_NATIVE_BINARY_LEN`, because it encodes what a *claude* install looks like.
 
-This was previously a pre-probe rejection in `cheap_reject`, applied to every
-tool, and it broke `amplihack copilot`. `@github/copilot` installs
-`~/.npm-global/bin/copilot` as a **1185-byte `#!/usr/bin/env node` loader** —
-small, no native magic, and perfectly healthy. It was rejected before it was
-ever run, so `decide_install(None, _)` answered `InstallMissing`, amplihack
-reinstalled `@github/copilot` on every launch, re-resolved, saw the same shim,
-and hard-failed. `@openai/codex` ships the same shape.
+A small script can be a valid loader. For example, `@github/copilot` and
+`@openai/codex` can install Node scripts without native binary headers.
+Rejecting these scripts by size or format before running `--version` would
+trigger a reinstall that delivers the same working loader.
 
-The rule that prevents a recurrence is structural, not a special case: a
-classifier that can only *rename an already-failed rejection* cannot produce a
-false rejection for any tool, present or future. An `if tool == "claude"` would
-have fixed copilot and left the next tool to rediscover it.
-
-What survives is the diagnosis the fast path was written for. An incomplete
+An incomplete
 `@anthropic-ai/claude-code` install still reports "incomplete install — this is
 the small placeholder the npm package ships" rather than a bare "`--version`
 failed". The cost is one `execve` that returns `ENOEXEC`, on an install that was
@@ -487,7 +458,7 @@ are therefore written so that load cannot make them fail and a removed bound
 still does.
 
 None of these tests reads a clock. Each proves its bound by a count or by an
-event that a slow host cannot change (issue #1860).
+event that a slow host cannot change.
 
 | Test | Purpose | Proof |
 | --- | --- | --- |
@@ -623,9 +594,8 @@ blip must not cause a reinstall.
 
 **Inconclusive evidence never triggers an install either.** The same rule, on
 the resolution axis. A 3 s `--version` timeout on a loaded box is the same class
-of transient as a network blip, and it used to be indistinguishable from
-"nothing is installed" — so it bought a reinstall of hundreds of megabytes. `Abstain` says so
-instead: `ensure_tool_available` reports which candidate stopped responding, and
+of transient as a network blip. With `Abstain`, `ensure_tool_available`
+reports which candidate stopped responding and
 tells the user to re-run or to set `{TOOL}_BINARY_PATH`. One candidate timing
 out is enough, because the binary that would have answered may be the one that
 hung.
@@ -642,11 +612,8 @@ They have to be there. `decide_install` reads the rejection list as *evidence*,
 and a `None` target over a list of conclusive rejections means "there is no
 working binary", which buys an install. A truncated walk means nothing of the
 sort — the binary that would have answered may be the one past the cap — so
-dropping the unexamined candidates made "we stopped looking" indistinguishable
-from "nothing is there" and bought an install of hundreds of megabytes that resolves identically
-next launch. That is issue #1266's loop, reached through the funnel built to
-close it. `NotProbed` maps to `Abstain` for the same reason `ProbeTimedOut`
-does.
+treating unexamined candidates as missing could trigger the same unnecessary
+install on every launch. `NotProbed` maps to `Abstain` just like `ProbeTimedOut`.
 
 One early exit deliberately does **not** record `NotProbed`: a user-supplied
 `ExplicitOverride` that fails the health gate returns immediately, leaving the
@@ -659,8 +626,8 @@ override into a hard error.
 
 #### Conclusive is not the same as repairable
 
-Reading that exit as "install" and stopping there re-creates #1266's loop with a
-different first candidate, so the resolution carries the path out with it:
+An install cannot repair a higher-priority candidate outside the managed prefix.
+The resolution carries its path so the decision can account for that:
 
 ```rust
 pub struct Resolution {
@@ -699,30 +666,19 @@ The registry query is skipped entirely when it cannot change the decision: with
 no healthy target, or with a target amplihack does not own, `decide_install`
 reaches its answer without reading `latest`.
 
-The registry side is asked twice per launch for the same reason the resolution
-was — once by the advisory notice, once by the install decision — and each ask
-is an `npm show` subprocess (~0.3 s warm on the dev VM, up to the 3 s
-`NPM_TIMEOUT` on a slow registry). `get_latest_version` memoizes per package,
+The advisory notice and the installer both need the registry version.
+`npm show` can take up to the 3 s `NPM_TIMEOUT` on a slow registry.
+`get_latest_version` memoizes per package,
 including a failed query. Caching the failure is deliberate: the two callers
 must agree about it — one saying "unknown" while the other says "1.2.3" is the
 class of disagreement this document exists to remove — and `decide_install`
 already reads unknown as "never install", so it is the safe direction as well
 as the fast one.
 
-`get_installed_version` (`tool_update_check/version.rs`) ran `npm list -g` under
-npm's *ambient* prefix — which is not necessarily the prefix amplihack installs
-to, and not necessarily where the launched binary lives. It is **deleted**, not
-merely demoted.
-
-The design as frozen kept it for the advisory "update available" notice. Running
-the fix against the dev VM showed why that is not good enough: with the healthy
-`2.1.238` binary selected for launch, the notice still read the ambient prefix
-and printed `update available: @anthropic-ai/claude-code 2.1.237 → 2.1.238` —
-telling the user to upgrade to the version they were already running. A notice
-that names a different binary than the one being launched is the same defect as
-installing one, only quieter. `maybe_print_npm_update_notice` now takes its
-installed-version side from `launch_target::resolve(tool).target`, and a grep
-test enforces that no install decision consults npm's ambient prefix.
+`maybe_print_npm_update_notice` reads the installed version from
+`launch_target::resolve(tool).target`. The ambient npm prefix can contain a
+different version, so consulting `npm list -g` could recommend an upgrade to
+the version already running.
 
 ## Installing claude's native binary
 
@@ -758,12 +714,8 @@ language runtime is a far larger promise than this feature makes. Without Node
 the placeholder survives, the health gate rejects it, and resolution falls
 through to whatever else on the host is healthy.
 
-This mirrors what `install_npm_package` already does for `@github/copilot`, and
-it is why `run_npm_install` needed no change at all: copilot's argv is unchanged
-by construction, so [#585](https://github.com/rysweet/amplihack-rs/issues/585)
-cannot regress. Installing exactly one platform package by exact name also cannot
-reproduce #585's failure mode, which was npm reifying optional dependencies for
-*every* platform.
+As with `@github/copilot`, installing just the matching platform package
+avoids a hang while npm processes optional dependencies for every platform.
 
 ### Success is verified by outcome, not exit code
 
@@ -865,11 +817,9 @@ reorders the candidate list.
 the child's `PATH`. `~/.npm-global/bin` is prepended only when the resolved
 target actually lives there.
 
-**One spelling of the prefix.** `~/.npm-global/bin` used to be re-derived by
-string literal in four places, and `is_already_reachable` compares by value — so
-moving the prefix would have broken nothing at compile time and simply made
-`claude` unreachable in the child, with no symptom. `amplihack_prefix_bin(home)`
-is now the single owner and every consumer calls it, including `bootstrap`'s
+**One spelling of the prefix.** `is_already_reachable` compares paths by
+value. To keep the child and installer paths in sync, callers get
+`~/.npm-global/bin` from `amplihack_prefix_bin(home)`, including `bootstrap`’s
 `npm_prefix_dir`, which returns its parent because npm's `--prefix` takes the
 prefix.
 
@@ -877,7 +827,7 @@ prefix.
 is the *empty* path, `is_already_reachable("")` matches the empty `$PATH`
 element that produced it, and prepending the empty path writes a leading colon —
 the current directory at the front of the child's `PATH` for the agent, every
-subagent and every shell-out. `cheap_reject` now removes relative candidates at
+subagent and every shell-out. `cheap_reject` removes relative candidates at
 the resolution funnel (see "Every candidate is absolute"), so `resolved` is
 already absolute by the time it arrives here; the absoluteness filter at this
 site asserts that invariant rather than establishing it, because `resolved` is a
@@ -962,11 +912,9 @@ by test:
 - does **not** surface a bare `Exec format error (os error 8)`
 - does **not** mention CPU architecture or platform mismatch
 
-The old failure mode was to launch the stub, get `Exec format error (os error 8)`
-from the kernel, and hand the user a message that sent them hunting for a
-CPU-architecture problem that did not exist. `enrich_spawn_error` translates the
-raw OS error through the rejection report so the message describes the thing that
-actually went wrong.
+A placeholder script can cause `Exec format error (os error 8)` even on the
+right CPU architecture. `enrich_spawn_error` uses the rejection report to
+explain why execution failed.
 
 Error text carries paths, rejection reasons, and the remedy — never the
 environment, never the full argv.
@@ -974,9 +922,7 @@ environment, never the full argv.
 ### The report speaks about the tool it was asked about
 
 `rejection_report` and `enrich_spawn_error` take the tool name and the npm
-package as parameters. They are the error path for **every** tool, and they used
-to hardcode claude's: a copilot user whose launch failed was told "No usable
-claude binary was found" and handed `npm install -g @anthropic-ai/claude-code`.
+package as parameters so each error names the tool and its own install command.
 
 There are also two headlines, because there are two failures:
 
@@ -1107,63 +1053,18 @@ is a symlink — which it usually is.
 
 ### Why one resolver
 
-Before this design there were three independent resolutions in a single launch:
-the version check read whatever `npm list -g` reported under npm's ambient
-prefix, the install wrote into `~/.npm-global` via `--prefix`, and the exec
-picked the first binary *found* on `$PATH`. On any host where those three
-disagree — which is every host where npm's global prefix is not the directory
-`claude` is served from — the version check compares a version that has nothing
-to do with the binary being run, concludes an upgrade is needed, installs
-somewhere that is never selected, and reaches the same conclusion on the next
-launch. Forever.
+If the version check reads npm's ambient prefix, the install uses
+`~/.npm-global`, and execution picks the first binary on `$PATH`, each may
+select a different copy. That can trigger an upgrade on every launch without
+ever updating the binary that actually runs. `launcher_core` needs the full
+rejection report from `resolve` to explain why a candidate failed.
 
-Adding a health gate to that arrangement does not fix it; it just makes the
-useless reinstall survivable. The fix is that check, install, and launch resolve
-through one function.
+### Platform selection and install scripts
 
-### What this replaces
-
-`ensure_claude_cli` (`crates/amplihack-utils/src/claude_cli.rs`) is the
-pre-existing second resolver-and-installer. The single-resolver rule means it is
-deleted, and the `ClaudeCliError` variants that only it constructed go with it.
-
-`check_claude_version` in the same module is deleted on the same rule. It had no
-callers, but a dead duplicate is not inert: it was a second answer to "what
-version is installed" (its own `<binary> --version` probe) and a second answer to
-"what version is published" (its own `npm view` query), competing with this
-module and with `tool_update_check`. Those two questions disagreeing *is* issue
-#1266. The surviving implementations memoize, bound the subprocess, and sanitize
-registry output before believing it; that copy did none of the three, so it was
-a working example of the bug for whoever grepped for "version check" next.
-
-With both gone, `ClaudeCliError` and `VersionStatus` are unconstructible and are
-deleted too, leaving `get_claude_cli_path` — one line of delegation to
-[`resolve`] — as the module's entire surface. That last line went as well, and
-with it the `claude_cli` module: it had no callers. The one consumer that might
-have used it, `launcher_core`, deliberately wrote its own private resolver
-instead, because it needs [`resolve`]'s rejection report on failure and the
-shim flattened that to `None`. A zero-caller public alias for [`resolve`] is a
-second name for the single resolver, which is the thing this page exists to
-prevent — callers use [`resolve`] directly.
-
-`ClaudeCliError`, `VersionStatus`, and the `claude_cli` module itself were
-`pub`, so that is a **public API change**. The two types, the removed variants,
-and the module are enumerated in the PR body rather than here, so this page does
-not carry a list that drifts.
-
-### What #585 was actually about
-
-[#585](https://github.com/rysweet/amplihack-rs/issues/585) was
-`amplihack copilot` hanging while npm reified platform-specific optional
-dependencies for *every* platform. The fix was `--os`/`--cpu`, since evolved into
-`--omit=optional` plus an explicit single-platform follow-up install. Postinstall
-scripts appear nowhere in #585's diagnosis or its remedy.
-
-`--ignore-scripts` is asserted by a contract test that lives in
-`tests/issue_585_copilot_npm_hang.rs` because that is where the npm-flag
-assertions ended up, not because it was part of #585's fix. It is a generic
-supply-chain protection and it is retained unchanged, for every package, on every
-invocation.
+`--omit=optional` plus a single-platform install prevents npm from processing
+other platforms' dependencies. `--ignore-scripts` independently disables
+lifecycle scripts during installation. `tests/issue_585_copilot_npm_hang.rs`
+checks the flags.
 
 ### The threat model, stated honestly
 

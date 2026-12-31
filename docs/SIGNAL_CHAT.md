@@ -255,7 +255,7 @@ the PID for:
   no-op. No raw PID is ever passed to `kill(2)`, eliminating the PID-reuse
   (TOCTOU) window entirely.
 
-See [`docs/signal-chat-hardening.md`](signal-chat-hardening.md#f2--child-pre-emption-pid-reuse-toctou-fixed)
+See [`docs/signal-chat-hardening.md`](signal-chat-hardening.md#f2-child-pre-emption)
 for the hardening rationale and tests.
 
 ---
@@ -274,8 +274,8 @@ amplihack-<host>-<tmux>-<slug(topic)>          # inside a tmux session
   to a single `-`; leading/trailing `-` trimmed; length-capped (≈40 chars) to
   respect signal-cli group-name limits.
 
-Example: topic `"review PR 3967!"` on host `azlin-07` inside tmux session `ops`
-→ `amplihack-azlin-07-ops-review-pr-3967`.
+Example: topic `"review PR 3967!"` on host `vm-a` inside tmux session `ops`
+→ `amplihack-vm-a-ops-review-pr-3967`.
 
 Override entirely with `--group-name`.
 

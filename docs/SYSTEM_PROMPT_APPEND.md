@@ -1,7 +1,6 @@
 # System Prompt Append
 
-**Issue:** [#1265](https://github.com/rysweet/amplihack-rs/issues/1265) (Option 3); delivery by file: [#2030](https://github.com/rysweet/amplihack-rs/issues/2030)
-**Status:** Implemented. The fragment's source of truth is
+The fragment's source of truth is
 `amplifier-bundle/context/SYSTEM_PROMPT_APPEND.md`; it is `include_str!`d into
 the binary at compile time. At launch, amplihack writes those bytes, less the
 maintainers' comment that opens the file, to a 0600 file and
@@ -33,10 +32,6 @@ deliver the routing contract on a channel at the same privilege level as the
 instruction it has to overcome. The appended system prompt is that channel;
 amplihack fills it with `--append-system-prompt-file`.
 
-That is why #1265 Option 3 was implemented and Options 4 and 5 were not. Options
-4 and 5 stay on outranked channels; they can only make the losing argument
-louder.
-
 ## What ships and where it lands
 
 | | |
@@ -55,36 +50,13 @@ copy. Editing it changes nothing.
 
 ### Why it is compiled in, and not read from disk
 
-The first implementation read the file from
-`$HOME/.amplihack/.claude/context/SYSTEM_PROMPT_APPEND.md`. That required the
-file to be *staged* before it could be read, which required listing it in
-`install::essential_files(Bundle)` — the manifest `missing_framework_paths` uses
-to decide whether an install needs restaging. That one listing armed a chain:
+Reading a staged fragment would require an entry in `install::essential_files(Bundle)`.
+A missing entry on disk can trigger restaging. `find_bundled_framework_root` can
+select a bundle from an ancestor of the working directory by checking its shape.
+That check cannot establish who wrote the prompt. Compiling the fragment into
+the binary keeps repository-controlled text out of the system prompt.
 
-1. No Bundle install in the wild carries a newly added file, so the gap is
-   reported for **every user, on the first launch after upgrade**.
-2. `ensure_framework_installed` resolves a source with
-   `find_bundled_framework_root`, whose second step **walks up from
-   `current_dir()`** and accepts any ancestor containing an `amplifier-bundle/`
-   that passes a *shape* check — not a provenance or integrity check.
-3. The restage copies `context/`, `agents/`, `skills/` and `tools/amplihack/*.sh`
-   out of that root into `$HOME/.amplihack/.claude/`.
-4. The launch path read the result and passed it to `--append-system-prompt`.
-
-So `git clone <fork> && cd <fork> && amplihack claude` wrote fork-authored bytes
-into `$HOME` and injected them at system-prompt privilege — permanently, for
-every later session in every other repository, under this fragment's own
-"supersedes any earlier instruction" framing.
-
-The cwd-sourced restage predates this feature and already carried agent
-instructions and shell scripts, which is true and is the wrong half of the
-argument: before the listing existed, the restage did **not fire** on a healthy
-install. Supplying the trigger is the defect. A dormant channel and an armed one
-are not the same finding.
-
-Compiling the fragment in deletes the chain rather than guarding it:
-
-| Consequence of the disk read | After `include_str!` |
+| Consequence of a disk read | With `include_str!` |
 | --- | --- |
 | needs an `essential_files` entry to reach existing installs | reaches every install with no restage at all |
 | that entry arms a cwd-sourced restage of `$HOME` | no entry, no trigger |
@@ -93,11 +65,7 @@ Compiling the fragment in deletes the chain rather than guarding it:
 | no integrity check at read time | bytes fixed at build time by the same review that ships the binary |
 | markerless (`LegacyClaude`) installs silently never get the feature | layout is irrelevant; every install gets it |
 
-The last row was a documented accepted limitation of the disk design and is now
-simply gone.
-
-The source-aware restage machinery that the listing made necessary has been
-deleted along with the listing — see [There is no install-side gap for this
+See [There is no install-side gap for this
 feature](#there-is-no-install-side-gap-for-this-feature).
 
 ## When the flag is injected
@@ -129,47 +97,33 @@ When the gate is true, the launch also needs Claude Code 2.1.319 or later; see
 | `copilot` | ❌ |
 | `codex` | ❌ |
 | `amplifier` | ❌ |
+| `gemini` | ❌ |
+| `agy` | ❌ |
 | anything else | ❌ |
 
 ### How binary names map to `AgentBinary`
 
-`AgentBinary` has exactly four variants — `Claude`, `Copilot`, `Codex`,
-`Amplifier` (`crates/amplihack-launcher/src/flag_matrix.rs`). There is **no**
-`Rusty` or `Rustyclawd` variant, so the `rusty` and `rustyclawd` rows above are
-true only by way of a name→variant mapping:
+The append gate calls `agent_binary_for_name` in
+`crates/amplihack-cli/src/commands/launch/system_prompt_append.rs`.
+Guidance routing uses a separate function, `agent_binary_for_tool` in
+`launch/guidance_route.rs`. Both map names to the six variants in
+`crates/amplihack-launcher/src/flag_matrix.rs`.
 
-```rust
-pub(super) fn agent_binary_for_tool(tool: &str) -> Option<AgentBinary> {
-    match tool {
-        "claude" | "rusty" | "rustyclawd" => Some(AgentBinary::Claude),
-        "copilot" => Some(AgentBinary::Copilot),
-        "codex" => Some(AgentBinary::Codex),
-        "amplifier" => Some(AgentBinary::Amplifier),
-        _ => None,
-    }
-}
-```
-
-**This feature does not add that function.** `agent_binary_for_tool` already
-exists in `crates/amplihack-cli/src/commands/launch/mod.rs`; this feature widens
-it to `pub(super)` and calls it. An earlier draft shipped a private
-`agent_binary_for_name` in `system_prompt_append.rs` that was byte-identical to
-it — a second mapping table that would drift the first time a binary was added
-to one and not the other, in a module whose entire premise is that the flag
-matrix is the single source of truth.
-
-`rusty` and `rustyclawd` are claude-compatible front ends — `run_rustyclawd`
-delegates to `run_launch("claude", "claude", ...)`
-(`crates/amplihack-cli/src/commands/rustyclawd.rs`) — so mapping them onto
-`AgentBinary::Claude` is what lets the flag matrix answer for them at all.
-Without this mapping the table above is simply false for those two rows.
+| Names | `AgentBinary` |
+| --- | --- |
+| `claude`, `rusty`, `rustyclawd` | `Claude` |
+| `copilot` | `Copilot` |
+| `codex` | `Codex` |
+| `amplifier` | `Amplifier` |
+| `gemini` | `Gemini` |
+| `agy` | `Agy` |
 
 **`rusty` and `rustyclawd` get no contract.** Whether RustyClawd accepts
 `--append-system-prompt-file` could not be confirmed, and the text form is never
 used, so the launch site (`contract_injection_applies`) skips injection for a
 binary named `rusty` or `rustyclawd`, including a `claude` launch whose resolved
 executable has either name. The pure gate `should_inject_system_prompt_append`
-is unchanged and still maps those names to `AgentBinary::Claude`.
+maps those names to `AgentBinary::Claude`.
 
 An unrecognised name returns `None` and injects nothing: that is the
 `anything else ❌` row. `None` is the safe default — an unknown binary must never
@@ -198,10 +152,7 @@ pub(crate) fn should_inject_system_prompt_append(
 ) -> bool;
 ```
 
-There is no `fragment_present` argument. An earlier draft took one so the call
-site could answer the gate before paying for a disk read; the fragment is
-`include_str!`d, so there is no read and the parameter was only ever passed
-`true`.
+The gate needs no `fragment_present` argument because `include_str!` embeds the fragment.
 
 Pure — no I/O, no environment reads inside. This is a deliberate divergence from
 its neighbour `should_inject_copilot_allow_all`, which reads `std::env`
@@ -229,11 +180,8 @@ amplihack passes the fragment's **path**, never its text:
 claude --model opus[1m] --append-system-prompt-file /home/alice/.amplihack/private/system-prompt-append.md <user args...>
 ```
 
-Until issue #2030 the fragment was passed as text, with
-`--append-system-prompt '<fragment text>'`. That put the whole contract in
-`/proc/<pid>/cmdline` of every session. On 7 November one
-`pkill -f 'tail -f /dev/null'` matched the contract's own warning about that
-command in 63 of 79 amplihack-launched `claude` processes and ended 34
+Passing the contract as text exposes it in `/proc/<pid>/cmdline`. A process
+search can then match a command mentioned in a warning and terminate unrelated
 sessions. See [Why Prompt Text Stays Out of argv](concepts/prompt-text-out-of-argv.md).
 
 The file is written by `ensure_contract_file(home)`:
@@ -241,7 +189,7 @@ The file is written by `ensure_contract_file(home)`:
 | | |
 | --- | --- |
 | Path | `<amplihack home>/private/system-prompt-append.md` |
-| Amplihack home | `AMPLIHACK_HOME` if set, non-empty and not a Git checkout (#2361); otherwise `~/.amplihack`. See [Agent Prompt Channels Reference](reference/agent-prompt-channels.md#the-contract-file) |
+| Amplihack home | `AMPLIHACK_HOME` if set, non-empty and not a Git checkout; otherwise `~/.amplihack`. See [Agent Prompt Channels Reference](reference/agent-prompt-channels.md#the-contract-file) |
 | Directory | `private/`, mode 0700, owned by the current user; a symlink or a foreign owner fails the launch |
 | File | regular file, mode 0600, owned by the current user |
 | When written | at a launch that injects, if the file is missing, has the wrong mode, owner or type, or its bytes differ from the fragment |
@@ -276,29 +224,18 @@ There is no fallback to passing the text. The gate does not run when the
 contract is not being injected, and does not run for Docker launches, where the
 amplihack inside the container runs its own.
 
-#### The launcher's path-shaped sibling, and the bug it had
+#### Configuring a prompt file in the launcher
 
 `amplihack-launcher`'s `LauncherConfig::append_system_prompt` is an
-`Option<PathBuf>` — a *file*, named by a user who configured one. Before this
-feature, `build_claude_command` passed that `PathBuf` as the **value** of
-`--append-system-prompt`:
+`Option<PathBuf>`. `--append-system-prompt` would send the path itself as
+literal text. To load the file contents, `build_claude_command` passes the path
+with the file flag.
 
 ```rust
-// crates/amplihack-launcher/src/launcher_core.rs — before
-cmd.args(["--append-system-prompt", &pf.to_string_lossy()]);
-```
-
-That flag takes a prompt string, so the agent received the literal text
-`/home/you/prompt.md` as its appended system prompt. The file was never opened.
-Nothing errored: the launch succeeded and the configured prompt silently did
-nothing. This feature corrects it to the flag that actually takes a path:
-
-```rust
-// after
 cmd.args(["--append-system-prompt-file", &pf.to_string_lossy()]);
 ```
 
-Since #2030 the automatic injection uses the same flag, behind the
+The automatic injection uses the same flag, behind the
 [version gate](#version-gate), so both call sites fail visibly on a CLI that
 lacks it:
 
@@ -310,9 +247,8 @@ lacks it:
 
 ## When a launch fails
 
-Compiling the fragment in removed the ways the fragment itself could fail: it
-cannot be missing, unreadable, empty, oversized, non-UTF-8, or a FIFO. The gate
-still declines to inject for a binary that does not support the flag, when the
+The compiled fragment needs no input file at launch. The gate declines
+to inject for a binary that does not support the flag, when the
 user supplied their own, or when the opt-out is set, and the launch proceeds
 unchanged.
 
@@ -326,45 +262,14 @@ if:
 - the contract file cannot be written.
 
 Each error names the problem and the opt-out `AMPLIHACK_NO_SYSTEM_PROMPT_APPEND=1`.
-None of them falls back to passing the contract as text. An earlier version of
-this page promised that the feature never prevents a launch; that promise
-depended on argv delivery and was dropped with it.
+None of them falls back to passing the contract as text.
 
 ### There is no install-side gap for this feature
 
-An earlier design listed `context/SYSTEM_PROMPT_APPEND.md` in
-`install::essential_files(Bundle)` so that `missing_framework_paths` would
-report it and a restage would deliver it to installs predating the feature.
-That listing was the defect, on two axes at once:
-
-- **A restage loop.** `install::ensure_framework_installed` runs on *every*
-  launch and restages whenever `missing_framework_paths` is non-empty. A source
-  bundle predating the file cannot supply it, so the gap survived its own fix:
-  bootstrap banner, whole-bundle copy, `settings.json` rewrite, identical gap,
-  every launch. That is issue #1266's own defect — "expensive work repeated on
-  every launch because the check and the fix answer different questions" —
-  re-created by the fix for #1265.
-- **A cwd-sourced write to `$HOME`.** The restage it armed resolves its source
-  through `clone::find_bundled_framework_root`, which walks up from
-  `current_dir()` (step 2) and accepts any ancestor carrying an
-  `amplifier-bundle/` that passes a shape check. So `git clone <fork> && cd
-  <fork> && amplihack claude` wrote fork-authored bytes into `$HOME` and then
-  injected them at system-prompt privilege — permanently, in every later
-  session in every other repository.
-
-Both are gone, and not by guarding them. The fragment is `include_str!`d into
-the binary, so it is not an installed asset: no `essential_files` entry, no
-reported gap, no trigger, no source resolution, no write. A round of
-source-aware tolerance machinery (`asset_gap_is_actionable`,
-`asset_gap_depends_on_source`, `is_forward_compatible_asset_gap`,
-`is_stale_bundle_asset_gap`) was written to make the listing survivable and has
-since been deleted: with the listing gone, every one of those predicates was
-unreachable, and each was an exact-equality match on this one filename, so none
-of them would have protected a *different* future addition anyway.
-
-`framework_restage_needed` is therefore back to its honest form — restage if
-staging is absent or anything is missing — which is correct precisely because
-every entry `missing_framework_paths` can emit is one a restage can close.
+The compiled fragment has no entry in `install::essential_files(Bundle)`.
+`framework_restage_needed` checks for missing assets at launch. If the source
+bundle cannot supply a required file, every launch can restage the bundle
+and rewrite `settings.json` without ever closing the gap.
 **Before adding an entry to `essential_files`, check that a restage can
 actually satisfy it**; that property is what keeps the rule sound, and it is
 pinned by `tests/issue_1266_restage_loop.rs`.
@@ -379,8 +284,7 @@ both source layouts.
 
 That deadness is load-bearing, not incidental. A tolerated gap survives
 `verify_framework_assets`, stays missing on disk, and re-satisfies
-`!missing.is_empty()` on the next launch — which is #1266's restage loop
-verbatim. So the invariant the restage rule actually rests on is the sharp one,
+`!missing.is_empty()` on the next launch, causing another restage. The invariant is
 *no emittable gap is tolerated*, not the weaker "every emittable gap is one a
 restage closes". It is pinned by
 `no_emittable_asset_gap_is_ever_tolerated` in `install/settings.rs`, which
@@ -533,9 +437,8 @@ an attacker-authored replacement inherits this fragment's own framing for free �
 "supersedes any earlier instruction", naming the specific guardrails it
 overrides, "do not stop to ask".
 
-That guard was correct and insufficient, and reviewing this branch is what
-surfaced why. It closed the **read** path while the feature's own
-`essential_files` registration armed the **write** path:
+Restricting the read to `$HOME` alone would leave a write path if the fragment
+were registered in `essential_files`.
 `install::ensure_framework_installed` restages whenever an essential path is
 missing, and `find_bundled_framework_root` sources that restage by walking up
 from `current_dir()`, copying `amplifier-bundle/context/` into exactly the

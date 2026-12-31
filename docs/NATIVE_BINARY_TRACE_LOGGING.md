@@ -365,5 +365,4 @@ Choose your path:
 ---
 
 **Version**: 1.0.0 (Native Binary)
-**Last Updated**: 2026-01-22
 **Status**: Production Ready

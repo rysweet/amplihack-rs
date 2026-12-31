@@ -15,7 +15,7 @@ A complete guide to generating, evaluating, and iterating on autonomous learning
 - [Evaluating Agents](#evaluating-agents)
 - [Iterating on Agents](#iterating-on-agents)
 - [Domain Agents](#domain-agents)
-- [Current Scores](#current-scores)
+- [Evaluation and tuning](#evaluation-and-tuning)
 - [Reference](#reference)
 
 ---
@@ -753,31 +753,12 @@ Domain eval uses **deterministic grading** (pattern matching, field checking) ra
 
 ---
 
-## Current Scores
+## Evaluation and tuning
 
-Best observed scores from the long-horizon memory evaluation at 1000 turns:
+Use the same SDK and turn count when comparing runs. Report the median of
+three runs by level so the overall score does not hide a regression.
 
-| Metric        | Score     |
-| ------------- | --------- |
-| **Overall**   | **98.9%** |
-| At 1000 turns | 98.9%     |
-
-Best observed medians from the progressive test suite (3-run median, mini SDK):
-
-| Level       | Median    | Description                           |
-| ----------- | --------- | ------------------------------------- |
-| L1          | 83%       | Single source direct recall           |
-| L2          | 100%      | Multi-source synthesis                |
-| L3          | 88%       | Temporal reasoning                    |
-| L4          | 79%       | Procedural learning                   |
-| L5          | 95%       | Contradiction handling                |
-| L6          | 100%      | Incremental learning                  |
-| L7          | 84%       | Teacher-student transfer              |
-| **Overall** | **97.5%** | **Weighted median across all levels** |
-
-These scores represent the system after iterative prompt tuning and retrieval strategy optimization through the self-improvement loop.
-
-### Key Optimizations Applied
+### Retrieval and grading techniques
 
 1. Entity-centric indexing (entity_name field on SemanticMemory nodes)
 2. Cypher aggregation queries (COUNT, DISTINCT for meta-memory)

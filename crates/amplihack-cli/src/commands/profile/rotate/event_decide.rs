@@ -36,10 +36,11 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 /// read, whether the live login is read, the calls naming a model made on
 /// credit logins (issue #3768), when it started measuring, and the spent marks of
 /// the candidates the spent rule took from a kept reading (issue #3717).
-pub(super) struct Cycle<'a> {
-    pub to_probe: &'a [ProfileName],
+#[derive(Debug, Clone)]
+pub(super) struct Cycle {
+    pub to_probe: Vec<ProfileName>,
     pub own: usize,
-    pub calls: &'a Calls,
+    pub calls: Calls,
     pub at: i64,
     pub spent: BTreeMap<ProfileName, Spent>,
     /// Issue #3157: the logins other rotators record as live.
@@ -62,6 +63,10 @@ pub(super) struct Walked {
     pub why: Option<Unread>,
     /// Candidates whose one read gave older fallback figures (#4167).
     pub older_text: BTreeSet<ProfileName>,
+    /// Model checks already made before returning to the unread candidates.
+    pub rejected: BTreeSet<ProfileName>,
+    pub model_unread: BTreeSet<ProfileName>,
+    pub entries: super::super::super::spend_blocks::model_entry::Entries,
 }
 
 impl super::Stored {
@@ -114,7 +119,7 @@ impl Walked {
 pub(super) fn on(
     ctx: &Ctx,
     snap: &Snap,
-    c: &Cycle<'_>,
+    c: &Cycle,
     g: Gathered,
     stored: Vec<(ProfileName, Probed)>,
     walked: Option<&Walked>,
@@ -197,6 +202,10 @@ pub(super) fn on(
     extra.confirmed.extend(read_now);
     if let Some(walked) = walked {
         extra.older_text.clone_from(&walked.older_text);
+        extra.rejected.clone_from(&walked.rejected);
+        extra.confirmed.retain(|n| !walked.rejected.contains(n));
+        extra.model_unread.clone_from(&walked.model_unread);
+        extra.model_entry.clone_from(&walked.entries);
     }
     let mut m = decide_with(ctx, snap, probe, probes, c.at, &extra)?;
     // Written after the cycle line, before the freshness gate's lines.

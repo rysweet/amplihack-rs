@@ -613,7 +613,6 @@ A: Yes, use `~/.amplihack/.claude/settings.json` to override plugin defaults. Se
 
 ---
 
-**Last updated:** 2026-01-19
 **Plugin version:** 1.0.0
 
 ## Codex migration

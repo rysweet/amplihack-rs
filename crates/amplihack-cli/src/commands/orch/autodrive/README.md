@@ -1,6 +1,6 @@
 # Auto-drive authorization and state
 
-This module implements local workflow safeguards for issues #2329 and #2575.
+This module safeguards local auto-drive state and merge decisions.
 It never contacts a hosting service, decides readiness, or performs a merge.
 The goal loop's agent judges readiness each turn from a fresh reading;
 nothing here parses its turn records. The merge is requested by the loop's
@@ -33,7 +33,7 @@ merge action, the bundled `autodrive_merge.sh`, under the conditions in
   this user owns, read from a private state folder (`0700`, owned by this
   user), is also repaired to `0600` wherever the folder is, because no other
   user can create or change entries in such a folder. The
-  folder's name plays no part (#2546, see
+  folder's name plays no part (see
   `docs/reference/auto-drive-state-permissions.md`). Without one, the runner uses
   `<durable run folder>/autodrive-state`, or `autodrive-state` in the launch
   bundle for dry runs. The bound path is the absolute path passed to
@@ -49,12 +49,12 @@ merge action, the bundled `autodrive_merge.sh`, under the conditions in
   links, traversal and special files, and read private files with a size
   bound (`EvidenceStore::create`, `read_private`).
 - `private_mode`: the one permission rule `state` and the completion checker
-  share (#2546). `access` decides; `make_private` removes extra group and
+  share. `access` decides; `make_private` removes extra group and
   other bits with `fchmod` on the checked descriptor and logs each repair.
   World-writable entries, other owners or groups, symlinks and hard links
   stay refused.
 - `report`: build the run's `autodrive_outcome` (`schema_version` 2) for the
-  goal loop (#3129). It never fails, never panics and makes no network call.
+  goal loop. It never fails, never panics and makes no network call.
   It reads two records, only from the authorization's bound state directory
   and only through `EvidenceStore::read_private`: `loop-end.json`, which only
   the loop driver and its end actions write, and `merge-result.json`, the
@@ -83,10 +83,7 @@ merge action, the bundled `autodrive_merge.sh`, under the conditions in
   "dry_run":bool,"run_id":...}`, plus `"pr_selected":bool` with `--pr`,
   exiting `2` on any error.
 
-The parsed readiness record, its strict validation, the finalization observation,
-the loop receipt and the `records`, `validation`, `completion`, `outcome`,
-`review` and `followups` modules were retired by #2575. Crusty completion is
-decided by `orch/autodrive_completion/`, unchanged.
+`orch/autodrive_completion/` decides Crusty completion.
 
 `tests.rs` exercises authorization, private state, state-directory binding,
 retired environment entries, `already_merged` and the assigned state

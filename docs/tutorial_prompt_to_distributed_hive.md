@@ -5,13 +5,13 @@ A step-by-step guide that takes you from a single agent prompt to a
 builds on the previous one, with working code and real CLI commands you can
 run today.
 
-**Real Azure resources used in this tutorial:**
+**Replace these examples with your resource names:**
 
 | Resource              | Name                    |
 | --------------------- | ----------------------- |
-| Resource Group        | `hive-mind-rg`          |
-| Container Registry    | `hivacrhivemind`        |
-| Service Bus Namespace | `hive-sb-dj2qo2w7vu5zi` |
+| Resource Group        | `example-rg`          |
+| Container Registry    | `exampleacr`        |
+| Service Bus Namespace | `example-hive-bus` |
 
 ---
 
@@ -214,7 +214,7 @@ gossip_rounds: 3
 
 # Azure Service Bus for cross-container fact propagation
 memory_transport: azure_service_bus
-memory_connection_string: "Endpoint=sb://hive-sb-dj2qo2w7vu5zi.servicebus.windows.net/;SharedAccessKeyName=RootManageSharedAccessKey;SharedAccessKey=<key>"
+memory_connection_string: "Endpoint=sb://example-hive-bus.servicebus.windows.net/;SharedAccessKeyName=RootManageSharedAccessKey;SharedAccessKey=<key>"
 ```
 
 Or set environment variables (override YAML values):
@@ -223,7 +223,7 @@ Or set environment variables (override YAML values):
 export AMPLIHACK_MEMORY_TOPOLOGY=distributed
 export AMPLIHACK_MEMORY_BACKEND=cognitive
 export AMPLIHACK_MEMORY_TRANSPORT=azure_service_bus
-export AMPLIHACK_MEMORY_CONNECTION_STRING="Endpoint=sb://hive-sb-dj2qo2w7vu5zi.servicebus.windows.net/;..."
+export AMPLIHACK_MEMORY_CONNECTION_STRING="Endpoint=sb://example-hive-bus.servicebus.windows.net/;..."
 export AMPLIHACK_MEMORY_KUZU_BUFFER_MB=512
 export AMPLIHACK_MEMORY_REPLICATION_FACTOR=3
 export AMPLIHACK_MEMORY_QUERY_FANOUT=5
@@ -278,7 +278,7 @@ spec:
   topology: federated
   transport:
     type: azure_service_bus
-    connection_string: "Endpoint=sb://hive-sb-dj2qo2w7vu5zi.servicebus.windows.net/;..."
+    connection_string: "Endpoint=sb://example-hive-bus.servicebus.windows.net/;..."
   hive_store:
     type: distributed
     replication_factor: 3
@@ -389,7 +389,7 @@ deploy your agents as Container Apps.
 ```bash
 # Set required env vars
 export ANTHROPIC_API_KEY="your-api-key-here"   # pragma: allowlist secret
-export HIVE_RESOURCE_GROUP="hive-mind-rg"
+export HIVE_RESOURCE_GROUP="example-rg"
 export HIVE_LOCATION="eastus"
 export HIVE_AGENT_COUNT=100
 
@@ -397,15 +397,15 @@ export HIVE_AGENT_COUNT=100
 bash experiments/hive_mind/deploy_azure_hive.sh
 ```
 
-**What gets provisioned in `hive-mind-rg`:**
+**What gets provisioned in `example-rg`:**
 
 | Resource           | Name                    | Details                                   |
 | ------------------ | ----------------------- | ----------------------------------------- |
-| Resource Group     | `hive-mind-rg`          | `eastus`                                  |
-| Container Registry | `hivacrhivemind`        | Basic SKU, admin enabled                  |
-| Service Bus        | `hive-sb-dj2qo2w7vu5zi` | Standard SKU, `hive-events` topic         |
+| Resource Group     | `example-rg`          | `eastus`                                  |
+| Container Registry | `exampleacr`        | Basic SKU, admin enabled                  |
+| Service Bus        | `example-hive-bus` | Standard SKU, `hive-events` topic         |
 | Storage Account    | Azure Files             | `agent-databases` share, Kuzu persistence |
-| Container Apps Env | `hive-mind-env`         | Consumption tier                          |
+| Container Apps Env | `example-env`         | Consumption tier                          |
 | Container Apps     | 100 agent containers    | 2.0 CPU / 4.0 GiB each                    |
 | Log Analytics      | `hive-logs-*`           | Centralized logging                       |
 
@@ -414,54 +414,54 @@ bash experiments/hive_mind/deploy_azure_hive.sh
 ```bash
 # Create resource group
 az group create \
-  --name hive-mind-rg \
+  --name example-rg \
   --location eastus
 
 # Create container registry
 az acr create \
-  --resource-group hive-mind-rg \
-  --name hivacrhivemind \
+  --resource-group example-rg \
+  --name exampleacr \
   --sku Basic \
   --admin-enabled true
 
 # Build and push agent image
 az acr build \
-  --registry hivacrhivemind \
+  --registry exampleacr \
   --image hive-mind-agent:latest \
   --file experiments/hive_mind/Dockerfile.hive \
   .
 
 # Create Service Bus namespace and topic
 az servicebus namespace create \
-  --resource-group hive-mind-rg \
-  --name hive-sb-dj2qo2w7vu5zi \
+  --resource-group example-rg \
+  --name example-hive-bus \
   --sku Standard
 
 az servicebus topic create \
-  --resource-group hive-mind-rg \
-  --namespace-name hive-sb-dj2qo2w7vu5zi \
+  --resource-group example-rg \
+  --namespace-name example-hive-bus \
   --name hive-events
 
 # Get Service Bus connection string
 az servicebus namespace authorization-rule keys list \
-  --resource-group hive-mind-rg \
-  --namespace-name hive-sb-dj2qo2w7vu5zi \
+  --resource-group example-rg \
+  --namespace-name example-hive-bus \
   --name RootManageSharedAccessKey \
   --query primaryConnectionString -o tsv
 
 # Create Container Apps environment
 az containerapp env create \
-  --name hive-mind-env \
-  --resource-group hive-mind-rg \
+  --name example-env \
+  --resource-group example-rg \
   --location eastus
 
 # Deploy one agent container (repeat for each agent)
 az containerapp create \
   --name soc-agent-0 \
-  --resource-group hive-mind-rg \
-  --environment hive-mind-env \
-  --image hivacrhivemind.azurecr.io/hive-mind-agent:latest \
-  --registry-server hivacrhivemind.azurecr.io \
+  --resource-group example-rg \
+  --environment example-env \
+  --image exampleacr.azurecr.io/hive-mind-agent:latest \
+  --registry-server exampleacr.azurecr.io \
   --cpu 2.0 --memory 4.0Gi \
   --min-replicas 1 --max-replicas 1 \
   --env-vars \
@@ -469,7 +469,7 @@ az containerapp create \
     AGENT_DOMAIN=security \
     AMPLIHACK_MEMORY_TOPOLOGY=distributed \
     AMPLIHACK_MEMORY_TRANSPORT=azure_service_bus \
-    "AMPLIHACK_MEMORY_CONNECTION_STRING=Endpoint=sb://hive-sb-dj2qo2w7vu5zi.servicebus.windows.net/;..." \
+    "AMPLIHACK_MEMORY_CONNECTION_STRING=Endpoint=sb://example-hive-bus.servicebus.windows.net/;..." \
     ANTHROPIC_API_KEY="$ANTHROPIC_API_KEY"
 ```
 
@@ -487,14 +487,14 @@ bash experiments/hive_mind/deploy_azure_hive.sh --status
 
 # List all container apps in the resource group
 az containerapp list \
-  --resource-group hive-mind-rg \
+  --resource-group example-rg \
   --query "[].{name:name, status:properties.runningStatus}" \
   --output table
 
 # Check a specific agent's replica status
 az containerapp replica list \
   --name soc-agent-0 \
-  --resource-group hive-mind-rg \
+  --resource-group example-rg \
   --output table
 ```
 
@@ -504,12 +504,12 @@ az containerapp replica list \
 # Stream logs from a specific agent
 az containerapp logs show \
   --name soc-agent-0 \
-  --resource-group hive-mind-rg \
+  --resource-group example-rg \
   --follow
 
 # Query Log Analytics for cross-agent logs
 az monitor log-analytics query \
-  --workspace hive-logs-dj2qo2w7vu5zi \
+  --workspace example-logs \
   --analytics-query "
     ContainerAppConsoleLogs_CL
     | where ContainerAppName_s startswith 'soc-agent'
@@ -526,16 +526,16 @@ az monitor log-analytics query \
 ```bash
 # Check Service Bus topic message counts
 az servicebus topic show \
-  --resource-group hive-mind-rg \
-  --namespace-name hive-sb-dj2qo2w7vu5zi \
+  --resource-group example-rg \
+  --namespace-name example-hive-bus \
   --name hive-events \
   --query "{activeMessages:countDetails.activeMessageCount, transferMessages:countDetails.transferMessageCount}" \
   --output table
 
 # List all subscriptions (one per agent)
 az servicebus topic subscription list \
-  --resource-group hive-mind-rg \
-  --namespace-name hive-sb-dj2qo2w7vu5zi \
+  --resource-group example-rg \
+  --namespace-name example-hive-bus \
   --topic-name hive-events \
   --query "[].name" \
   --output tsv
@@ -547,21 +547,21 @@ az servicebus topic subscription list \
 # Scale an agent to 0 replicas (stop without deleting)
 az containerapp update \
   --name soc-agent-0 \
-  --resource-group hive-mind-rg \
+  --resource-group example-rg \
   --min-replicas 0 \
   --max-replicas 0
 
 # Restart an agent
 az containerapp update \
   --name soc-agent-0 \
-  --resource-group hive-mind-rg \
+  --resource-group example-rg \
   --min-replicas 1 \
   --max-replicas 1
 
 # Tear down everything
 bash experiments/hive_mind/deploy_azure_hive.sh --cleanup
 # or manually:
-az group delete --name hive-mind-rg --yes --no-wait
+az group delete --name example-rg --yes --no-wait
 ```
 
 ---
@@ -580,12 +580,12 @@ Each container runs an HTTP server (`agent_runner.py`) with two endpoints:
 # Get the URL of a deployed agent
 SOC_URL=$(az containerapp show \
   --name soc-agent-0 \
-  --resource-group hive-mind-rg \
+  --resource-group example-rg \
   --query "properties.configuration.ingress.fqdn" -o tsv)
 
 INFRA_URL=$(az containerapp show \
   --name infra-agent-0 \
-  --resource-group hive-mind-rg \
+  --resource-group example-rg \
   --query "properties.configuration.ingress.fqdn" -o tsv)
 
 # Feed a security fact to the SOC agent
@@ -678,8 +678,8 @@ amplihack eval run \
   --scenario long_horizon \
   --topology distributed \
   --num-agents 100 \
-  --hive-resource-group hive-mind-rg \
-  --service-bus hive-sb-dj2qo2w7vu5zi \
+  --hive-resource-group example-rg \
+  --service-bus example-hive-bus \
   --output-dir results/azure-100-agents
 ```
 
@@ -704,19 +704,19 @@ amplihack eval run \
 
 ```bash
 # Resource group
-az group show --name hive-mind-rg
+az group show --name example-rg
 
 # Container registry
-az acr show --name hivacrhivemind --resource-group hive-mind-rg
+az acr show --name exampleacr --resource-group example-rg
 
 # Service Bus
 az servicebus namespace show \
-  --name hive-sb-dj2qo2w7vu5zi \
-  --resource-group hive-mind-rg
+  --name example-hive-bus \
+  --resource-group example-rg
 
 # All container apps
 az containerapp list \
-  --resource-group hive-mind-rg \
+  --resource-group example-rg \
   --query "[].name" --output tsv
 ```
 

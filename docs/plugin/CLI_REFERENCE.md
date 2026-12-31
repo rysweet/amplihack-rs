@@ -984,5 +984,4 @@ amplihack plugin verify
 
 ---
 
-**Last updated:** 2026-01-19
 **Plugin version:** 1.0.0

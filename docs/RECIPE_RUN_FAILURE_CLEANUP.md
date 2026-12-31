@@ -1,9 +1,8 @@
 # Recipe Run Failure Cleanup
 
-**Status:** Shipped — process teardown, the fail-closed recursion-depth guard,
+Process teardown, the fail-closed recursion-depth guard,
 and caller git-state restoration all live in
 `crates/amplihack-cli/src/commands/recipe/run/execute.rs`.
-· **Issue:** [rysweet/amplihack-rs#964](https://github.com/rysweet/amplihack-rs/issues/964)
 · **Crate:** `amplihack-cli` · **Module:** `commands::recipe::run`
 
 ## Overview
@@ -14,19 +13,12 @@ spawns further agent and recipe subprocesses. When a **terminal recipe step
 fails**, the top-level command must exit non-zero *and* leave the machine in a
 clean, usable state.
 
-Before this change a terminal failure could:
-
-- leak **hundreds of orphaned descendants** (`recipe-runner-rs`,
-  `amplihack copilot`, `node copilot`) that kept recursively spawning and were
-  reparented to PID 1, and
-- leave the **originating checkout unusable** — the caller's repository was left
-  with `core.bare=true`, so `git status` failed with
-  `this operation must be run in a work tree`.
-
-The failure-cleanup path now guarantees, on **any** terminal recipe failure:
+Without cleanup, orphaned subprocesses can keep spawning and a checkout left
+with `core.bare=true` rejects `git status` with `this operation must be run in a work tree`.
+The failure path provides four safeguards.
 
 1. **Descendant teardown** — every process in the runner's session/process
-   group is terminated (landed behavior; see [Process teardown](#process-teardown)).
+   group is terminated (see [Process teardown](#process-teardown)).
 2. **Recursion-depth enforcement** — a fail-closed guard blocks re-entry into
    the orchestrator beyond the configured depth *before* any subprocess is
    spawned (see [Depth guard](#depth-guard)).
@@ -36,10 +28,6 @@ The failure-cleanup path now guarantees, on **any** terminal recipe failure:
    restoration](#caller-git-state-restoration)).
 4. **Explicit reporting** — any cleanup failure is surfaced via structured
    `tracing` (never a stray `print!` / `println!`).
-
-All behavior is **additive and non-breaking**: the happy-path orchestration
-contract, the PRD, and all public APIs are unchanged. There is no "Bridge"
-naming anywhere in the feature.
 
 ## Depth guard
 

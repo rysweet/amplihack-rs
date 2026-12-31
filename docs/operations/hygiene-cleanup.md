@@ -124,11 +124,11 @@ Dry run:
 ```text
 $ amplihack hygiene cleanup --worktrees --older-than 14d
 mode: dry-run
-repo: /home/azureuser/src/amplihack-rs
+repo: /home/user/src/amplihack-rs
 
 category   action     age   path
-worktree   candidate  31d   /home/azureuser/src/amplihack-rs/worktrees/old/issue-512
-worktree   skipped    2d    /home/azureuser/src/amplihack-rs/worktrees/feat/current
+worktree   candidate  31d   /home/user/src/amplihack-rs/worktrees/old/issue-512
+worktree   skipped    2d    /home/user/src/amplihack-rs/worktrees/feat/current
 
 summary: 1 candidate, 1 skipped, 0 deleted, 0 errors
 ```
@@ -138,7 +138,7 @@ Apply:
 ```text
 $ amplihack hygiene cleanup --worktrees --older-than 14d --apply
 mode: apply
-deleted: /home/azureuser/src/amplihack-rs/worktrees/old/issue-512
+deleted: /home/user/src/amplihack-rs/worktrees/old/issue-512
 summary: 0 candidates, 1 skipped, 1 deleted, 0 errors
 ```
 
@@ -151,7 +151,7 @@ amplihack hygiene cleanup --all --older-than 30d --format json
 ```json
 {
   "mode": "dry-run",
-  "repo": "/home/azureuser/src/amplihack-rs",
+  "repo": "/home/user/src/amplihack-rs",
   "summary": {
     "candidates": 3,
     "skipped": 8,
@@ -162,7 +162,7 @@ amplihack hygiene cleanup --all --older-than 30d --format json
     {
       "category": "cargo-targets",
       "classification": "candidate",
-      "path": "/home/azureuser/src/old-crate/target",
+      "path": "/home/user/src/old-crate/target",
       "age_seconds": 3456000
     }
   ]

@@ -1,14 +1,7 @@
-//! Issue #1870: the freshness gate. A swap target chosen by its reading is
-//! accepted only when that reading is fresh: taken no more than
-//! [`MAX_READING_AGE_SECS`] ago, not earlier than the live login's reading
-//! (taken as no later than when the cycle started measuring, [`live_time`]),
-//! not earlier than the last swap or the start of the previous cycle's
-//! measurement (issue #3181), and, for a login in the ledger's `swapped_away`
-//! or the ledger's `previous` (the login the last swap left, issue #2211),
-//! strictly after the swap away from it. A stale target is read again, by
-//! the user's probe method (`AMPLIHACK_PROFILE_USAGE_PROBE`) with passive
-//! readings off, and the decision is made again on the new figures. See
-//! "Rotate reading freshness and swap-back damping" in docs/reference/profile-command.md.
+//! A target chosen by reading must pass [`stale`] against the live
+//! reading, the last swap, the previous measurement and departure.
+//! Re-read a stale target without passive readings and decide again.
+//! See "Rotate reading freshness and swap-back damping" in the reference.
 //!
 //! Issue #3728, point 12: an `overflow-in` move onto a credit login whose
 //! reading is carried reads that login first (`fresh_credit.rs`).
@@ -70,15 +63,10 @@ pub const MAX_READING_AGE_SECS: i64 = 300;
 /// read. Issue #2910: with the label of a read that said nothing.
 pub type RereadFn = fn(&Ctx, &ProfileName, Duration) -> (Probed, Option<ProbeLabel>);
 
-/// Confirms the chosen target once, including a fresh passive target, using the configured direct
-/// reader. Issue #3848: while the live login can still run, a target is taken only on a read made
-/// for this swap; a stored reading never stands in for one. A 429 or a failed read rejects the
-/// target, and the next candidate is read (issue #4026). A live login that cannot run keeps the
-/// #2820 move on the reading the decision used, when no candidate is confirmed, unless another
-/// candidate's read answered in the cycle and that one's did not (`fresh_unconfirmed.rs`, issue
-/// #3965). Locked revalidation reuses a read made in this cycle; it never reads another target.
-/// The existing budget and stop handling apply. Ledger read failures remain errors; limit events
-/// add no probe and the failed live count is unchanged.
+/// Confirm a target on a read made for this swap. A failed read normally
+/// rejects it. When the live login cannot run, `fresh_unconfirmed` can
+/// keep an unconfirmed move unless another candidate answered and this
+/// one did not. Locked revalidation only reuses this cycle's readings.
 pub fn gate(
     ctx: &Ctx,
     snap: &Snap,
@@ -107,13 +95,24 @@ type Probes = Vec<(ProfileName, Probed)>;
 pub(super) fn settle(
     ctx: &Ctx,
     snap: &Snap,
-    m: Measurement,
+    mut m: Measurement,
     mode: Reread,
     budget: Duration,
-    decide: impl FnMut(Probed, Probes, &Extra, i64) -> Result<Measurement, ProfileError>,
+    mut decide: impl FnMut(Probed, Probes, &Extra, i64) -> Result<Measurement, ProfileError>,
 ) -> Result<Measurement, ProfileError> {
     let started = Instant::now();
-    settle_timed(ctx, snap, m, mode, budget, || started.elapsed(), decide)
+    let elapsed = || started.elapsed();
+    loop {
+        // An entry refusal arrives here from model_entry::again. A model
+        // week refusal below uses the same remaining confirmation budget.
+        if mode == Reread::Allowed && m.seen.extra.walk_refused() {
+            m = super::cycle::event_read::walk::resume_walk(m, ctx, snap)?;
+        }
+        m = settle_timed(ctx, snap, m, mode, budget, elapsed, &mut decide)?;
+        if mode == Reread::Never || !m.seen.extra.walk_refused() || ctx.stopping() {
+            return Ok(m);
+        }
+    }
 }
 
 /// Issue #3778: a credit login of `snap` whose probe failed is never
@@ -210,6 +209,9 @@ pub(super) fn settle_timed(
             // read, unless `to` was taken for want of one (issue #4103).
             confirmation_used &= extra.confirmed_first;
             m = decide(live.clone(), probes.clone(), &extra, m.measured_at)?;
+            if extra.walk_refused() {
+                break;
+            }
             let state = (&mut probes, &mut extra, &mut lines);
             m = credit::read_on(cycle, m, &live, state, how, &mut spent, &mut decide)?;
             continue;

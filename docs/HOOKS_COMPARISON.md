@@ -1,6 +1,5 @@
 # Claude Code Hooks vs GitHub Copilot CLI Hooks - Complete Comparison
 
-**Last Updated**: 2026-01-16 **Testing**: Both platforms tested in production
 **Sources**: Official documentation + empirical testing
 
 > **Payload shapes**: For how amplihack normalizes each host's tool-input JSON
@@ -304,7 +303,6 @@ else:  # Copilot CLI
 - [ClaudeLog Hooks Documentation](https://claudelog.com/mechanics/hooks/)
 - [Claude Code Power User Guide](https://claude.com/blog/how-to-configure-hooks)
 - Copilot CLI Hooks Documentation (provided by user)
-- Empirical testing (2026-01-16)
 
 ---
 

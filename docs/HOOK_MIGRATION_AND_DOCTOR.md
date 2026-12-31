@@ -28,8 +28,8 @@ hook `command` string that references `amplihack-hooks` or
 
 ## Session start
 
-Session start does not read or write the hooks in either settings file
-(#2279); see the [hooks block reference](reference/hook-block.md).
+Session start leaves the hooks in both settings files untouched.
+See the [hooks block reference](reference/hook-block.md).
 
 ## Data-loss protection for malformed settings
 

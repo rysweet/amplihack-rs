@@ -1,7 +1,7 @@
 # Documentation Knowledge Graph - Quick Reference
 
-> ℹ️ **Historical / legacy document.** This page documents an implementation that lived in the removed Python `src/amplihack/` package (deleted in #637). Paths below reference that former tree and generally have **no direct Rust equivalent**; they are retained for historical context.
-<!-- legacy-src-amplihack-refs:#877 -->
+> The Python examples use `src/amplihack/`, which is absent from the Rust
+> distribution. The paths describe the Python implementation.
 
 **One-page guide for using the documentation graph system**
 
@@ -311,9 +311,3 @@ After importing documentation:
 2. **Link to code**: Create doc-code relationships
 3. **Link to memories**: Connect learnings to docs
 4. **Use in agents**: Provide doc context to agents
-
----
-
-**Status**: Implementation complete ✓
-**Tested**: 5 real files, 0 errors
-**Ready**: For production use

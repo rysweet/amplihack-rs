@@ -1,7 +1,6 @@
 # Azlin stderr Redaction (Orchestrator Cleanup)
 
-> Status: Implemented · Severity: P2 (security hardening) · Crate: `amplihack-remote`
-> Resolves: [#882](https://github.com/rysweet/amplihack-rs/issues/882) · Follow-up from PR #881 / issue #870.
+> Crate: `amplihack-remote`
 
 ## Summary
 
@@ -124,19 +123,13 @@ Run:
 cargo test -p amplihack-remote
 ```
 
-## Known limitations (tracked as P2 follow-up)
+## Known limitations
 
-`redact_sensitive` targets the two highest-value classes for this issue. It does
-**not** yet scrub:
+`redact_sensitive` covers GUIDs and SAS parameters. It leaves these values exposed.
 
 - Storage `AccountKey=` / connection strings
 - Bearer / OAuth / JWT tokens
 - Generic `password=` / `secret=` / `token=` pairs
-
-The helper is intentionally extensible. A future refactor may centralize a single
-shared redactor across `orchestrator.rs`, `packager.rs`, and `session.rs`, plus a
-lint asserting that any remote-crate `warn!`/`error!` interpolating external
-process output routes through it.
 
 ## See also
 

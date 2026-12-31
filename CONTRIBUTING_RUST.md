@@ -99,8 +99,7 @@ amplihack_git::scrub(&mut cmd)         // non-git child that runs git itself
 
 git exports `GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE` and `GIT_PREFIX` into
 every hook it runs, and those variables outrank `.current_dir()`. A raw command
-therefore operates on the hook's repository, not the one you pointed it at --
-which is how the pre-push `cargo test` gate became unpassable (issue #1278).
+therefore operates on the hook's repository even when the test specifies another directory.
 `scripts/check-git-command-sanitised.sh` fails the build on a raw one.
 
 ### IPC versioning

@@ -208,10 +208,7 @@ hidden magic numbers.
   **flag > env > default(10)**. The value is validated (`1..`); invalid values
   are rejected at parse time rather than silently defaulting.
 - **No turn time limit** — each turn waits for the agent subprocess to exit,
-  however long that takes. Turns used to be killed after a fixed 30 minutes
-  of wall-clock time; that limit is removed
-  ([#2022](https://github.com/rysweet/amplihack-rs/issues/2022)). The session
-  is bounded by `--max-turns`, and a signal stops it.
+  however long that takes. `--max-turns` bounds the session. A signal stops it.
 - **Injected-content size** — content appended to a running session is
   bounded to 50 KiB as a security control on untrusted input (see
   [Concepts › Auto Mode](concepts/auto-mode.md#injected-content-sanitization)).
@@ -488,7 +485,7 @@ as complete.
 - Break complex tasks into smaller subtasks or separate runs.
 
 > Note: auto mode has **no** wall-clock, API-call, or output-size caps, and
-> no time limit on a turn (#2022). A turn that appears to hang waits until the
+> no time limit on a turn. A turn that appears to hang waits until the
 > agent exits; stop the session with a signal (for example Ctrl-C).
 
 ### Installation Issues (Copilot)

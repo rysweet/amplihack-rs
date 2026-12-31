@@ -304,48 +304,15 @@ Retrieval integrates with the OODA loop at every phase. Observe uses remember an
 
 ---
 
-## Slide 11: Single-Agent Memory (90.47% Results)
+## Slide 11: Single-Agent Memory
 
-### Single-Agent Memory -- Baseline Performance
-
-**Eval: 5000-turn long-horizon memory evaluation (15 categories, seed 42)**
-
-| Metric             | Value                                                   |
-| ------------------ | ------------------------------------------------------- |
-| **Score**          | **90.47%**                                              |
-| **Dataset**        | `5000t-seed42-v1.0` (2026-02-24)                        |
-| **Memory backend** | LearningAgent (CognitiveMemory + KuzuGraphStore)        |
-| **Turns**          | 5000 — 762 facts extracted across 12 information blocks |
-| **Questions**      | 100 across 15 categories (L1 recall → temporal trap)    |
-| **Memory stats**   | 10,854 semantic + 5,000 episodic = 15,854 total nodes   |
-
-- Single agent learns from content, then answers questions
-- Memory stores facts across 6 cognitive types (sensory, working, episodic, semantic, procedural, prospective)
-- Hybrid retrieval: vector similarity (BAAI/bge-base-en-v1.5) + keyword fallback
-- **This is the ceiling** -- a single agent with all facts locally
-
-**Category highlights (median-of-3 grading):**
-
-| Category                 | Score           |
-| ------------------------ | --------------- |
-| cross_reference          | 100%            |
-| distractor_resistance    | 100%            |
-| infrastructure_knowledge | 100%            |
-| needle_in_haystack       | 100%            |
-| adversarial_distractor   | 89.6%           |
-| temporal_evolution       | 89.7%           |
-| temporal_trap            | 53.3% ← hardest |
-
-**Why 90.47% and not 100%?**
-
-- `temporal_trap` (53.3%) — contradictory time-ordered facts with misleading cues
-- `incident_tracking` (83.8%) — multi-step incident timelines across many turns
-- Retrieval occasionally misses the right fact combination for L10-L12 questions
-
----
+Use one `LearningAgent` with `CognitiveMemory` as a baseline. Keep the dataset
+and grading method fixed across configurations. Median-of-three voting helps
+reduce grading noise.
 
 **Speaker Notes:**
-Our baseline: a single agent scores 90.47% on the 5000-turn eval (dataset 5000t-seed42-v1.0, February 2026). This is the gold standard. One LearningAgent with CognitiveMemory backed by KuzuGraphStore, 762 extracted facts, 15,854 memory nodes. The grader uses median-of-3 voting to reduce LLM noise. The 9.53% gap is dominated by `temporal_trap` questions (53.3%) -- deliberately misleading time-ordered facts. This 90.47% is our target ceiling for the distributed case: can multiple agents sharing knowledge approach this number?
+Temporal questions can include contradictory facts. Check whether the agent
+can identify the value that was valid at the time the question asks about.
 
 ---
 
@@ -546,90 +513,16 @@ Hive assembly follows a predictable six-phase sequence. The first agent starts a
 2. **Question phase:** Agent answers questions at levels L1-L12
 3. **Scoring:** Exact-match + semantic similarity grading
 
-**Configurations tested:**
-
-| Config                             | Description                                          | Score                           |
-| ---------------------------------- | ---------------------------------------------------- | ------------------------------- |
-| Single agent                       | 1 agent, all facts local (baseline)                  | **93.9%**                       |
-| Federated v1 naive                 | Multiple groups, longest-answer-wins merge           | 40.0%                           |
-| Federated broken routing           | Root hive empty, random agent fallback               | 34.9%                           |
-| Federated single DHT               | One DistributedHiveGraph, no federation tree         | 47.2%                           |
-| Federated semantic+OODA            | OODA-integrated retrieval, semantic routing          | 45.8%                           |
-| Smoke test 10 agents               | 10 agents, distributed hive, quick validation        | 58.8%                           |
-| **Distributed final (100 agents)** | **Full distributed eval, production DHT**            | **71–79% (avg 75%)**            |
-| **Live Azure Hive (3-repeat)**     | **query_hive.py --repeats 3, security analyst eval** | **86.5% median ± 10.1% stddev** |
-
-**Score progression (distributed hive, iteration over eval runs):** 0% → 34.9% → 40% → 47% → 58.8% → **79%**
-
-**3-Repeat Results (query_hive.py --run-eval --repeats 3):**
-
-| Metric        | Value                                  |
-| ------------- | -------------------------------------- |
-| Median score  | **86.5%**                              |
-| Std deviation | **10.1%**                              |
-| Runs          | 3                                      |
-| Eval          | Live Azure Hive — security analyst Q&A |
-
-**Methodology:**
-
-- 3+ replications per condition (median reported)
-- Standard deviation tracks consistency
-- Same model (claude-sonnet-4-5-20250929) across all conditions
-- Same eval content and questions across all conditions
+Compare the same questions with one agent and with multiple agents. Repeat
+each run to measure the effect of routing on score variance.
 
 ---
 
-**Speaker Notes:**
-Our evaluation methodology is rigorous. The 5000-turn eval has a learning phase where the agent ingests content and extracts facts, and a question phase where it answers questions at 12 complexity levels. We tested six configurations. Single agent is the 90.47% baseline (dataset 5000t-seed42-v1.0, median-of-3 grading). Federated v1 naive was our first attempt at multi-agent -- it used longest-answer-wins as the merge strategy, which turned out to be a terrible heuristic. Federated broken routing exposed a bug where facts went to group hives but queries hit the empty root hive, falling back to random agent selection. Federated single DHT uses one DistributedHiveGraph without the federation tree. Federated semantic+OODA integrates the OODA loop with semantic routing. Smoke test validates 10 agents quickly. We run 3+ replications and report medians with standard deviation.
+## Slide 17: Interpreting evaluation results
 
----
-
-## Slide 17: Evaluations -- Results
-
-### Evaluations -- Results
-
-| Condition                          | Median Score | Std Dev | Notes                                        |
-| ---------------------------------- | ------------ | ------- | -------------------------------------------- |
-| **Single agent (latest)**          | **93.1%**    | —       | Latest run, 5000t-seed42-v1.0, median-of-3   |
-| Single agent (prior)               | 90.47%       | —       | Previous baseline                            |
-| **Federated 10 agents (latest)**   | **53.3%**    | —       | Latest 10-agent federated result             |
-| Federated 10 agents (smoke, prior) | 65.7%        | 6.7%    | Prior best multi-agent result, low variance  |
-| Federated 100 agents (full)        | 45.8%        | 21.7%   | Routing precision degrades at scale          |
-| Federated single DHT               | 47.2%        | —       | One DistributedHiveGraph, no federation tree |
-| Federated v1 naive                 | 40.0%        | —       | Longest-answer-wins merge                    |
-| Federated broken routing           | 34.9%        | 31.2%   | Root hive empty, random fallback             |
-
-```mermaid
-graph LR
-    subgraph "Performance Gap"
-        direction TB
-        S["Single Agent (latest)<br/>93.1%"]
-        SP["Single Agent (prior)<br/>90.47%"]
-        SM["Federated 10 agents (latest)<br/>53.3%"]
-        SMP["Smoke 10 agents (prior)<br/>65.7%"]
-        SO["Semantic+OODA<br/>45.8%"]
-        SD["Single DHT<br/>47.2%"]
-        FN["Naive v1<br/>40.0%"]
-        FB["Broken routing<br/>34.9%"]
-    end
-```
-
-**Key findings:**
-
-- **Latest gap:** Best multi-agent (53.3%) vs single agent (93.1%) = 39.8 point gap
-- **Single agent improved:** 90.47% → 93.1% (+2.63 points) with latest run
-- **Federated regression:** 10-agent federated dropped from 65.7% to 53.3% — routing/merge issues under investigation
-- **Scale insight:** Routing precision degrades at 100-agent scale (45.8% median, 21.7% stddev)
-- **Variance kills:** Broken routing had 31.2% stddev -- results range from 23% to 83%
-- **Single DHT:** 47.2% — one DistributedHiveGraph for all agents, no federation tree overhead
-- **Learning speedup:** 9x with 10 parallel workers (parallel learning with DistributedHiveGraph)
-- **Scale fix works:** 100 agents: 12.3s creation, 4.8GB RSS (was OOM crash with InMemoryHiveGraph)
-- **Quality:** Grading uses median-of-3 voting per dimension to reduce LLM noise
-
----
-
-**Speaker Notes:**
-Here are all the results. The latest single agent run scores 93.1% on 5000t-seed42-v1.0 (up from the prior 90.47% baseline), scored with median-of-3 grading. The latest 10-agent federated result is 53.3% -- a regression from the prior 65.7% smoke test, under investigation. Our first federated attempt scored only 40% -- longest-answer-wins is a terrible merge strategy. The broken routing variant was worse at 34.9% median with massive 31.2% standard deviation -- the root hive was empty because facts only went to group hives, so queries fell back to random agents. The single DistributedHiveGraph (no federation tree) scored 47.2%. Semantic+OODA integration scored 45.8% with 21.7% stddev. The current gap between the best multi-agent result (53.3%) and the latest single-agent score (93.1%) is 39.8 points. On the positive side, the scale engineering works: 100 agents create in 12.3 seconds using 4.8GB RSS (previously this was an OOM crash with InMemoryHiveGraph), and learning is 9x faster with 10 parallel workers using DistributedHiveGraph.
+- Compare median scores by category.
+- Inspect which agents received each query and which shards returned facts.
+- Separate missing evidence from a failure to merge correct answers.
 
 ---
 
@@ -673,15 +566,6 @@ The hive mind supports a full fact lifecycle. Facts enter through promotion -- t
 
 ### Hive Mind -- Orchestration and Coordination
 
-**Final Eval Results:**
-
-| Metric                        | Score        |
-| ----------------------------- | ------------ |
-| Single agent                  | **93.9%**    |
-| Distributed 100-agent (range) | **71–79%**   |
-| Distributed 100-agent (avg)   | **75%**      |
-| Score progression (0 → final) | **0% → 79%** |
-
 **CLI: `amplihack-hive`**
 
 - `create` -- generate hive config with N agents
@@ -690,12 +574,12 @@ The hive mind supports a full fact lifecycle. Facts enter through promotion -- t
 - `status` -- check agent health and fact counts
 - `stop` -- graceful shutdown
 
-**Azure deployment (westus2 / hive-mind-rg):**
+**Example Azure deployment**
 
 | Resource                   | Name / Purpose                                                           |
 | -------------------------- | ------------------------------------------------------------------------ |
-| Azure Container Registry   | `hivacrhivemind.azurecr.io` — agent Docker images                        |
-| Azure Service Bus          | `hive-sb-dj2qo2w7vu5zi`, topic `hive-graph`, 100 subscriptions           |
+| Azure Container Registry | Agent container images |
+| Azure Service Bus | Topic `hive-graph`, one subscription per agent |
 | Container Apps Environment | Managed container runtime                                                |
 | Container Apps             | `amplihive-app-0`…`amplihive-app-19` (20 apps × 5 agents = 100 agents)   |
 | Volume type                | Ephemeral (`EmptyDir`) — POSIX lock compatible, Kuzu works in containers |
@@ -721,39 +605,3 @@ The hive mind supports a full fact lifecycle. Facts enter through promotion -- t
 
 **Speaker Notes:**
 Orchestration is managed through the amplihack-hive CLI. You create a hive config specifying the number of agents, add specialized agents with custom prompts, and start them locally or deploy to Azure. For Azure, we provision Container Registry for images, Service Bus for event transport, Azure Files for persistent Kuzu databases, and Container Apps for managed compute. Each Container App hosts up to 5 agent containers. We support three transports: local (microsecond latency, single machine), Redis (sub-millisecond, tens of agents), and Azure Service Bus (10-100ms, hundreds of agents across regions). Coordination uses five mechanisms: DHT for fact placement, bloom filter gossip for convergence, CRDTs for consistency, federation trees for hierarchy, and RRF merge for combining results from multiple sources.
-
----
-
-## Slide 20: Next Steps / Future Work
-
-### Next Steps / Future Work
-
-**Closing the 24.77-point gap (65.7% -> 90.47%):**
-
-1. **Fix root hive routing** -- Facts go to group hives but queries hit empty root. Route queries to groups directly or ensure facts escalate properly
-2. **Fix swallowed errors** -- `_synthesize_with_llm()` catches all exceptions silently, masking rate limits as "internal error"
-3. **Reduce variance** -- Broken routing caused 31.2% stddev from random agent selection. Deterministic routing should bring stddev below 10%
-4. **OODA loop unification** -- Merge LearningAgent and GoalSeekingAgent so memory integrates at every OODA phase (observe, orient, decide, act)
-5. **Semantic routing** -- Route queries to agents whose domain matches, not random agents. Domain-matched children get 3x query limit
-6. **Cross-group replication** -- High-confidence facts (>= 0.9) broadcast across all groups automatically
-
-**Scale targets:**
-
-- 1000+ agents with DistributedHiveGraph
-- Azure multi-region deployment
-- Sub-second federated query latency
-
-**Research directions:**
-
-- Active learning -- agents identify and fill knowledge gaps collaboratively
-- Contradiction resolution via multi-agent debate
-- Hierarchical specialization -- auto-assign domains based on learned content
-
----
-
-**Speaker Notes:**
-The 28.4-point gap between our best multi-agent result and the single-agent baseline is the primary focus. Three bugs account for most of it: empty root hive routing, swallowed errors masking rate limits, and high variance from random agent selection. Fixing these is engineering, not research. Beyond bug fixes, the OODA loop unification will integrate memory at every reasoning phase. Semantic routing will direct queries to domain-expert agents instead of random ones. Cross-group replication ensures high-confidence facts propagate everywhere. For scale, we are targeting 1000+ agents, multi-region Azure deployment, and sub-second federated queries. On the research side, we want agents to actively identify and fill knowledge gaps, resolve contradictions through debate, and auto-specialize based on what they learn. The architecture supports all of this -- the gaps are in the wiring, not the foundation.
-
----
-
-_Generated from the amplihack distributed hive mind codebase. All data points from actual evaluation runs._

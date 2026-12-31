@@ -4,83 +4,53 @@
 
 This tutorial shows how to validate a workflow path without live provider calls.
 
-## What you will do
+## 1. Define an Azure DevOps scenario
 
-You will run a deterministic simulation for an Azure DevOps repository where
-Azure Boards tracking succeeds and Azure Repos pull-request creation requires a
-manual action.
-
-## 1. Run the scenario
+Pass a readable YAML file to `--scenario`. An unreadable path or a bare
+scenario name with no matching file selects a built-in GitHub example.
 
 ```bash
-export NODE_OPTIONS=--max-old-space-size=32768
+cat > azure.yaml <<'EOF'
+name: azure-publication
+recipe: default-workflow
+provider:
+  kind: AzureDevOps
+  capabilities:
+    tracking_items: Automated
+    change_requests: Automated
+    stale_cleanup: ManualRequired
+expect:
+  terminal_state: FOLLOWUP_CREATED
+  terminal_success: true
+  forbidden_calls: [gh.issue.create, gh.pr.create]
+EOF
+```
 
+## 2. Run the simulation
+
+```bash
 amplihack workflow simulate-recipe default-workflow \
-  --scenario azdo-work-item-manual-pr \
-  --repo-fixture tests/fixtures/workflows/azdo-repo \
-  --format json > simulation.json
+  --scenario azure.yaml --format json > simulation.json
+jq '.provider, .data.terminal_state, .data.terminal_success, .data.provider_calls' simulation.json
 ```
 
-## 2. Inspect the provider result
-
-```bash
-jq '.provider, .data.terminal_state, .data.terminal_success, .next_action' simulation.json
-```
-
-Expected output:
+Expected output
 
 ```text
 "AzureDevOps"
-"MANUAL_REQUIRED"
-false
-"Create an Azure Repos pull request from the pushed branch."
-```
-
-## 3. Confirm forbidden calls did not run
-
-```bash
-jq '.data.forbidden_calls' simulation.json
-```
-
-Expected output:
-
-```json
+"FOLLOWUP_CREATED"
+true
 [
-  "gh.issue.create",
-  "gh.pr.create"
+  "az.boards.work-item.create",
+  "az.repos.pr.create"
 ]
 ```
 
-The simulation fails if the recipe invokes those calls. Listing them here means
-the simulator watched for them and confirmed they were not used.
+## 3. Interpret the result
 
-## 4. Validate the finalizer contract
-
-```bash
-jq '.data.agent_contracts.finalizer' simulation.json > finalizer.json
-
-amplihack workflow validate-agent-contract \
-  --contract finalization \
-  --input finalizer.json \
-  --format json
-```
-
-Expected output includes:
-
-```json
-{
-  "status": "Succeeded",
-  "contract": "finalization"
-}
-```
-
-## 5. Use the result
-
-The scenario proves the recipe handles this path correctly:
-
-- Azure Boards tracking uses the Azure DevOps adapter.
-- GitHub commands are not invoked.
-- Azure Repos publication is explicit `MANUAL_REQUIRED`, not fake success.
-- Final output includes `next_action`.
+The simulator derives calls from the provider capabilities and rejects
+forbidden calls. Here it models Azure Boards and Azure Repos creation.
+Without a finalizer, the terminal values come from `expect`. They do not
+confirm that a live workflow ran or a pull request exists.
 
 For reference details, see [Recipe Simulation Reference](../reference/workflow-simulation.md).

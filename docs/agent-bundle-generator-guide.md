@@ -657,8 +657,3 @@ For issues, questions, or contributions:
 - **GitHub Issues**: [Report a bug or request a feature](https://github.com/rysweet/MicrosoftHackathon2025-AgenticCoding/issues)
 - **Documentation**: Check the [main README](../README.md) for general usage
 - **Examples**: Browse the [examples directory](./examples/) for more code samples
-
----
-
-_Last Updated: 2025-09-30_
-_Version: 1.0_

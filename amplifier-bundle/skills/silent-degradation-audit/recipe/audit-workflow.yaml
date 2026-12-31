@@ -1,8 +1,7 @@
 # Silent Degradation Audit Workflow Recipe
 #
 # Multi-wave audit system with 6 category agents, multi-agent validation,
-# and convergence detection. Based on battle-tested patterns from CyberGym
-# audit (~250 bugs found).
+# and convergence detection.
 
 name: silent-degradation-audit-workflow
 version: 1.0.0
@@ -14,7 +13,6 @@ description: |
 
 metadata:
   author: Microsoft Amplifier Team
-  tested_on: CyberGym codebase (~250 findings)
   languages: Python, JS, TS, Rust, Go, Java, C#, Ruby, PHP
   integration_modes:
     - standalone: "/silent-degradation-audit"

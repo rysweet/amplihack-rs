@@ -92,13 +92,12 @@ Expected provider behavior:
 
 ```text
 provider=AzureDevOps
-tracking_items=Automated when Azure Boards is configured
-change_requests=Automated when Azure Repos is configured
+tracking_items=Automated
+change_requests=Automated
 GitHub commands=not invoked
 ```
 
-When Azure Repos pull-request automation is unavailable, final output includes a
-blocked provider state:
+If `az` is missing, `amplihack workflow change-request publish` reports:
 
 ```json
 {
@@ -106,11 +105,11 @@ blocked provider state:
   "operation": "PublishChangeRequest",
   "status": "BlockedManualProvider",
   "provider": "AzureDevOps",
-  "next_action": "Install or authenticate the Azure DevOps CLI and rerun publication.",
-  "warnings": ["Azure Repos PR creation failed or was unavailable."],
+  "next_action": "Install and authenticate the provider CLI 'az', then rerun publication.",
+  "warnings": [],
   "data": {
-    "change_request": null,
-    "manual_action": null
+    "capabilities": {"tracking_items": "Automated", "change_requests": "Automated", "stale_cleanup": "ManualRequired"},
+    "change_request": null, "manual_action": null
   }
 }
 ```

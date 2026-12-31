@@ -1,7 +1,6 @@
 # DEVELOPING_AMPLIHACK.md
 
 **Version**: 1.0.0
-**Last Updated**: 2025-10-17
 **Target Audience**: AI Agents, Developers
 **Lookup Time Target**: < 10 seconds for 80% of queries
 
@@ -1476,7 +1475,7 @@ uvx --from git+https://github.com/rysweet/amplihack-rs amplihack
 
 #### 5.4.1 XPIA Security Configuration
 
-XPIA is **off by default**. Set `XPIA_ENABLED=true` (or `1` / `yes`, any case) to opt in. The CWD deletion, CWD rename, commit-on-main and `--no-verify` guards run either way; on Claude Code and Copilot those guards' answers do not stop the call (#1773). The tmux guard and the tail-follow guard (#1794) run either way and answer with an enforced deny, which stops the call on every agent CLI. See the [XPIA Configuration Reference](reference/xpia-configuration.md).
+XPIA is **off by default**. Set `XPIA_ENABLED=true` (or `1` / `yes`, any case) to opt in. The CWD deletion, CWD rename, commit-on-main and `--no-verify` guards run either way; on Claude Code and Copilot those guards' answers do not stop the call. The tmux guard and the tail-follow guard run either way and answer with an enforced deny, which stops the call on every agent CLI. See the [XPIA Configuration Reference](reference/xpia-configuration.md).
 
 **Environment Variables**:
 
@@ -3150,16 +3149,9 @@ pyright src/amplihack
 ## Document Metadata
 
 **Version**: 1.0.0
-**Created**: 2025-10-17
 **Authors**: Amplihack Development Team
 **License**: MIT
 **Repository**: https://github.com/rysweet/amplihack-rs
-
-**Last Updated**: 2025-10-17
-
-**Change Log**:
-
-- 1.0.0 (2025-10-17): Initial comprehensive reference document
 
 ---
 

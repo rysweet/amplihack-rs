@@ -1053,9 +1053,3 @@ jobs:
               body: `✅ Bundle generated successfully!\n\nExecute with:\n\`\`\`bash\nuvx --from ${bundleUrl} run\n\`\`\``
             });
 ```
-
----
-
-_Document Version: 2.0_
-_Last Updated: 2025-01-28_
-_Author: Amplihack UltraThink Workflow - Enhanced Edition_

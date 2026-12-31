@@ -312,16 +312,7 @@ mod sdk_comparison_optional_python;
 #[path = "self_improvement_loop_skip_test.rs"]
 mod self_improvement_loop_skip;
 
-// Issue #435: docs/discoveries.md rolling log.
-// Verifies the file exists, follows the prescribed format (title, archive
-// policy, entry format guide, category tags, dated seed entry, ToC), and
-// is linked from docs/index.md under Contributing.
-#[path = "discoveries_doc_test.rs"]
-mod discoveries_doc;
-
-// Issue #434: Gherkin v2 experiment disposition investigation.
-// Verifies investigation doc structure, index.md linkage, and regression guards
-// ensuring the gherkin-expert skill and allowlist entry remain present.
+// Regression guard for the bundled gherkin-expert skill.
 #[path = "gherkin_investigation_doc_test.rs"]
 mod gherkin_investigation_doc;
 

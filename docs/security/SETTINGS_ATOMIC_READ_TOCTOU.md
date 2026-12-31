@@ -1,7 +1,5 @@
 # Atomic `settings.json` Reads — TOCTOU Hardening (S2)
 
-Status: **Implemented** · Issue: [#1123](https://github.com/rysweet/amplihack-rs/issues/1123) · Scope item: **S2**
-
 ## Overview
 
 Every place where amplihack inspects a `settings.json` file performs the
@@ -149,7 +147,7 @@ The following behaviors are covered by tests and must remain green:
   (e.g. a directory at the path, or a Unix file with read permission removed) —
   proving the collapse did not blur the absent-vs-error distinction.
 - `migrate_global_hooks` returns `None` when the global settings file is absent.
-- `test_check_hooks_installed_corrupt_global_does_not_mask_repo_local` (#1088):
+- `test_check_hooks_installed_corrupt_global_does_not_mask_repo_local`:
   a corrupt global settings file does not hide valid repo-local hooks.
 - The two-location `doctor` hooks checks report consistently regardless of which
   location is absent, valid, or corrupt.

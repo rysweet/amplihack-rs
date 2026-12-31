@@ -9,7 +9,6 @@ an entire Azure Linux (azlin) fleet with `amplihack signal distribute`.
 > it needs a **local**, low-latency signal-cli JSON-RPC daemon and a valid
 > config on each host. Doing that by hand — install signal-cli, link a device,
 > start a daemon, hand-write TOML — is the friction these commands remove.
-> Resolves issues **#921–#924**.
 
 - [Before you start](#before-you-start)
 - [Onboard one host: `signal setup`](#onboard-one-host-signal-setup)
@@ -241,6 +240,3 @@ non-fatal, so problems are reported there rather than crashing the session. See
   resumable fleet state, `amplihack-remote` re-exports, and how to test the
   external boundaries.
 - [`examples/signal-config.toml`](../examples/signal-config.toml) — annotated config.
-- Related issues: **#921** (onboarding command), **#922** (device linking),
-  **#923** (fleet distribution), **#924** (idempotent local daemon + config),
-  **#971** (external service integration), **#972** (TDD contract tests).

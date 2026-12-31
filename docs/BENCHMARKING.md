@@ -110,13 +110,8 @@ To test a specific PR branch:
    ```
 3. Run: `uv run scripts/run_benchmarks.py --agent-filter "name=amplihack_prXXXX" --task-filter "name=TASK"`
 
-## Proven Results
-
-**PR #1443 Validation** (2025-11-19):
-
-- **Baseline (main):** 6.5/100 (created skill instead of tool)
-- **With fix (PR #1443 V2):** 43.0/100 (created executable tool)
-- **Improvement:** +36.5 points proven via actual benchmark
+Check that the output matches the requested artifact. For an executable tool,
+verify that it runs. A skill description alone cannot satisfy that task.
 
 ## Timing Expectations
 
@@ -148,5 +143,4 @@ To test a specific PR branch:
 
 - **eval-recipes:** https://github.com/microsoft/eval-recipes
 - **Agent configs:** `~/.amplihack/.claude/agents/eval-recipes/` in amplihack repo
-- **Issue #1435:** Task classification improvement
 - **Validation results:** See benchmark_results/ directories
