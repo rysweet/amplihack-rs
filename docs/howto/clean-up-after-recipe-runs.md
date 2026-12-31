@@ -228,7 +228,9 @@ unchanged and `undelivered.delivered` `null`. Read the fields, not the words
 of `reason`. Other runs have neither field. See
 [A build that delivered nothing](../reference/build-goal-loop.md#a-build-that-delivered-nothing).
 
-`outcome` is `success`, `failure` or `interrupted`. A run that was killed
+`outcome` is `success`, `failure`, `interrupted` or `paused`. A run that
+`recipe close-run` closed can have `merged`, `closed` or `handoff` instead.
+A run that was killed
 before it could finalise the report keeps `ended_at` empty and reads as
 interrupted. For cleanup, such a run is dated by the modification time of
 `run.json`, which the runner updates at the start of each attempt and each
@@ -439,7 +441,8 @@ task or PR worktree remain available for recovery; legacy execution and review
 directories are not swept by this finalization.
 
 `AMPLIHACK_CLEANUP_ON_EXIT=0` skips only the sweep in step 2.4. Everything
-before it always runs, including the removal of build output.
+before it runs as it does without the setting, including the removal of build
+output in step 2.3.
 
 A run that fails before its first step, for example on an unborn `HEAD`,
 still finishes its recovery admission as `Failure`, so the next launch does
@@ -723,10 +726,17 @@ keeps it, which is correct while the run lives.
 
 Build output holds no unsaved work, so a run removes the build output it made
 for itself when it ends, whether it succeeded, failed or was interrupted. A
-pause is no end: an attempt that ends as `paused` (exit 86, after `amplihack
-recipe await`) keeps all of it, so that the next build after `recipe resume`
-does not start from nothing. The end that follows the resume removes it. To
-have the disk space back during a pause, remove the folder yourself.
+pause is no end: an attempt that is recorded as `paused` (exit 86) keeps all
+of it, so that the next build after `recipe resume` does not start from
+nothing. The next attempt that ends with another outcome removes it.
+
+A pause does not save the launcher's settings. Start `recipe resume` with the
+same `CARGO_TARGET_DIR` and `AMPLIHACK_CLEANUP_PRIVATE_TARGET_DIR=1` as the
+run. When either is missing, the private folder is not removed at the end.
+
+A paused run that you close with `recipe close-run` has no later end, so this
+step does not run for it. To have the disk space back then, or during a pause,
+remove the folder yourself.
 
 This step runs after `run.json` is written and before the sweep, and does not
 depend on `AMPLIHACK_CLEANUP_ON_EXIT`.
@@ -883,6 +893,7 @@ the run reached the removal step with a valid claim.
 - `AMPLIHACK_CLEANUP_PRIVATE_TARGET_DIR` was not `1` in the environment of the
   `amplihack recipe run` process. `private_target_dir_claimed` in
   `cleanup/mod.rs` trims surrounding whitespace and then requires exactly `1`.
+- The last attempt ended as `paused`. The step is left out until the run ends.
 - The run never reached its end. The step is called from `run_dir.rs` only
   after the run's report is written, so a run killed with `SIGKILL`, or one
   whose process died before then, skips it.
@@ -936,6 +947,7 @@ Cleanup never touches an **active** run. A run is active when the process id
 recorded in `run.json` is alive and its start time matches the recorded
 `pid_start_ticks`. The start time check stops a reused process id from making
 a dead run look alive. If `/proc` cannot be read, the run is treated as active.
+A run that is paused, or whose folder holds a pause record, is active too.
 
 Cleanup keeps the worktrees of a run that ended within the keep period
 (`AMPLIHACK_CLEANUP_KEEP_HOURS`, default 24) without a GitHub lookup. For
@@ -1239,10 +1251,10 @@ takes that clone's branches and stash with it, and nothing is left behind.
 
 ## When a target is removed
 
-A run removes each target it recorded as `created` when it ends, whatever
-its outcome, also when its worktree is kept and when the checkout is a main
-checkout. It keeps the target when another active run records it or a live
-process uses it. See
+A run removes each target it recorded as `created` when it ends, also when its
+worktree is kept and when the checkout is a main checkout. An attempt that ends
+as `paused` does not end the run and removes none. The run also keeps a target
+that another active run records or a live process uses. See
 [Remove a run's own build output](#remove-a-runs-own-build-output).
 
 Apart from that run-end removal, the sweep removes a target recorded in the
