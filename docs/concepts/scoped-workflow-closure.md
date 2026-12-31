@@ -76,7 +76,7 @@ the `pr_publish_result` step output) and the issue from
 `RECIPE_VAR_issue_number`. A bare `PR_NUMBER`, `PR_URL` or `ISSUE_NUMBER`
 inherited from the launching shell is ignored, so it cannot name another
 workflow's PR (see
-[Step outputs ignore inherited bare variables](../reference/auto-drive-to-merge.md#step-outputs-ignore-inherited-bare-variables)).
+[Inputs of the terminal-state helper](../reference/workflow-terminal-state.md#inputs)).
 
 Persisted PR identity has priority: a known `pr_number` or `pr_url` is
 authoritative and validated directly. Otherwise the helper resolves the primary

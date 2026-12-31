@@ -176,8 +176,7 @@ Runner-owned authorization records and evidence snapshots preserve workflow
 state; the finalization agent observes hosting-service state.
 
 For other consumers, a step that re-reads the public bundle link can still
-see a new complete release. See [framework source selection](../reference/framework-source-selection.md#auto-drive-launch-bundle)
-and [auto-drive's execution contract](../reference/auto-drive-to-merge.md#trusted-execution-and-portability).
+see a new complete release. See [framework source selection](../reference/framework-source-selection.md#auto-drive-launch-bundle).
 
 ## Cleanup of old releases
 
