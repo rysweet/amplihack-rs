@@ -21,7 +21,9 @@ Power-Steering is an intelligent guidance system that validates session complete
 
 ## Quick Start
 
-Power-Steering is enabled by default in amplihack. To customize behavior:
+Power steering is off without `.claude/tools/amplihack/.power_steering_config`.
+To enable the check, create that file with `{"enabled": true}`. See
+[Worktree Support](worktree-support.md) for overrides.
 
 1. **View current configuration**:
 
@@ -82,13 +84,13 @@ Each consideration is either:
 
 ### 🔄 Auto-Re-enable on Startup
 
-Power-Steering can be temporarily disabled when it blocks session completion. When you restart amplihack, you'll see a prompt to re-enable it.
+When you disable power steering with a marker, the CLI offers to remove it at startup unless `AMPLIHACK_SKIP_POWER_STEERING` is set.
 
 **Prompt behavior**:
 
 - Appears only when Power-Steering is disabled via `.disabled` file
 - Default answer: YES (re-enable)
-- 30-second timeout (auto-enables on timeout)
+- 30-second timeout (defaults to YES)
 - The CLI checks `.claude/runtime/power-steering/.disabled` in the project
 
 ```
@@ -98,7 +100,7 @@ Would you like to re-enable it? [Y/n] (30s timeout, defaults to YES):
 
 **Response options**:
 
-- **YES** or timeout: Removes `.disabled` file, Power-Steering enabled
+- **YES** or timeout: Removes the `.disabled` file
 - **NO**: Leaves the `.disabled` file in place
 
 Setting `AMPLIHACK_SKIP_POWER_STEERING` skips the prompt and leaves the file in place.
@@ -293,12 +295,12 @@ touch .claude/runtime/power-steering/.disabled
 **What happens next**:
 
 1. The stop hook skips blocker checks while the marker exists
-2. On next amplihack startup, re-enable prompt appears:
+2. Unless `AMPLIHACK_SKIP_POWER_STEERING` is set, the next launch asks
    ```
    Power-Steering is currently disabled.
    Would you like to re-enable it? [Y/n] (30s timeout, defaults to YES):
    ```
-3. Default behavior (YES or timeout) re-enables automatically
+3. YES or timeout removes the marker. The configuration still applies.
 
 **Worktree behavior**: Each git worktree tracks its own disabled state independently.
 
@@ -338,7 +340,7 @@ Power-Steering will now validate:
 - PR ready for review
 ```
 
-No explicit calls needed - Power-Steering runs automatically when Claude attempts to end the session.
+When enabled, power steering runs from the stop hook.
 
 ---
 
@@ -404,60 +406,11 @@ gh pr view --json statusCheckRollup
 
 ### Components
 
-```
-.claude/tools/amplihack/
-├── hooks/
-│   ├── power_steering_checker/        # Modular checker package
-│   │   ├── __init__.py                # Public API re-exports
-│   │   ├── main_checker.py            # PowerSteeringChecker orchestration (1,217 lines)
-│   │   ├── considerations.py          # Dataclasses + ConsiderationsMixin
-│   │   ├── sdk_calls.py               # SdkCallsMixin + SDK integration
-│   │   ├── progress_tracking.py       # ProgressTrackingMixin + state I/O
-│   │   ├── result_formatting.py       # ResultFormattingMixin + output generation
-│   │   ├── checks_ci_pr.py            # CI/PR-specific checks
-│   │   ├── checks_docs.py             # Documentation checks
-│   │   ├── checks_quality.py          # Code quality checks
-│   │   ├── checks_workflow.py         # Workflow adherence checks
-│   │   ├── session_detection.py       # Session type detection
-│   │   ├── transcript_parser.py       # Transcript parsing (Claude Code + Copilot CLI)
-│   │   └── transcript_helpers.py      # Transcript utility functions
-│   ├── power_steering_state.py        # State management
-│   └── templates/
-│       └── power_steering_prompt.txt  # User-facing messages
-├── considerations.yaml                 # Configuration
-└── context/
-    └── USER_PREFERENCES.md            # User preferences
-```
-
-**Architecture Highlights**:
-
-- **Modular Design**: Split from monolithic 5,063-line file into 12 focused modules (largest: 1,217 lines)
-- **Backward Compatible**: All existing imports continue to work via `__init__.py` re-exports
-- **Copilot CLI Support**: Auto-detects and parses both Claude Code and GitHub Copilot CLI transcripts (real `events.jsonl` format)
-- **Import-Time Safe**: CLAUDECODE environment variable unset to prevent nested session errors in SDK calls
-- **Independently Testable**: 191 unit/integration tests (121 existing + 48 parser + 22 Copilot e2e)
-
-### Checker Methods
-
-| Method                       | Purpose                 | Evidence              |
-| ---------------------------- | ----------------------- | --------------------- |
-| `_check_todos_complete()`    | Find TODOs in code      | File scan results     |
-| `_check_ci_status()`         | Validate CI passing     | gh pr view output     |
-| `_check_pr_description()`    | Ensure PR complete      | PR body content       |
-| `_check_tests_passing()`     | Verify test success     | pytest output         |
-| `_check_workflow_complete()` | Validate workflow steps | Workflow step markers |
-
-**Generic checker**: For custom considerations, uses keyword extraction and transcript search.
-
-**Module Responsibilities**:
-
-- `considerations.py` — Data models + consideration loading/evaluation
-- `sdk_calls.py` — Claude SDK integration + parallel analysis + timeouts
-- `progress_tracking.py` — State persistence + redirect records + compaction
-- `result_formatting.py` — Text formatting + output generation
-- `main_checker.py` — Orchestration + public API
-
-See [power_steering_checker package README](README.md) for detailed module documentation.
+The stop hook in `crates/amplihack-hooks/src/stop/power_steering/`
+reads configuration and completion markers in `state.rs`. On repeated
+stop attempts, `analysis.rs` reads the transcript and `decision.rs`
+checks for unfinished tasks, incomplete answers and missing local test
+evidence. The hook returns a continuation prompt when it finds blockers.
 
 ### State Management
 
@@ -503,7 +456,7 @@ for the location and how to recover an invalid counter.
 ### Technical References
 
 - [Technical Reference: Merge Preferences](../../reference/power-steering-merge-preferences.md) - Developer documentation
-- [Architecture Deep Dive](../../concepts/power-steering-compaction.md) - System design
+- [Re-enable prompt](../../concepts/power-steering-compaction.md) - How startup handles the marker
 - [API Reference](../../reference/power-steering-checker-api.md) - Complete API docs
 
 ### Related Features
@@ -518,7 +471,7 @@ for the location and how to recover an invalid counter.
 
 **Q: Can I disable Power-Steering completely?**
 
-A: Not recommended, but you can disable individual considerations by setting `enabled: false` in considerations.yaml.
+Yes. Set `"enabled": false` in `.claude/tools/amplihack/.power_steering_config` or set `AMPLIHACK_SKIP_POWER_STEERING`.
 
 **Q: Does Power-Steering slow down sessions?**
 

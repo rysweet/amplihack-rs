@@ -22,7 +22,6 @@ structural questions.
 | `amplihack index-code` | ✅ shipped | Imports a blarify JSON export into the graph.      |
 | `amplihack index-scip` | ✅ shipped | Native SCIP path, the **preferred** modern source. |
 | Embedded blarify       | ❌ no      | Blarify itself is upstream and out of scope here.  |
-| Python blarify wrapper | ❌ removed | The previous Python CLI has been deleted.          |
 
 The CLI flag surface for the importer is defined by the `IndexCode`
 variant in `crates/amplihack-cli/src/cli_commands.rs` — `input` (positional

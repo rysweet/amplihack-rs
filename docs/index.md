@@ -234,11 +234,11 @@ Understand the philosophy and architecture behind amplihack.
 
 - [Project Overview](claude/context/PROJECT.md) - System architecture
 - [Development Patterns](claude/context/PATTERNS.md) - Proven implementation patterns
-- [Unified Staging Architecture](concepts/unified-staging-architecture.md) - How .claude/ staging works across all commands
+- [Unified Staging Architecture](concepts/unified-staging-architecture.md) - How the installer stages framework files
 - [Framework Injection Architecture](concepts/framework-injection-architecture.md) - How AMPLIHACK.md injection works
 - [Unified Distributed Cognitive Memory](concepts/unified-distributed-cognitive-memory.md) - How agents combine local facts with hive search results
 - [Goal-Seeking Agents](GOAL_SEEKING_AGENTS.md) - Overview of generated agents and the shared LearningAgent engine
-- [LearningAgent Module Architecture](concepts/learning-agent-module-architecture.md) - How the refactored LearningAgent is split into focused modules
+- [LearningAgent Module Architecture](concepts/learning-agent-module-architecture.md) - How the agent tracks learning and evaluation
 - [LearningAgent Refactor Tutorial](tutorials/learning-agent-refactor-tutorial.md) - Walk through learning, retrieval, and temporal answering in the split module design
 - [Maintain the Refactored LearningAgent](howto/maintain-learning-agent-modules.md) - Contributor workflow for changing ingestion, retrieval, temporal logic, and synthesis
 - [LearningAgent Module Reference](reference/learning-agent-module-reference.md) - Public API, configuration knobs, ownership map, and validation commands
@@ -783,7 +783,7 @@ Intelligent guidance system that prevents common mistakes:
 - [Configuration Guide](features/power-steering/configuration.md) - Complete configuration reference
 - [Customization Guide](features/power-steering/customization-guide.md) - Customize considerations
 - [Troubleshooting](features/power-steering/troubleshooting.md) - Fix common issues
-- Power steering records session state so repeated stops can be bounded.
+- Power steering counts stops per session. Repeated blocks have no limit.
 
 **Compaction Handling** ⭐ NEW
 

@@ -1,37 +1,19 @@
 # Agent Bundle Generator
 
-`amplihack new` runs the generator and writes an agent bundle to disk. See [Goal Agent Generator](./agent-generator.md) and [Generate an Agent from a Goal](../howto/generate-agent-from-goal.md).
-
 ## What "bundle" means here
 
-A *bundle* is the on-disk output of `GoalAgentPackager` plus the metadata
-required to publish, install, and update it as a unit:
-
-```
-my-agent/
-├── manifest.json          # name, version, generator inputs
-├── agent.md               # primary instructions
-├── skills/                # synthesized skills
-├── tools/                 # SDK tool wiring
-└── tests/                 # generator-emitted smoke tests
-```
-
-The `manifest.json` shape is defined by `cli_extensions::generate_bundle`
-today as a stub:
-
-```json
-{
-  "name": "generated-agent",
-  "version": "0.1.0",
-  "prompt": "<original goal text>",
-  "validated": false,
-  "tested": false
-}
-```
+`amplihack new` reads a goal, builds an execution plan, matches skills
+and packages an agent with `package_bundle` in the CLI's `new_agent`
+module. The generated directory includes `main.py`, `prompt.md`,
+`agent_config.json`, `README.md` and `requirements.txt`. The default
+output directory is `goal_agents/`.
 
 ## Packaging support
 
-`GoalAgentPackager` assembles the output directory. The separate helpers in `crates/amplihack-cli/src/cli_extensions.rs` provide placeholder manifest, package and distribution operations. There is no `amplihack agent-generator bundle` command.
+The [Goal Agent Generator](./agent-generator.md) library offers a separate
+`GoalAgentPackager::package` method. It creates the output directory if
+needed and writes only `bundle.json`, a serialized `GoalAgentBundle`.
+`amplihack new` does not call this packager.
 
 ## See also
 

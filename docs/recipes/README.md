@@ -528,13 +528,11 @@ amplihack recipe run default-workflow \
   --context '{"task_description": "Add auth"}'  # ❌ JSON format not supported
 ```
 
-Context validation now provides immediate, actionable error messages indicating which variables are missing or malformed.
-
 ### Agent Reference Errors
 
 **Problem**: Recipe validation fails with "Agent not found" for `amplihack:agent-name`.
 
-**Solution**: All recipes use correct `amplihack:` namespace for agents:
+Use the `amplihack:` namespace when referring to a bundled agent.
 
 ```yaml
 # Correct agent reference
@@ -546,59 +544,26 @@ steps:
 # Wrong agent reference
 steps:
   - id: design
-    agent: architect  # ❌ Missing namespace (older format)
+    agent: architect  # ❌ Missing namespace
     prompt: "Design solution..."
 ```
 
-All bundled recipes have been updated to use proper `amplihack:` namespace references.
-
 ### Dry-Run JSON Issues
 
-**Problem**: Dry-run mode with conditional steps or `parse_json=true` produces invalid output.
-
-**Solution**: Dry-run now outputs valid mock JSON for conditional steps:
-
-```bash
-# Dry-run with JSON parsing steps
-amplihack recipe run default-workflow --dry-run
-
-# Expected output for parse_json steps
-[Step 5/22] parse-test-results (type: bash, parse_json: true)
-  Would execute: pytest --json-report
-  Would parse as JSON: {"mock": "data", "status": "dry-run"}
-  → Output: test_results
-
-# Conditional steps show evaluation
-[Step 10/22] deploy (condition: tests_pass)
-  Would evaluate condition: tests_pass = {"mock": "data"}
-  Condition would evaluate to: true
-  Would run agent: amplihack:deployment
-```
-
-Dry-run mode now handles all step types including bash commands with JSON parsing and conditional execution.
+Use `amplihack recipe run default-workflow --dry-run` to preview steps
+without running their commands. For a step with `parse_json: true`, check
+the producing command's actual output before relying on it in a condition.
+A preview cannot verify the JSON that command will emit.
 
 ### YAML Syntax Errors
 
-**Problem**: Recipe validation fails with YAML parse errors.
-
-**Solution**: All recipe YAML files have been validated and parse successfully:
+Check the recipe before running it.
 
 ```bash
-# Validate before running
 amplihack recipe validate my-recipe.yaml
-
-# Expected successful validation output
-Validating my-recipe.yaml...
-  [OK] Valid YAML syntax
-  [OK] Required fields present (name, steps)
-  [OK] All step IDs unique
-  [OK] Agent references valid
-  [OK] Template variables resolve
-
-Recipe "my-recipe" is valid (5 steps)
 ```
 
-All bundled recipes pass YAML validation without errors.
+If validation fails, correct the reported errors and run the check again.
 
 ## Integration with Amplihack
 

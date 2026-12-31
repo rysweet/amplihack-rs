@@ -318,11 +318,6 @@ that goes depends on the host:
 - `tracing` records, as JSON, at the level `RUST_LOG` allows (errors only
   when it is not set).
 
-An earlier version of this page, ported from the Python hook, named
-`.claude/runtime/logs/pre_tool_use.log` and warnings such as
-`WARNING: Failed to check git branch (not in repo?)`. The Rust hook writes
-neither.
-
 To see what the check decides for a command, run the hook by hand with the
 directory the session is in as `cwd`:
 

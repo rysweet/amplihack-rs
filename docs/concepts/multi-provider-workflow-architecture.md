@@ -29,13 +29,13 @@ The pure `amplihack-workflows` domain layer owns provider-neutral concepts:
 The CLI owns adapters because adapters depend on host tools and credentials:
 
 ```text
-recipe YAML
-  -> amplihack workflow <helper> --format json
-  -> amplihack-cli provider adapter
-  -> amplihack-workflows domain model
-  -> structured JSON result
-  -> deterministic recipe validation
+Operator or script
+  -> amplihack workflow change-request publish
+  -> gh pr, az repos pr or manual instructions
+  -> JSON result for the caller
 ```
+
+The default workflow uses `workflow_publish_pr.sh` to publish directly.
 
 ## Provider boundary
 
@@ -86,9 +86,7 @@ Provider helpers use these stable state values:
 | `BlockedManualProvider` | The provider path is blocked by missing credentials, permissions, tooling, or unsupported API behavior. |
 | `Failed` | The operation failed and cannot be treated as terminal success. |
 
-`ManualRequired` and `BlockedManualProvider` are not success-shaped fallbacks.
-They are auditable terminal or intermediate states that downstream recipes must
-surface in final output.
+For manual or blocked results, follow `next_action`.
 
 ## Why this shape
 
@@ -99,7 +97,7 @@ adaptable:
 | --- | --- |
 | Pure domain layer | Provider concepts are tested without live GitHub or Azure DevOps calls. |
 | CLI-owned adapters | Host tools, auth, and filesystem access stay at the edge. |
-| Typed JSON helpers | Recipes consume stable contracts instead of parsing fragile command text. |
+| Typed JSON helpers | Callers can inspect the operation status without parsing provider command output. |
 | Simulation tests | Success, failure, manual, and blocked paths are reproducible without external services. |
 
 ## Related documentation

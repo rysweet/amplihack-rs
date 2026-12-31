@@ -261,11 +261,9 @@ include the unrecognized flag name.
 | `crates/amplihack-cli/src/commands/install/framework_source.rs` | Chooses the source for `--force-refresh`: `--local`, a same-version `AMPLIHACK_HOME`, or the release tag. |
 | `crates/amplihack-cli/src/commands/install/tag_fetch.rs` | Fetches the tree for `v<binary version>` and checks its version. |
 | `crates/amplihack-cli/src/commands/install/bundle_compat.rs` | Validates source and staged framework bundles, rejects active `orch_helper.py` dependencies, and supports staged installed-bundle activation. |
-| `crates/amplihack-cli/src/cli_commands.rs` | `Commands::Install` gains a hidden `--force-refresh` flag (`#[arg(long = "force-refresh", hide = true)]`). |
+| `crates/amplihack-cli/src/cli_commands.rs` | `Commands::Install` accepts a hidden `--force-refresh` flag (`#[arg(long = "force-refresh", hide = true)]`). |
 | `crates/amplihack-cli/src/commands/mod.rs` | Destructures and passes `force_refresh` through to `run_install`. |
-| `crates/amplihack-cli/src/update/post_install.rs` | Unchanged. The closure injection pattern continues to work — the closure now spawns a subprocess instead of calling `run_install`. |
-
-No new crate dependencies introduced.
+| `crates/amplihack-cli/src/update/post_install.rs` | `run_post_update_install` invokes the installer closure unless installation is skipped. |
 
 ## Testing
 
@@ -278,7 +276,7 @@ No new crate dependencies introduced.
 | `exact_handoff_contract_matches_v1_2_107` | `update/tests/build_install_command.rs` | Argv is exactly `["install", "--force-refresh"]` and `AMPLIHACK_NO_UPDATE_CHECK`, `AMPLIHACK_NONINTERACTIVE` and `AMPLIHACK_POST_UPDATE_INSTALL` are set to `1`, as in 1.2.107 |
 | First update from 1.2.107 | `tests/issue_1954_first_install_restager.rs` | A stub old binary hands off as 1.2.107 does; `.installed-by` shows the new binary built and switched the release, and a live run finishes |
 | `update_check_source_includes_framework_restage` | `tests/bugfix_install_tests.rs` | Source-level assertion that `run_update` uses `build_install_command` (not `run_install` in-process) |
-| Existing `run_post_update_install` tests | `update/post_install.rs` | Skip-install intentional bypass, closure invocation, error propagation — all still pass unchanged |
+| `run_post_update_install` tests | `update/post_install.rs` | Skip-install bypass, closure invocation and error propagation |
 | PATH conflict resolver tests | `path_conflicts.rs` | User-bin first, candidate classification, unknown conflict reporting, inaccessible path handling, and manual repair decisions |
 | Stale wrapper repair tests | `tests/install_stale_wrapper_repair.rs` | Python wrapper quarantine, uvx wrapper quarantine, safe symlink handling, and no mutation of unknown executables |
 | Update repair flow tests | `tests/update_repair_flow.rs` | Update invokes the new binary's install repair path and ends with Rust-first resolution |
