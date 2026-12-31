@@ -1001,15 +1001,21 @@ The rotator moves `~/.claude` only to a login that has room now. A login is a
 
 On each cycle the rotator compares the live account with the targets:
 
-1. **The live login has no room.** The live plan login has a limit event
-   this cycle, its session or all-models week measures 100%, or its read
-   failed and the rotator has evidence of no room. When the live login
-   cannot run, `watch` takes the first qualifying plan login it confirms
-   in target order. A working credit login or the named credit fallback
-   can still run with a full plan window. The target's session
-   must be below `--session-at` by at least `--margin`. It never moves to a
-   login at 99% of its session, for example. Beyond that, `--margin` does
-   not apply. The reason is `threshold`, or `plan-room` when the target's
+1. **The live login has no room.** A limit event this cycle, a session or
+   all-models week at 100%, a full week for a model named by `--models`,
+   or evidence of no room after a failed read can leave a live plan login
+   with no room. The target needs no `--margin` advantage in room over
+   that login. Its session must still be below `--session-at` by at least
+   `--margin`.
+
+   A one-shot `rotate` takes the best target. When a limit event, a full
+   session or all-models week, or evidence after a failed read shows the
+   live login cannot run, `watch` takes the first qualifying plan login
+   it confirms in target order. A full week for one model alone does not
+   end the walk early. A working credit login or the named credit fallback
+   can still run with a full plan window.
+
+   The reason is `threshold`, or `plan-room` when the target's
    week is at or above `--week-at`. When this cycle received a limit event for the
    outgoing login, the swap line shows `reason=limit-event` and ends with the
    kind of limit. Otherwise the usual swap reason applies. An unconfirmed move
@@ -1689,6 +1695,7 @@ have reset, starting with the earliest future all-models week end rounded
 to the nearest hour. Missing and elapsed ends come last in this group.
 Lower weekly use breaks ties, then name. The watch then reads candidates
 whose readings still show room in target order, including weekly renewal.
+With no swap due, the watch can stop at the first confirmed candidate.
 When a swap is due and the live login can still run, the watch compares
 all the plan logins it can read. When a limit event, a full session or
 all-models week, or evidence after a failed read shows the live login

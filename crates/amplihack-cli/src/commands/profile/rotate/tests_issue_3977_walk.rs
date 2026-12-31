@@ -356,3 +356,29 @@ fn reset_logins_are_read_lower_week_first() {
         assert_eq!(reads("alder"), 0, "read after the confirmed lower week");
     });
 }
+
+/// The first plan login falls short of the session margin. That stay
+/// makes the walk due, even though the eventual move is overflow-out.
+#[test]
+fn a_working_credit_login_with_a_full_week_keeps_the_due_walk() {
+    let f = fleet(&["aspen", "birch"], &[]);
+    private_run(&f, |t| {
+        let mut c = watch(&f);
+        c.settings = reporter_deployed();
+        f.mark_overflow("work");
+        set("work", rd(t, 20.0, 100.0));
+        set("aspen", rd(t, 93.0, 30.0));
+        set("birch", rd(t, 50.0, 30.0));
+        set("spare", rd(t, 10.0, 10.0));
+        let outcome = cycle(&mut c, t, Mode::Watch);
+        assert_eq!(
+            (reads("aspen"), reads("birch"), reads("spare")),
+            (1, 1, 1),
+            "{}",
+            f.log()
+        );
+        assert_eq!(outcome, CycleOutcome::Swapped, "{}", f.log());
+        assert!(f.live_is("spare"), "{}", f.log());
+        assert_eq!(swaps(), vec![Reason::OverflowOut]);
+    });
+}
