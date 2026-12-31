@@ -146,8 +146,15 @@ CI builds all 4 targets: `x86_64-linux`, `aarch64-linux`, `x86_64-darwin`, `aarc
 ## Continuous Integration
 
 The Rust toolchain is pinned in `rust-toolchain.toml` (`1.97.0`), so local
-`cargo` commands match CI exactly. The `Test` job runs `cargo nextest run
---workspace --locked` plus `cargo test --workspace --doc --locked` for doctests.
+`cargo` commands match CI exactly. The full `Test` job runs `cargo nextest run
+--workspace --locked --no-fail-fast` plus `cargo test --workspace --doc --locked`
+for doctests.
+
+For document changes alone, CI selects Rust tests with `doc` in the function,
+module or test binary name. Give any new test that reads a document a name
+such as `docs_example_matches_output`. Leave the step for a shell test that
+reads a document unconditional in `.github/workflows/ci.yml`.
+
 See the [CI Pipeline Reference](docs/reference/ci-pipeline.md) for the full
 contract: toolchain bump process, disk freeing, caching, required checks, and
 the `env!("CARGO_BIN_EXE_*")` convention for binary-invoking integration tests.

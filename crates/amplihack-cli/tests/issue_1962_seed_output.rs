@@ -146,7 +146,7 @@ fn a_server_error_body_never_reaches_the_cause() {
 /// No message or how-to may send anyone to `--fix`. The reference may still
 /// describe the flag under its "Do not run" warning.
 #[test]
-fn nothing_recommends_verify_fix() {
+fn docs_nothing_recommends_verify_fix() {
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
     let profile = manifest.join("src/commands/profile");
     let mut files = vec![manifest.join("../../docs/howto/claude-profile-rotation.md")];

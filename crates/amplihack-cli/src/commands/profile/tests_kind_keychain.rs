@@ -677,14 +677,14 @@ const REFERENCE: &str = include_str!("../../../../../docs/reference/profile-comm
 const HOWTO: &str = include_str!("../../../../../docs/howto/claude-profiles.md");
 
 #[test]
-fn the_reference_names_both_new_sources() {
+fn docs_the_reference_names_both_new_sources() {
     for source in [PRESENT, UNREADABLE] {
         assert!(REFERENCE.contains(&format!("`{source}`")), "{source}");
     }
 }
 
 #[test]
-fn the_reference_and_howto_quote_the_unreadable_refusal_and_its_hint() {
+fn docs_the_reference_and_howto_quote_the_unreadable_refusal_and_its_hint() {
     let err = ProfileError::KeychainUnreadable {
         name: "work".into(),
         cause: Cause::Exit(51),
@@ -695,7 +695,7 @@ fn the_reference_and_howto_quote_the_unreadable_refusal_and_its_hint() {
 }
 
 #[test]
-fn the_reference_lists_every_cause_text() {
+fn docs_the_reference_lists_every_cause_text() {
     for cause in [
         Cause::NoHome,
         Cause::NotStarted,
@@ -709,7 +709,7 @@ fn the_reference_lists_every_cause_text() {
 }
 
 #[test]
-fn the_reference_lists_the_new_login_column_values() {
+fn docs_the_reference_lists_the_new_login_column_values() {
     assert!(REFERENCE.contains("`keychain`"));
     assert!(REFERENCE.contains("`keychain unreadable`"));
     assert!(
@@ -719,7 +719,7 @@ fn the_reference_lists_the_new_login_column_values() {
 }
 
 #[test]
-fn the_reference_names_the_service_rule_and_never_claims_a_refusal_is_never_billing() {
+fn docs_the_reference_names_the_service_rule_and_never_claims_a_refusal_is_never_billing() {
     assert!(REFERENCE.contains("Claude Code-credentials-<h>"));
     assert!(REFERENCE.contains("security find-generic-password -s <service>"));
     for doc in [

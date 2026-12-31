@@ -3,7 +3,7 @@
 //! The spec is only worth having if the implementation is held to it. Every
 //! invariant named in a `docs/spec/*.cfg` INVARIANTS line must have a test
 //! function here (or in `bins/amplihack/tests/spec_conformance_process.rs` for
-//! the ones that need real processes), and `spec_invariants_all_have_tests`
+//! the ones that need real processes), and `docs_spec_invariants_all_have_tests`
 //! fails if that mapping ever drifts.
 //!
 //! Traceability
@@ -215,7 +215,7 @@ fn conformance_sources() -> Vec<PathBuf> {
 /// Every invariant the spec checks must be enforced somewhere in the test
 /// suite. Adding an invariant to a `.cfg` without a matching test fails here.
 #[test]
-fn spec_invariants_all_have_tests() {
+fn docs_spec_invariants_all_have_tests() {
     // TypeOK is discharged by Rust's type system, not by a runtime test.
     const DISCHARGED_BY_TYPES: &[&str] = &["TypeOK"];
 
@@ -245,7 +245,7 @@ fn spec_invariants_all_have_tests() {
 /// The spec gate script must exist and cover every config, so that adding a
 /// config without wiring it into the gate is caught.
 #[test]
-fn spec_gate_covers_every_config() {
+fn docs_spec_gate_covers_every_config() {
     let root = repo_root();
     let script = std::fs::read_to_string(root.join("scripts/check-spec.sh"))
         .expect("scripts/check-spec.sh exists");
@@ -284,7 +284,7 @@ fn cfg_constant(cfg: &str, name: &str) -> Option<String> {
 
 /// The bounds the README advertises must be the bounds the shipped config checks.
 #[test]
-fn spec_readme_states_the_bounds_actually_checked() {
+fn docs_spec_readme_states_the_bounds_actually_checked() {
     let readme = std::fs::read_to_string(repo_root().join("docs/spec/README.md"))
         .expect("docs/spec/README.md exists");
     let max_nodes = cfg_constant("B_proposed.cfg", "MaxNodes").expect("MaxNodes in B_proposed.cfg");

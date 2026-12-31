@@ -90,7 +90,17 @@ jobs:
       SCCACHE_CACHE_SIZE: "1G"
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 2
+      - name: Select work by changed files
+        id: changed
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MERGE_GROUP_BASE: ${{ github.event.merge_group.base_sha }}
+        run: bash .github/scripts/changed-files.sh | tee -a "$GITHUB_OUTPUT"
       - name: Verify cxx-build pin
+        if: steps.changed.outputs.rust != 'false'
         run: |
           version=$(grep -A1 'name = "cxx-build"' Cargo.lock | grep version | head -1 | sed 's/.*"\(.*\)".*/\1/')
           if [ "$version" != "1.0.138" ]; then
@@ -99,10 +109,12 @@ jobs:
             exit 1
           fi
       - uses: dtolnay/rust-toolchain@35a842e360814583e976785eeda0bd0655cb8e83 # 1.97.0
+        if: steps.changed.outputs.rust != 'false' || steps.changed.outputs.shell != 'false'
         with:
           components: clippy, rustfmt
-      # Set the verified wrapper before the first build, including recipe checks.
+      # Set the verified wrapper before the first build.
       - name: Set up sccache binary
+        if: steps.changed.outputs.rust != 'false'
         uses: ./.github/actions/sccache-bin
         with:
           simulate-missing: ${{ inputs.simulate_sccache_missing == true }}
@@ -110,86 +122,111 @@ jobs:
       # target); see .github/actions/sccache-restore. Only main saves, so pull
       # requests start from main's entry and add none of their own.
       - name: Restore sccache disk cache
-        if: env.RUSTC_WRAPPER != ''
+        if: steps.changed.outputs.rust != 'false' && env.RUSTC_WRAPPER != ''
         uses: ./.github/actions/sccache-restore
         with:
           key-prefix: sccache-v1-${{ runner.os }}-${{ github.job }}-host-
       - uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
+        if: steps.changed.outputs.rust != 'false'
         with:
           cache-targets: false
           cache-on-failure: true
           save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Test changed file selection
+        if: steps.changed.outputs.shell != 'false'
+        run: bash .github/scripts/test-changed-files.sh
       - name: Recipes — no bare python invocations (issue #248)
+        if: steps.changed.outputs.shell != 'false'
         run: scripts/check-recipes-no-python.sh
       - name: Repository — no tracked Python assets
         run: scripts/check-no-python-assets.sh
       - name: Skills — no missing legacy Python helpers
+        if: steps.changed.outputs.shell != 'false'
         run: scripts/check-skills-no-missing-helpers.sh
       - name: Toolchain refs — cross-target steps pinned to channel (issue #935)
+        if: steps.changed.outputs.rust != 'false' || steps.changed.outputs.shell != 'false'
         run: scripts/check-toolchain-refs.sh
       # Cases that need the real binary may print SKIP only when this job fell
       # back (RUSTC_WRAPPER is empty, e.g. under simulate_sccache_missing).
       - name: sccache binary — script behaviour (issue #2105)
+        if: steps.changed.outputs.shell != 'false'
         shell: bash
         env:
           SCCACHE_TEST_BINARY: ${{ env.RUSTC_WRAPPER }}
           SCCACHE_TEST_REQUIRE_BINARY: ${{ env.RUSTC_WRAPPER != '' && '1' || '' }}
         run: bash .github/scripts/test-sccache-bin.sh
       - name: Branch-protection guard — strict-mode script logic (issue #1095)
+        if: steps.changed.outputs.shell != 'false'
         shell: bash
         run: bash tests/issue_1095_branch_protection_guard_test.sh
       - name: Migrate skill — ~/.simard not bundled by default (issue #1166)
+        if: steps.changed.outputs.shell != 'false'
         shell: bash
         run: bash tests/issue_1166_migrate_simard_not_bundled.sh
       - name: Recipes — no stale Python tool references (bug #666)
         shell: bash
         run: bash amplifier-bundle/recipes/tests/test-bug-666-stale-python-refs.sh
       - name: Recipes — worktrees are never created inside worktrees (issue #1134)
+        if: steps.changed.outputs.shell != 'false'
         shell: bash
         run: bash tests/issue_1134_nested_worktree_test.sh
       - name: Terminal state — agentic adjudication, no rubber stamp (issue #1268)
+        if: steps.changed.outputs.shell != 'false'
         shell: bash
         run: bash tests/issue_1268_terminal_state_adjudication.sh
       - name: Final status — resolves agent-opened branch PR (issue #1596)
+        if: steps.changed.outputs.shell != 'false'
         shell: bash
         run: bash tests/issue_1596_final_status_branch_pr_lookup.sh
       - name: Auto-drive build — resolves agent-opened PR on the run's branch (issue #1676)
+        if: steps.changed.outputs.shell != 'false'
         shell: bash
         run: bash tests/issue_1676_build_resolves_agent_pr.sh
       - name: Auto-drive build — a fresh run's state is keyed by its PR (issue #1680)
+        if: steps.changed.outputs.shell != 'false'
         shell: bash
         run: bash tests/issue_1680_fresh_run_state_key.sh
       - name: Leaked-rotator detector — finds a left-behind rotate watch daemon (issue #1690)
+        if: steps.changed.outputs.shell != 'false'
         shell: bash
         run: bash tests/issue_1690_leaked_rotator_check.sh
       - name: Migrate skill — refuses the host it is running on (issue #1167)
+        if: steps.changed.outputs.shell != 'false'
         shell: bash
         run: bash tests/issue_1167_migrate_same_host_guard.sh
       - name: Migrate skill — a default-guess agent binary is not an instruction (issue #1481)
+        if: steps.changed.outputs.shell != 'false'
         shell: bash
         run: bash tests/issue_1481_migrate_detect_cli_default_tag.sh
       - name: Migrate skill — detect_cli agrees with the Rust resolver (issue #1525)
+        if: steps.changed.outputs.rust != 'false' || steps.changed.outputs.shell != 'false'
         shell: bash
         run: bash tests/issue_1525_migrate_detect_cli_parity.sh
       - name: Shipped docs — a detached recipe run carries the agent-binary hand-off, double-quoted (issue #1525)
         shell: bash
         run: bash tests/issue_1525_detached_launch_docs_carry_hand_off.sh
       - name: Shipped shell — bash 3.2 portable, no bash-4-only constructs (issue #1423)
+        if: steps.changed.outputs.shell != 'false'
         shell: bash
         run: bash tests/issue_1423_bash4_constructs.sh
       - name: Status line token count reads only new transcript lines (issue #1921)
+        if: steps.changed.outputs.shell != 'false'
         shell: bash
         run: bash tests/issue_1921_statusline_incremental_tokens.sh
       - name: Workflows — PR runs must not cancel each other (issue #1372)
+        if: steps.changed.outputs.shell != 'false'
         shell: bash
         run: bash tests/issue_1372_pr_workflows_scope_concurrency.sh
       - name: CI scripts — no early-exit pipeline stage (issue #1434)
+        if: steps.changed.outputs.shell != 'false'
         shell: bash
         run: bash tests/issue_1434_no_early_exit_pipelines.sh
       - name: Tools — line matches read their whole input under pipefail (issue #3806)
+        if: steps.changed.outputs.shell != 'false'
         shell: bash
         run: bash tests/issue_3806_full_read_matches.sh
       - name: Tools — worktree listings are read whole under pipefail (issue #3839)
+        if: steps.changed.outputs.shell != 'false'
         shell: bash
         run: bash tests/issue_3839_worktree_list_full_read.sh
       - name: Recipe runner pin — ancestry check and its workflow (issue #1593)
@@ -199,92 +236,118 @@ jobs:
         shell: bash
         run: bash tests/install_pinned_runner_downgrade_guard_test.sh
       - name: Recipe runner installers — install-runtime copy of the ancestry library (issue #1593)
+        if: steps.changed.outputs.shell != 'false'
         shell: bash
         run: bash tests/runner_ancestry_lib_parity_test.sh
       - name: Worktree — refuse a repo with no origin remote (issue #1323)
+        if: steps.changed.outputs.shell != 'false'
         shell: bash
         run: bash tests/issue_1323_multirepo_origin_precondition.sh
       - name: Install docs — every documented path installs a real binary (issue #1412)
         shell: bash
         run: bash tests/issue_1412_install_docs_name_a_real_package.sh
       - name: Auto-drive — the refusal helpers read only exit 79 and the runner's marker (issue #1437)
+        if: steps.changed.outputs.shell != 'false'
         shell: bash
         run: bash tests/issue_1437_autodrive_refusal.sh
       - name: Auto-drive — an agent/API failure is not a policy refusal (issue #1437)
+        if: steps.changed.outputs.shell != 'false'
         shell: bash
         run: bash tests/issue_1437_autodrive_loop.sh
       - name: Auto-drive, the goal loop ends on a repeated failure before any agent starts (issue #3286)
+        if: steps.changed.outputs.shell != 'false'
         shell: bash
         run: bash tests/issue_3286_goal_loop_pre_agent_failures.sh
       - name: Test stubs — only a blob mode reads stdin (issue #2582)
+        if: steps.changed.outputs.shell != 'false'
         shell: bash
         run: bash tests/issue_2582_stub_stdin_contract.sh
       - name: Goal loop follows its recorded worktree after a branch change (issue 3590)
+        if: steps.changed.outputs.shell != 'false'
         shell: bash
         env:
           TMPDIR: ${{ runner.temp }}
         run: bash tests/issue_3590_follow_worktree.sh
       - name: Recipes — every committing recipe prepares its identity (issue #1394)
+        if: steps.changed.outputs.shell != 'false'
         shell: bash
         run: bash tests/recipe_commit_identity_static_test.sh
       - name: Git identity helper, resolution order and repo-local stop (issue #3267)
+        if: steps.changed.outputs.shell != 'false'
         shell: bash
         run: bash tests/git_identity_test.sh
       - name: Invisible-char scan — stays dependency-free (issue #1397)
+        if: steps.changed.outputs.rust != 'false' || steps.changed.outputs.shell != 'false'
         shell: bash
         run: bash tests/issue_1397_invisible_scan_stays_dependency_free.sh
       - name: External LiteLLM deployment fixture (issue #1413)
         shell: bash
         run: bash tests/issue_1413_external_litellm_gateway.sh
       - name: Pre-commit build cache — off /tmp, reclaimed, legible when full (issue #1440)
+        if: steps.changed.outputs.shell != 'false'
         shell: bash
         run: bash tests/issue_1440_precommit_cache_location.sh
       - name: Pre-commit symlinked cache reclaim and tagging (issue #1771)
+        if: steps.changed.outputs.shell != 'false'
         shell: bash
         run: bash tests/issue_1771_precommit_symlinked_caches.sh
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        if: steps.changed.outputs.shell != 'false'
         with:
           node-version: "24.19.0"
       - name: Record Node.js test toolchain
+        if: steps.changed.outputs.shell != 'false'
         run: |
           node --version
           npm --version
       - name: Skill docs — BLOCKED-path steps exist (issue #1255)
+        if: steps.changed.outputs.shell != 'false'
         shell: bash
         run: bash tests/issue_1255_blocked_path_steps_exist.sh
       - name: Publish — a push must land the tested commit (issue #1269)
+        if: steps.changed.outputs.shell != 'false'
         shell: bash
         run: bash tests/issue_1269_verify_pushed_ref.sh
       - name: Worktree path — every execution site is fail-loud (issue #413)
+        if: steps.changed.outputs.shell != 'false'
         shell: bash
         run: bash tests/issue_413_fail_loud_worktree.sh
       - name: Phase bricks — fail-loud worktree path (issue #414)
+        if: steps.changed.outputs.shell != 'false'
         shell: bash
         run: bash tests/issue_414_fail_loud_phase_bricks.sh
       - name: Runtime artifacts — helper resolution never fails silently (issue #817)
+        if: steps.changed.outputs.shell != 'false'
         shell: bash
         run: bash tests/issue_817_runtime_artifact_resolution.sh
       - name: Identity — the acting account is verified before any work (issue #1290)
+        if: steps.changed.outputs.shell != 'false'
         shell: bash
         run: bash tests/issue_1290_identity_preflight.sh
       - name: Docs — launch-target frozen contract matches the code (issue #1274)
         shell: bash
         run: bash tests/issue_1274_launch_target_contract_matches_code.sh
       - name: Duplicate PRs — an issue already claimed is not started again (issue #1361)
+        if: steps.changed.outputs.shell != 'false'
         shell: bash
         run: bash tests/issue_1361_duplicate_pr_claim_check.sh
       - name: Tests — one environment lock per crate, in test_support (issue #1380)
+        if: steps.changed.outputs.rust != 'false' || steps.changed.outputs.shell != 'false'
         shell: bash
         run: bash tests/issue_1380_single_env_lock.sh
       - name: Claim check — working on an issue's own PR is not racing it (issue #1448)
+        if: steps.changed.outputs.shell != 'false'
         shell: bash
         run: bash tests/issue_1448_review_is_not_a_duplicate.sh
       - name: Branch names — from the branch or the issue, never task prose (issue #1426)
+        if: steps.changed.outputs.shell != 'false'
         shell: bash
         run: bash tests/issue_1426_branch_name_not_prose.sh
       - name: Git subprocesses — no unsanitised Command::new("git") (issue #1278)
+        if: steps.changed.outputs.rust != 'false' || steps.changed.outputs.shell != 'false'
         run: scripts/check-git-command-sanitised.sh
       - name: Git env isolation — hooks scrub GIT_DIR and friends (issue #1278)
+        if: steps.changed.outputs.rust != 'false' || steps.changed.outputs.shell != 'false'
         shell: bash
         run: |
           # Twice, deliberately. A clean run is what CI naturally provides, and
@@ -302,6 +365,7 @@ jobs:
           GIT_PREFIX="" \
             bash tests/issue_1278_git_env_isolation.sh
       - name: Recipes — PR always opens after successful push (issue #495)
+        if: steps.changed.outputs.shell != 'false'
         shell: bash
         run: bash amplifier-bundle/recipes/tests/test-pr-always-opens.sh
       # Holds the #1968 publish coverage (merge-base diff, derived titles,
@@ -309,153 +373,184 @@ jobs:
       # and the earlier #929 cases. About 70 seconds; HOME is a fresh
       # directory so nothing reads or writes the runner's configuration.
       - name: Recipes — default workflow reliability contracts (issues #929, #1968)
+        if: steps.changed.outputs.shell != 'false'
         shell: bash
         run: HOME="$(mktemp -d)" bash amplifier-bundle/recipes/tests/test-default-workflow-reliability.sh
       - name: Recipes — checkpoint formatting stays within task edits
+        if: steps.changed.outputs.shell != 'false'
         shell: bash
         run: bash amplifier-bundle/recipes/tests/test-checkpoint-scoped-format.sh
       - name: Recipes — fixture writers keep their repositories out of /tmp (issue #1937)
+        if: steps.changed.outputs.shell != 'false'
         shell: bash
         run: bash amplifier-bundle/recipes/tests/test-issue-1937-no-stray-git.sh
       - name: "Recipes — drain Git output under pipefail (issue #3829)"
+        if: steps.changed.outputs.shell != 'false'
         shell: bash
         run: bash amplifier-bundle/recipes/tests/test-issue-3829-drain-git-output.sh
       - name: Recipes — existing open PR makes step-16 idempotent (issue #1060)
+        if: steps.changed.outputs.shell != 'false'
         shell: bash
         run: bash amplifier-bundle/recipes/tests/test-issue-1060-existing-pr-is-idempotent.sh
       - name: Recipes — best-effort PR labels from WORKFLOW_PR_LABELS
+        if: steps.changed.outputs.shell != 'false'
         shell: bash
         run: bash amplifier-bundle/recipes/tests/test-pr-labels-best-effort.sh
       - name: Recipes — PR field arrays reload, not accumulate (issue #1423)
+        if: steps.changed.outputs.shell != 'false'
         shell: bash
         run: bash amplifier-bundle/recipes/tests/test-pr-field-arrays-reload.sh
       - name: Recipes — static guard validation scope (issue #495)
+        if: steps.changed.outputs.shell != 'false'
         shell: bash
         run: bash amplifier-bundle/recipes/tests/test-static-guard-validation-scope.sh
       - name: Recipes — graceful degradation for missing runtime-artifact helper (issue #829)
+        if: steps.changed.outputs.shell != 'false'
         shell: bash
         run: bash amplifier-bundle/recipes/tests/test-bug-829-graceful-degradation.sh
       - name: Recipes — git-identity helper fallback resolution (issue #955)
+        if: steps.changed.outputs.shell != 'false'
         shell: bash
         run: bash amplifier-bundle/recipes/tests/test-issue-955-git-identity-fallback.sh
-      - name: Recipes — doc-review failure is non-fatal-but-reported (issue #834)
-        shell: bash
-        run: bash amplifier-bundle/recipes/tests/test-bug-834-doc-review-non-fatal.sh
       - name: Recipes — leak-proof, self-healing worktree setup (issue #840)
+        if: steps.changed.outputs.shell != 'false'
         shell: bash
         run: bash amplifier-bundle/recipes/tests/test-issue-840-worktree-leak-proof.sh
       - name: Recipes — cleanup never deletes other runs' or uncommitted worktrees (issues #1494, #1560)
+        if: steps.changed.outputs.shell != 'false'
         shell: bash
         run: bash amplifier-bundle/recipes/tests/test-issue-1494-1560-worktree-safety.sh
       - name: Recipes — worktree sweep archives locally, never pushes, locks per repository (issue #2061)
+        if: steps.changed.outputs.shell != 'false'
         shell: bash
         env:
           TMPDIR: ${{ runner.temp }}
         run: bash amplifier-bundle/recipes/tests/test-issue-2061-sweep-no-push.sh
       - name: "Recipes: fetch only the selected base and working refs (issue #3598)"
+        if: steps.changed.outputs.shell != 'false'
         shell: bash
         env:
           TMPDIR: ${{ runner.temp }}
         run: bash amplifier-bundle/recipes/tests/test-issue-3598-fetch-needed-refs.sh
       - name: Recipes — worktree setup never pushes or runs pre-push hooks (issue #1930)
+        if: steps.changed.outputs.shell != 'false'
         shell: bash
         env:
           TMPDIR: ${{ runner.temp }}
         run: bash amplifier-bundle/recipes/tests/test-issue-1930-setup-does-not-push.sh
       - name: Recipes — a new branch is published at its first real push (issue #1930)
+        if: steps.changed.outputs.shell != 'false'
         shell: bash
         env:
           TMPDIR: ${{ runner.temp }}
         run: bash amplifier-bundle/recipes/tests/test-issue-1930-first-push-publishes.sh
       - name: Recipes — re-run never destroys an existing worktree's work (issue #1565)
+        if: steps.changed.outputs.shell != 'false'
         shell: bash
         env:
           TMPDIR: ${{ runner.temp }}
         run: bash amplifier-bundle/recipes/tests/test-issue-1565-rerun-preserves-dirty-worktree.sh
       - name: Recipes — consensus step3 re-run preserves a branch's work (issue #1626)
+        if: steps.changed.outputs.shell != 'false'
         shell: bash
         env:
           TMPDIR: ${{ runner.temp }}
         run: bash amplifier-bundle/recipes/tests/test-issue-1626-consensus-rerun-preserves-work.sh
       - name: Recipes — a rejected git hook is repaired, never bypassed (issue #1671)
+        if: steps.changed.outputs.shell != 'false'
         shell: bash
         env:
           TMPDIR: ${{ runner.temp }}
         run: bash amplifier-bundle/recipes/tests/test-issue-1671-hook-rejection-repair.sh
       - name: "Recipes: a round pushes its own fix before review (issue #2923)"
+        if: steps.changed.outputs.shell != 'false'
         shell: bash
         env:
           TMPDIR: ${{ runner.temp }}
         run: bash amplifier-bundle/recipes/tests/test-issue-2923-round-push-before-review.sh
       - name: "Recipes: publishing steps merge a moved remote instead of rebasing (issue #2994)"
+        if: steps.changed.outputs.shell != 'false'
         shell: bash
         env:
           TMPDIR: ${{ runner.temp }}
         run: bash amplifier-bundle/recipes/tests/test-issue-2994-publish-merges-moved-remote.sh
       - name: Recipes — evidence gate resolves via full ladder + no-discard (issue #962)
+        if: steps.changed.outputs.shell != 'false'
         shell: bash
         run: bash amplifier-bundle/recipes/tests/test-issue-962-implementation-evidence-fallback.sh
       - name: Recipes — step-17a testing-evidence gate three-outcome contract (issue #962)
+        if: steps.changed.outputs.shell != 'false'
         shell: bash
         run: bash amplifier-bundle/recipes/tests/test-issue-962-step17a-testing-evidence-gate.sh
       - name: Recipes — canonical helper resolution ladders (issue #962)
+        if: steps.changed.outputs.shell != 'false'
         shell: bash
         run: bash amplifier-bundle/recipes/tests/test-issue-962-runtime-artifact-ladders.sh
       - name: Recipes — auto-drive QA evidence record is valid JSON (issue #1531)
+        if: steps.changed.outputs.shell != 'false'
         shell: bash
         run: bash amplifier-bundle/recipes/tests/test-issue-1531-qa-evidence-json.sh
       - name: Recipes — auto-drive QA clears inherited GIT_* and run identity (issue #2033)
+        if: steps.changed.outputs.shell != 'false'
         shell: bash
         run: bash amplifier-bundle/recipes/tests/test-issue-2033-qa-git-env.sh
-      - name: Recipes — #2329 agentic finalization and authorization
-        shell: bash
-        run: bash amplifier-bundle/recipes/tests/test-issue-2329-agentic-finalization.sh
       - name: Auto-drive finalize — squash message is the PR description, not the commits (issue #2056)
+        if: steps.changed.outputs.shell != 'false'
         shell: bash
         run: bash amplifier-bundle/recipes/tests/test-issue-2056-squash-message.sh
       - name: Auto-drive merge step checks the squash text against private terms (issue #3678)
+        if: steps.changed.outputs.shell != 'false'
         shell: bash
         env:
           TMPDIR: ${{ runner.temp }}
         run: bash amplifier-bundle/recipes/tests/test-issue-3678-public-text-deny.sh
       - name: Recipes — #2186 every expected check exists and passed at the head
+        if: steps.changed.outputs.shell != 'false'
         shell: bash
         run: bash amplifier-bundle/recipes/tests/test-issue-2186-expected-checks.sh
       - name: Recipes — auto-drive QA command selection, nested Cargo and mixed roots (issue #1516)
+        if: steps.changed.outputs.shell != 'false'
         shell: bash
         run: bash amplifier-bundle/recipes/tests/test-issue-1516-qa-command-selection.sh
       - name: Recipes — auto-drive QA command source and path scoping (issue #1763)
+        if: steps.changed.outputs.shell != 'false'
         shell: bash
         run: bash amplifier-bundle/recipes/tests/test-issue-1763-qa-scope.sh
       - name: Recipes — criterion 6 when no review is required (issue #2219)
+        if: steps.changed.outputs.shell != 'false'
         shell: bash
         run: bash amplifier-bundle/recipes/tests/test-issue-2219-approval-no-review-required.sh
       - name: Recipes, documentation-only measurement is recorded for the criterion-1 judgement (issues #2219, #2569)
+        if: steps.changed.outputs.shell != 'false'
         shell: bash
         run: bash amplifier-bundle/recipes/tests/test-issue-2219-docs-only-scenarios.sh
-      - name: Recipes — fatal allowlist preserved; bookkeeping gates degraded (issue #962)
-        shell: bash
-        run: bash amplifier-bundle/recipes/tests/test-issue-962-fatal-allowlist-preserved.sh
       - name: Recipes — SKILL mirror parity + gate-policy docs (issue #962)
+        if: steps.changed.outputs.shell != 'false'
         shell: bash
         run: bash amplifier-bundle/recipes/tests/test-issue-962-skill-mirror-parity.sh
       - name: Recipes — ADO work items assigned + typed + fail-loud (issue #983)
+        if: steps.changed.outputs.shell != 'false'
         shell: bash
         run: bash amplifier-bundle/recipes/tests/test-issue-983-azdo-work-item-assignment.sh
       - name: Recipes — no prose-only skips (issue #1334)
+        if: steps.changed.outputs.shell != 'false'
         shell: bash
         run: bash scripts/check-prose-only-skips.sh
       - name: Gadugi — merge-validations scenario matches shipped contract (issue #1110)
+        if: steps.changed.outputs.shell != 'false'
         shell: bash
         run: bash tests/gadugi/test-merge-validations-scenario-contract.sh
 
       - name: Recipes — foreign-worktree branch deconfliction (concurrency)
+        if: steps.changed.outputs.shell != 'false'
         shell: bash
         run: bash amplifier-bundle/recipes/tests/test-foreign-worktree-deconflict.sh
       - name: Recipes — relative repo_path idempotent worktree setup (issue #1121)
+        if: steps.changed.outputs.shell != 'false'
         shell: bash
         run: bash amplifier-bundle/recipes/tests/test-issue-1121-relative-repo-path.sh
       - name: Recipes — shellcheck worktree sweep helper (issue #840)
+        if: steps.changed.outputs.shell != 'false'
         shell: bash
         run: |
           if command -v shellcheck >/dev/null 2>&1; then
@@ -467,6 +562,7 @@ jobs:
               amplifier-bundle/recipes/tests/test-issue-2061-sweep-no-push.sh
           fi
       - name: Recipes — shellcheck worktree deconflict helper (concurrency)
+        if: steps.changed.outputs.shell != 'false'
         shell: bash
         run: |
           if command -v shellcheck >/dev/null 2>&1; then
@@ -476,6 +572,7 @@ jobs:
             shellcheck -S warning amplifier-bundle/tools/workflow_worktree_deconflict.sh
           fi
       - name: Recipes — shellcheck GitHub repo identity parser (issue #1642)
+        if: steps.changed.outputs.shell != 'false'
         shell: bash
         run: |
           if command -v shellcheck >/dev/null 2>&1; then
@@ -485,6 +582,7 @@ jobs:
             shellcheck -S warning amplifier-bundle/tools/workflow_github_repo.sh
           fi
       - name: Plugin — shellcheck claude-plugin/bin
+        if: steps.changed.outputs.shell != 'false'
         shell: bash
         run: |
           if ! command -v shellcheck >/dev/null 2>&1; then
@@ -492,6 +590,7 @@ jobs:
           fi
           shellcheck -s sh -S style claude-plugin/bin/*
       - name: Proof gate — spawn-accounting decisions (issue #1329)
+        if: steps.changed.outputs.rust != 'false'
         run: |
           set -euo pipefail
           # Kani proves each decision function for EVERY input, where the spec gate
@@ -524,12 +623,15 @@ jobs:
           TLA2TOOLS_JAR=/tmp/tla2tools.jar ./scripts/check-spec.sh
 
       - run: cargo fmt --check
+        if: steps.changed.outputs.rust != 'false'
       - name: Disk + sccache stats (before)
+        if: steps.changed.outputs.rust != 'false'
         run: df -h / && if [ -n "${RUSTC_WRAPPER:-}" ]; then "$RUSTC_WRAPPER" --show-stats; fi
       # --locked: fail fast on Cargo.lock drift here in the first job (rather than
       # only downstream in test/build), closing a dependency-substitution gap so
       # clippy can never silently resolve unpinned deps (#744 supply-chain).
       - run: cargo clippy --locked --all-targets -- -D warnings
+        if: steps.changed.outputs.rust != 'false'
       - name: Disk + sccache stats (after)
         if: always()
         run: df -h / && if [ -n "${RUSTC_WRAPPER:-}" ]; then "$RUSTC_WRAPPER" --show-stats; fi
@@ -566,6 +668,15 @@ jobs:
       SCCACHE_CACHE_SIZE: "1G"
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 2
+      - name: Select work by changed files
+        id: changed
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MERGE_GROUP_BASE: ${{ github.event.merge_group.base_sha }}
+        run: bash .github/scripts/changed-files.sh | tee -a "$GITHUB_OUTPUT"
       - name: Free disk space
         # Deterministic reclaim of tens of GB, replacing the fragile hand-rolled
         # `rm -rf`. tool-cache:false keeps the Rust toolchain cache we rely on.
@@ -618,6 +729,11 @@ jobs:
       # nextest: better parallelism and lower peak disk than `cargo test`.
       # Report every failing target; an early failure must not hide other contracts.
       - run: cargo nextest run --workspace --locked --no-fail-fast
+        if: steps.changed.outputs.test != 'false'
+        env:
+          AMPLIHACK_TEST_REQUIRE_STRACE: "1"
+      - run: cargo nextest run --workspace --locked --no-fail-fast -E 'test(doc) + binary(/doc/)'
+        if: steps.changed.outputs.test == 'false'
         env:
           AMPLIHACK_TEST_REQUIRE_STRACE: "1"
       # Issue #1278: CI is the only place this suite runs WITHOUT git's hook
@@ -626,6 +742,7 @@ jobs:
       # friends pointed at a decoy repository, the way a real hook exports them,
       # so a regression fails here instead of only on a developer's push.
       - name: Tests under a hook's git environment (issue #1278)
+        if: steps.changed.outputs.test != 'false'
         shell: bash
         run: |
           decoy="$(mktemp -d)/decoy"
@@ -645,6 +762,7 @@ jobs:
             || { echo "ERROR: tests wrote into the ambient GIT_DIR"; exit 1; }
       # nextest does not execute doctests; keep them so coverage is not lost.
       - run: cargo test --workspace --doc --locked
+        if: steps.changed.outputs.test != 'false'
       # Issue #1690: no test may leave a detached `profile rotate watch
       # --spawned` daemon running. Reports only; never signals anything.
       - name: No leaked rotator daemons (issue #1690)
@@ -685,9 +803,20 @@ jobs:
       SCCACHE_CACHE_SIZE: "1G"
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 2
+      - name: Select work by changed files
+        id: changed
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MERGE_GROUP_BASE: ${{ github.event.merge_group.base_sha }}
+        run: bash .github/scripts/changed-files.sh | tee -a "$GITHUB_OUTPUT"
       - uses: dtolnay/rust-toolchain@35a842e360814583e976785eeda0bd0655cb8e83 # 1.97.0
+        if: steps.changed.outputs.install != 'false'
       # sccache binary: cache, else one download, else no wrapper (#2105; see header).
       - name: Set up sccache binary
+        if: steps.changed.outputs.install != 'false'
         uses: ./.github/actions/sccache-bin
         with:
           simulate-missing: ${{ inputs.simulate_sccache_missing == true }}
@@ -695,11 +824,12 @@ jobs:
       # target); see .github/actions/sccache-restore. Only main saves, so pull
       # requests start from main's entry and add none of their own.
       - name: Restore sccache disk cache
-        if: env.RUSTC_WRAPPER != ''
+        if: steps.changed.outputs.install != 'false' && env.RUSTC_WRAPPER != ''
         uses: ./.github/actions/sccache-restore
         with:
           key-prefix: sccache-v1-${{ runner.os }}-${{ github.job }}-host-
       - uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
+        if: steps.changed.outputs.install != 'false'
         with:
           # Reuse the dependency-source cache namespace the native x86_64-linux
           # build in cross-compile populates. With cache-targets disabled only
@@ -710,6 +840,7 @@ jobs:
           cache-on-failure: true
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Install from local checkout
+        if: steps.changed.outputs.install != 'false'
         run: cargo install --path bins/amplihack --locked
       - name: sccache stats
         if: always()
@@ -720,20 +851,31 @@ jobs:
         with:
           key-prefix: sccache-v1-${{ runner.os }}-${{ github.job }}-host-
       - name: Verify binary
+        if: steps.changed.outputs.install != 'false'
         run: |
           amplihack --version
           amplihack --help
           amplihack recipe list || true
+      - name: Recipes — doc-review failure is non-fatal-but-reported (issue #834)
+        if: steps.changed.outputs.install != 'false'
+        shell: bash
+        run: AMPLIHACK_BIN="$(command -v amplihack)" bash amplifier-bundle/recipes/tests/test-bug-834-doc-review-non-fatal.sh
+      - name: Recipes — fatal allowlist preserved; bookkeeping gates degraded (issue #962)
+        if: steps.changed.outputs.install != 'false'
+        shell: bash
+        run: AMPLIHACK_BIN="$(command -v amplihack)" bash amplifier-bundle/recipes/tests/test-issue-962-fatal-allowlist-preserved.sh
       # Issue #1527: outside-in check of the --model that claude, copilot and
       # codex receive from the binary installed above. Runs the gadugi
       # scenario's driver directly, as Lint & Format does for the issue-820
       # scenario; CI does not run gadugi-test itself.
       - name: Outside-in — dotted Claude model ids (issue #1527)
+        if: steps.changed.outputs.install != 'false'
         shell: bash
         run: AMPLIHACK_1527_QA_BIN="$(command -v amplihack)" bash tests/gadugi/run-issue-1527-model-scenario.sh
       # Issues #1481 and #1525: the scenario below needs tmux for its detached
       # launch cases and the pinned recipe runner for its recipe-run cases.
       - name: Install tmux and the pinned recipe runner (issues #1481, #1525)
+        if: steps.changed.outputs.install != 'false'
         shell: bash
         run: |
           set -euo pipefail
@@ -745,22 +887,26 @@ jobs:
       # against the binary installed above. REQUIRE_ALL turns any case that
       # could not run into a failure, so a missing tool cannot pass as green.
       - name: Outside-in — agent binary resolution and hand-off (issues #1481, #1525)
+        if: steps.changed.outputs.install != 'false'
         shell: bash
         run: AMPLIHACK_1481_QA_REQUIRE_ALL=1 AMPLIHACK_1481_QA_BIN="$(command -v amplihack)" bash tests/gadugi/run-issue-1481-1525-agent-binary-scenario.sh
       # Issue #2788: run the shipped round through the installed launcher and
       # pinned runner. Missing prerequisites fail; no live agent or GitHub writes.
       - name: "Outside-in - Codex Crusty review launch (issue #2788)"
+        if: steps.changed.outputs.install != 'false'
         shell: bash
         run: AMPLIHACK_2788_QA_BIN="$(command -v amplihack)" bash tests/gadugi/run-issue-2788-codex-review-launch-scenario.sh
       # Issue #2784: step-16 with base_branch empty, an open pull request from the
       # branch into dev and origin/HEAD main, through the pinned runner installed above.
       - name: "Outside-in - Existing pull request on another base (issue #2784)"
+        if: steps.changed.outputs.install != 'false'
         shell: bash
         run: AMPLIHACK_2784_QA_BIN="$(command -v amplihack)" bash tests/gadugi/run-issue-2784-existing-pr-other-base-scenario.sh
       # Issue #2783: `recipe guide` finding a run started under a non-default
       # work root, from a shell with no work-root variable, through the pinned
       # runner installed above. No live agent and no GitHub writes.
       - name: "Outside-in - recipe guide without a work root (issue #2783)"
+        if: steps.changed.outputs.install != 'false'
         shell: bash
         run: AMPLIHACK_2783_QA_BIN="$(command -v amplihack)" bash tests/gadugi/run-issue-2783-guide-without-work-root-scenario.sh
       # Issue #2815: a usage limit in a step whose prompt arrived on stdin, which
@@ -770,6 +916,7 @@ jobs:
       # issue #1619 scenario below does; REQUIRE_ALL turns a case that could
       # not run into a failure rather than a SKIP.
       - name: "Outside-in - Usage limit on a piped prompt (issue #2815)"
+        if: steps.changed.outputs.install != 'false'
         shell: bash
         run: AMPLIHACK_2815_QA_REQUIRE_ALL=1 AMPLIHACK_2815_QA_BIN="$(command -v amplihack)" bash tests/gadugi/run-issue-2815-piped-prompt-wait-scenario.sh
       # Issue #2857: a limit on the retry a wait earned is waited for again and
@@ -778,6 +925,7 @@ jobs:
       # installed above, with a stub agent and a stub rotator ledger; no real
       # account, rotator or network.
       - name: "Outside-in - Limit wait wakes only on room (issue #2857)"
+        if: steps.changed.outputs.install != 'false'
         shell: bash
         run: AMPLIHACK_2857_QA_BIN="$(command -v amplihack)" bash tests/gadugi/run-issue-2857-wait-wakes-on-room-scenario.sh
       # Issue #1621: a step whose own harness has no login with room, or
@@ -785,12 +933,14 @@ jobs:
       # steps return after a login change. Runs against the binary installed
       # above, with a stub claude and a stub codex; no real account or network.
       - name: "Outside-in - Harness overflow (issue #1621)"
+        if: steps.changed.outputs.install != 'false'
         shell: bash
         run: AMPLIHACK_1621_QA_BIN="$(command -v amplihack)" bash tests/gadugi/run-issue-1621-harness-overflow-scenario.sh
       # Issue #2957: `amplihack update` looks releases up and downloads them
       # through a logged-in gh, keeps the checksum check, and reports a 403
       # with GitHub's message and the reset time. Stand-in gh; no network.
       - name: "Outside-in - Update uses gh's login (issue #2957)"
+        if: steps.changed.outputs.install != 'false'
         shell: bash
         run: AMPLIHACK_2957_QA_BIN="$(command -v amplihack)" bash tests/gadugi/run-issue-2957-update-with-gh-login-scenario.sh
       # Issue #2343: finalization reports the run's real outcome. A pull request
@@ -798,6 +948,7 @@ jobs:
       # hands the pull request on, not an implementation failure; one at an
       # unrelated commit fails with both commit ids named.
       - name: "Outside-in - Finalization reads the run's real outcome (issue #2343)"
+        if: steps.changed.outputs.install != 'false'
         shell: bash
         run: AMPLIHACK_2343_QA_BIN="$(command -v amplihack)" bash tests/gadugi/run-issue-2343-finalization-outcome-scenario.sh
       # Issue #1619: outside-in check of the model and reasoning effort each
@@ -805,6 +956,7 @@ jobs:
       # pinned runner installed above. REQUIRE_ALL turns a case that could not
       # run into a failure.
       - name: "Outside-in: model tiers per harness (issue #1619)"
+        if: steps.changed.outputs.install != 'false'
         shell: bash
         run: AMPLIHACK_1619_QA_REQUIRE_ALL=1 AMPLIHACK_1619_QA_BIN="$(command -v amplihack)" bash tests/gadugi/run-issue-1619-tier-scenario.sh
       # Issue #2804: a recipe's fast and strong steps keep their tiers' models
@@ -812,11 +964,13 @@ jobs:
       # both, through the pinned runner installed above. REQUIRE_ALL turns a
       # case that could not run into a failure.
       - name: "Outside-in: recipe steps keep their tier with an inherited default model (issue #2804)"
+        if: steps.changed.outputs.install != 'false'
         shell: bash
         run: AMPLIHACK_2804_QA_REQUIRE_ALL=1 AMPLIHACK_2804_QA_BIN="$(command -v amplihack)" bash tests/gadugi/run-issue-2804-inherited-default-model-scenario.sh
       # Issue #1582: two launches that start together on one home with missing
       # framework assets re-stage once, against the binary installed above.
       - name: "Outside-in: concurrent launches re-stage once (issue #1582)"
+        if: steps.changed.outputs.install != 'false'
         shell: bash
         run: AMPLIHACK_1582_QA_BIN="$(command -v amplihack)" bash tests/gadugi/run-issue-1582-concurrent-launch-scenario.sh
       # Issue #2785: when a run ends, cleanup keeps a temporary folder that holds
@@ -824,6 +978,7 @@ jobs:
       # removes a clean one, against the binary installed above and the pinned
       # runner. The "remote" is a folder; no live agent and no network.
       - name: "Outside-in: cleanup keeps unsaved Git work (issue #2785)"
+        if: steps.changed.outputs.install != 'false'
         shell: bash
         run: AMPLIHACK_2785_QA_BIN="$(command -v amplihack)" bash tests/gadugi/run-issue-2785-cleanup-keeps-unsaved-work-scenario.sh
       # Issue #2806: one whole build and one whole drive, end to end, against the
@@ -831,6 +986,7 @@ jobs:
       # are stand-ins on a private PATH; the origin is a folder. Missing
       # prerequisites fail; nothing reaches GitHub or a live agent.
       - name: "Outside-in: whole build and whole drive (issue #2806)"
+        if: steps.changed.outputs.install != 'false'
         shell: bash
         run: AMPLIHACK_2806_QA_BIN="$(command -v amplihack)" bash tests/gadugi/run-issue-2806-end-to-end-build-and-drive-scenario.sh
       # Issue #3129: default-workflow builds a change and opens its pull
@@ -840,6 +996,7 @@ jobs:
       # the task's own text, is marked ready and is never merged; the run's
       # worktree survives; the #2787 pr-ready cases run at tool level.
       - name: "Outside-in: the build goal loop (issue #3129)"
+        if: steps.changed.outputs.install != 'false'
         shell: bash
         run: AMPLIHACK_3129_QA_BIN="$(command -v amplihack)" bash tests/gadugi/run-issue-3129-build-loop-scenario.sh
       # Issue #3129: the other kinds of start, each through smart-orchestrator
@@ -848,6 +1005,7 @@ jobs:
       # an investigation. `gh` and `claude` are stand-ins on a private PATH and
       # each origin is a folder.
       - name: "Outside-in: continuation, quick-change and investigation starts (issue #3129)"
+        if: steps.changed.outputs.install != 'false'
         shell: bash
         run: AMPLIHACK_3129_START_QA_BIN="$(command -v amplihack)" bash tests/gadugi/run-issue-3129-start-kinds-scenario.sh
       # Issue #3220: install into a fresh HOME writes the skills and agents
@@ -855,6 +1013,7 @@ jobs:
       # an existing file, an unmatched word prints nothing, and neither
       # subcommand writes anything.
       - name: "Outside-in: the directory of installed skills and agents (issue #3220)"
+        if: steps.changed.outputs.install != 'false'
         shell: bash
         run: AMPLIHACK_3220_QA_BIN="$(command -v amplihack)" bash tests/gadugi/run-issue-3220-directory-scenario.sh
       # Issue #2966: a red CI at finalisation sends the run back to repair it and
@@ -866,11 +1025,14 @@ jobs:
       # `gh pr checks --watch`; a check that fails on a missing secret ends it
       # with its owner's step on record. Nothing reaches GitHub or a live agent.
       - name: "Outside-in: red CI at finalisation is repaired (issue #2966)"
+        if: steps.changed.outputs.install != 'false'
         shell: bash
         run: AMPLIHACK_2966_QA_BIN="$(command -v amplihack)" bash tests/gadugi/run-issue-2966-finalize-ci-repair-scenario.sh
       - name: Install — npx shim does not abort install (issue #1480)
+        if: steps.changed.outputs.install != 'false'
         run: AMPLIHACK_BIN="$(command -v amplihack)" bash tests/issue_1480_npx_shim_install.sh
       - name: Install — bootstraps Rust toolchain when cargo is missing
+        if: steps.changed.outputs.install != 'false'
         run: AMPLIHACK_BIN="$(command -v amplihack)" bash tests/rust_toolchain_bootstrap_install.sh
 
   cross-compile:
@@ -920,16 +1082,27 @@ jobs:
             gnu_cross_toolchain: false
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 2
+      - name: Select work by changed files
+        id: changed
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MERGE_GROUP_BASE: ${{ github.event.merge_group.base_sha }}
+        run: bash .github/scripts/changed-files.sh | tee -a "$GITHUB_OUTPUT"
       # Issue #1921: the status line's token count runs on macOS's own bash 3.2
       # and BSD stat, tail and head, which the Linux jobs do not have.
       - name: Status line incremental token count on macOS bash 3.2 (issue #1921)
-        if: runner.os == 'macOS'
+        if: steps.changed.outputs.build != 'false' && runner.os == 'macOS'
         run: /bin/bash tests/issue_1921_statusline_incremental_tokens.sh
       - uses: dtolnay/rust-toolchain@35a842e360814583e976785eeda0bd0655cb8e83 # 1.97.0
+        if: steps.changed.outputs.build != 'false'
         with:
           targets: ${{ matrix.target }}
       # sccache binary: cache, else one download, else no wrapper (#2105; see header).
       - name: Set up sccache binary
+        if: steps.changed.outputs.build != 'false'
         uses: ./.github/actions/sccache-bin
         with:
           simulate-missing: ${{ inputs.simulate_sccache_missing == true }}
@@ -937,11 +1110,12 @@ jobs:
       # target); see .github/actions/sccache-restore. Only main saves, so pull
       # requests start from main's entry and add none of their own.
       - name: Restore sccache disk cache
-        if: env.RUSTC_WRAPPER != ''
+        if: steps.changed.outputs.build != 'false' && env.RUSTC_WRAPPER != ''
         uses: ./.github/actions/sccache-restore
         with:
           key-prefix: sccache-v1-${{ runner.os }}-${{ github.job }}-${{ matrix.target }}-
       - uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
+        if: steps.changed.outputs.build != 'false'
         with:
           key: ${{ matrix.target }}
           cache-targets: false
@@ -949,13 +1123,13 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Install GNU cross toolchain
-        if: matrix.gnu_cross_toolchain
+        if: steps.changed.outputs.build != 'false' && matrix.gnu_cross_toolchain
         run: |
           sudo apt-get update
           sudo apt-get install -y gcc-aarch64-linux-gnu g++-aarch64-linux-gnu
 
       - name: Configure GNU cross toolchain
-        if: matrix.gnu_cross_toolchain
+        if: steps.changed.outputs.build != 'false' && matrix.gnu_cross_toolchain
         run: |
           echo "CC_aarch64_unknown_linux_gnu=aarch64-linux-gnu-gcc" >> "$GITHUB_ENV"
           echo "CXX_aarch64_unknown_linux_gnu=aarch64-linux-gnu-g++" >> "$GITHUB_ENV"
@@ -965,12 +1139,12 @@ jobs:
 
       # Install cross when a target really needs the container image
       - name: Install cross
-        if: matrix.cross
+        if: steps.changed.outputs.build != 'false' && matrix.cross
         run: cargo install cross --locked
 
       # Native build
       - name: Build (native)
-        if: "!matrix.cross"
+        if: steps.changed.outputs.build != 'false' && !matrix.cross
         run: >
           cargo build --release --locked --target ${{ matrix.target }}
           -p amplihack -p amplihack-hooks-bin
@@ -983,7 +1157,7 @@ jobs:
       # Linux-only pidfds are unavailable. The dev profile, not --release,
       # keeps debug_assertions on.
       - name: Check test compilation (macOS)
-        if: runner.os == 'macOS'
+        if: steps.changed.outputs.build != 'false' && runner.os == 'macOS'
         run: >
           cargo check --locked --tests --target ${{ matrix.target }}
           -p amplihack-cli -p amplihack-utils -p amplihack-hooks
@@ -991,20 +1165,20 @@ jobs:
       # Outside-in: drive the real hooks binary through session-stop and
       # user-prompt-submit, as Claude Code does (issue #1483).
       - name: Outside-in — memory injection via the real hooks binary (issue #1483)
-        if: matrix.target == 'x86_64-unknown-linux-gnu'
+        if: steps.changed.outputs.build != 'false' && matrix.target == 'x86_64-unknown-linux-gnu'
         shell: bash
         run: bash tests/issue_1483_memory_injection_outside_in.sh "target/${{ matrix.target }}/release/amplihack-hooks"
 
       # Outside-in: the real hooks binary decides on each recursive remove
       # command by its own arguments (issue #3261).
       - name: "Outside-in: recursive remove commands (issue #3261)"
-        if: matrix.target == 'x86_64-unknown-linux-gnu'
+        if: steps.changed.outputs.build != 'false' && matrix.target == 'x86_64-unknown-linux-gnu'
         shell: bash
         run: bash tests/gadugi/run-issue-3261-recursive-remove-scenario.sh "target/${{ matrix.target }}/release/amplihack-hooks"
 
       # Cross build (Linux ARM64)
       - name: Build (cross)
-        if: matrix.cross
+        if: steps.changed.outputs.build != 'false' && matrix.cross
         run: >
           cross build --release --locked --target ${{ matrix.target }}
           -p amplihack -p amplihack-hooks-bin
@@ -1019,6 +1193,7 @@ jobs:
         with:
           key-prefix: sccache-v1-${{ runner.os }}-${{ github.job }}-${{ matrix.target }}-
       - name: Upload binary artifacts
+        if: steps.changed.outputs.build != 'false'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: amplihack-${{ matrix.target }}

@@ -23,8 +23,8 @@ it is anything other than `true`.
 
 This guard **detects** the setting being turned off; it does **not prevent** it.
 A repository admin can still turn strict off from inside the repository. What
-this guard guarantees is that the change becomes loud — a check goes red within
-one CI cycle.
+the configured guard guarantees is that the next daily or manual check fails
+if strict is still off.
 
 The durable way to **prevent** the setting from being changed is an
 organization- or enterprise-level ruleset, which only an org admin can set up.
@@ -33,7 +33,7 @@ that catches drift until (or unless) such a ruleset exists.
 
 | Layer | Who controls it | Effect |
 | --- | --- | --- |
-| This guard (workflow + script) | Repo maintainers | Detects drift, fails a check within one CI cycle |
+| This guard (workflow + script) | Repo maintainers | Detects drift at the next daily or manual check |
 | Org / enterprise ruleset | Org admin | Prevents the setting from being changed at all |
 
 ## Components
@@ -41,7 +41,7 @@ that catches drift until (or unless) such a ruleset exists.
 | File | Role |
 | --- | --- |
 | `scripts/check-branch-protection.sh` | Reads `required_status_checks.strict` and exits non-zero when it is anything other than `true`; when the admin-read token is absent it warns and passes (skips the check). |
-| `.github/workflows/branch-protection-guard.yml` | Runs the script on a daily schedule, on every push to `main`, and on manual dispatch. |
+| `.github/workflows/branch-protection-guard.yml` | Runs the script daily and on manual dispatch. |
 | `tests/issue_1095_branch_protection_guard_test.sh` | Offline unit test of the script's logic (runs in CI, needs no secret). |
 
 ## Required setup: the `BRANCH_PROTECTION_READ_TOKEN` secret
@@ -69,7 +69,7 @@ Create the token once:
 If the secret is absent, the guard cannot read protection at all, so it emits a
 loud `::warning::` annotation and passes neutrally rather than failing red — an
 uninstalled detector is not the same as a detected violation, and a red run on
-every push would be a false positive that trains reviewers to ignore the check.
+every run would be a false positive that trains reviewers to ignore the check.
 It is a loud warning, never a silent pass. Provision the secret to turn the
 warning into real drift detection (a hard failure when strict is off).
 
@@ -144,8 +144,7 @@ GH_TOKEN=<fine-grained PAT> PROTECTED_BRANCH=release scripts/check-branch-protec
 
 | Trigger | Purpose |
 | --- | --- |
-| `schedule` (`cron: "17 6 * * *"`) | Daily catch-all so drift is detected within one CI cycle. |
-| `push` to `main` | Fast feedback right after changes land on `main`. |
+| `schedule` (`cron: "17 6 * * *"`) | Check the live setting daily, even if no files change. |
 | `workflow_dispatch` | On-demand manual run from the Actions tab. |
 
 ### Permissions and shape
@@ -165,7 +164,7 @@ degrades to a loud `::warning::` and a neutral pass (it cannot detect drift
 without admin-read access), so it no longer fails closed. Even so, keep it a
 non-required check: a warning-only run carries no real signal, so requiring it
 would add a green check that guarantees nothing. Keep it as a standalone
-scheduled / push / dispatch guard only.
+scheduled or manually dispatched guard only.
 
 ## The test: `tests/issue_1095_branch_protection_guard_test.sh`
 

@@ -316,17 +316,15 @@ fn ci_test_job_keeps_cache_targets_false() {
 }
 
 // ---------------------------------------------------------------------------
-// 7. The Lint & Format recipe gates build amplihack through sccache
+// 7. Local builds for the recipe gates respect the caller's compiler cache
 // ---------------------------------------------------------------------------
 
-/// The two recipe gates that build the real `amplihack` binary must use the
-/// caller's `RUSTC_WRAPPER`. With `RUSTC_WRAPPER=''` the build bypasses sccache,
-/// including the C++ that `lbug` compiles through cmake, and the doc-review gate
-/// took 763-1062 s of Lint & Format; through sccache it took 168 s warm.
+/// Install Smoke Test supplies the installed binary. When run locally without
+/// AMPLIHACK_BIN, both gates must preserve the caller's RUSTC_WRAPPER.
 #[test]
 fn recipe_gate_builds_do_not_disable_rustc_wrapper() {
     // An empty or defaulted assignment, `unset`, `env -u`, or a cargo
-    // `rustc-wrapper` override: each bypasses the job's sccache.
+    // `rustc-wrapper` override: each bypasses the caller's sccache.
     let disabling = Regex::new(
         r#"RUSTC_WRAPPER=(?:''|""|\s|\$\{)|unset\s+RUSTC_WRAPPER|-u\s*RUSTC_WRAPPER|rustc-wrapper\s*="#,
     )
@@ -341,8 +339,7 @@ fn recipe_gate_builds_do_not_disable_rustc_wrapper() {
         assert!(
             !disabling.is_match(&content),
             "FAIL: {script} disables RUSTC_WRAPPER for its cargo build.\n\
-             The Lint & Format job sets up sccache before these gates; an empty\n\
-             wrapper makes the build uncached (about 17 minutes of the job)."
+             An empty wrapper bypasses the caller's compiler cache."
         );
     }
 }

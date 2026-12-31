@@ -33,8 +33,7 @@
 # WHAT THIS IS AND IS NOT
 #   This is a DETECTION control, not prevention. A repository admin can still
 #   turn strict off from inside the repository; this script just makes that
-#   loud by failing a check within one CI cycle (the guard runs daily on a
-#   schedule, on every push to main, and on manual dispatch). The durable way
+#   loud by failing the next daily or manually dispatched check. The durable way
 #   to PREVENT the setting from being turned off is an organization- or
 #   enterprise-level ruleset, which only an org admin can set up. This script
 #   is the in-repo detection layer that catches drift until/if that exists.
@@ -61,8 +60,8 @@ BRANCH="${PROTECTED_BRANCH:-main}"
 # The admin-read token is required to read branch protection at all: without it
 # the guard cannot perform any detection. An absent token therefore means
 # "detector not installed", which is NOT the same as "strict was turned off".
-# Emitting a red failure on that state produces a false positive on every push
-# to main and trains reviewers to ignore the check (alarm fatigue) — which
+# Emitting a red failure on that state produces a false positive on every run
+# and trains reviewers to ignore the check (alarm fatigue) — which
 # undermines the very drift detection this guard exists to provide. So an absent
 # token is a LOUD, visible warning (a GitHub Actions ::warning:: annotation)
 # plus a neutral pass: never a red failure, and never a silent pass. When the

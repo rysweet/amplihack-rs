@@ -23,7 +23,7 @@ fn read(relative: &str) -> String {
 }
 
 #[test]
-fn skill_is_registered_with_activation_terms() {
+fn docs_skill_is_registered_with_activation_terms() {
     let skill = read(SKILL);
     assert!(skill.starts_with("---\n"));
     assert!(skill.contains("name: npe-hunting-workflow"));

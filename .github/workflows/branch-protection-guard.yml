@@ -5,9 +5,8 @@
 #   merges (required_status_checks.strict) on main have been turned off.
 #
 # THIS IS DETECTION, NOT PREVENTION
-#   This workflow catches the setting being turned off within one CI cycle: it
-#   runs once a day on a schedule, on every push to main, and on manual
-#   dispatch. It cannot stop an admin from turning strict off in the first
+#   This workflow checks the setting daily and on manual dispatch.
+#   It cannot stop an admin from turning strict off in the first
 #   place. The durable way to PREVENT that is an organization- or
 #   enterprise-level ruleset (an org-admin action). This workflow is the
 #   in-repo detection layer.
@@ -18,7 +17,7 @@
 #   degrades to a loud warning and a neutral pass (it cannot read protection
 #   without admin-read access), so it no longer fails closed. Even so, keep it
 #   non-required: a warning-only run carries no real signal. Keep it as a
-#   standalone scheduled/push guard only.
+#   standalone scheduled or manually dispatched guard.
 #
 # SETUP: this needs a repository Actions secret named
 # BRANCH_PROTECTION_READ_TOKEN — a fine-grained PAT scoped to this repo only
@@ -29,8 +28,6 @@ name: Branch Protection Guard
 on:
   schedule:
     - cron: "17 6 * * *"
-  push:
-    branches: [main]
   workflow_dispatch:
 
 permissions:

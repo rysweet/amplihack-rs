@@ -1345,7 +1345,7 @@ fn swap_warning_names_the_profile_in_fixed_text() {
 }
 
 #[test]
-fn spend_swap_note_names_the_profile_and_says_the_spend_is_unknown() {
+fn docs_spend_swap_note_names_the_profile_and_says_the_spend_is_unknown() {
     // Crusty round 5: a swap before or during the live row's `--spend`
     // probe drops that probe's result; the note says so and is one line.
     let name = super::name::ProfileName::parse("work").unwrap();

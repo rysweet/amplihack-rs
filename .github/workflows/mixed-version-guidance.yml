@@ -5,6 +5,25 @@ name: Mixed-version recipe guidance
 on:
   push:
     branches: [main]
+    paths:
+      - "crates/**"
+      - "bins/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "rust-toolchain.toml"
+      - ".cargo/**"
+      - "!**/tests/**"
+      - "!**/*_tests/**"
+      - "!**/*_tests.rs"
+      - "!**/tests.rs"
+      - "!**/tests_*.rs"
+      - "crates/amplihack-cli/tests/main.rs"
+      - "crates/amplihack-cli/tests/support/**"
+      - "crates/amplihack-cli/tests/issue_3162_nested_recipe_guidance.rs"
+      - "amplifier-bundle/recipes/**"
+      - "amplifier-bundle/tools/**"
+      - "claude-plugin/**"
+      - ".github/workflows/mixed-version-guidance.yml"
 
 permissions:
   contents: read

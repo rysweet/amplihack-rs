@@ -53,7 +53,9 @@ the guard is tracked in
 ## Rule for CI changes
 
 A required job must keep its name and must run, or be skipped by design, on
-every pull request. To skip a job, use a job-level `if:`, which reports the
+every pull request. A job can use step-level `if:` conditions to leave out
+work unaffected by the changed files and still report success.
+To skip a job, use a job-level `if:`, which reports the
 check as "skipped". Never use a workflow-level `paths:` filter for a workflow
 that holds a required job: the check then never reports, and every merge
 blocks waiting for it.

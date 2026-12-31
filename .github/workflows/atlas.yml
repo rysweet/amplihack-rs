@@ -3,6 +3,9 @@ name: Code Atlas
 on:
   push:
     branches: [main]
+    paths:
+      - "docs/atlas/**"
+      - ".github/workflows/atlas.yml"
   workflow_dispatch:
 
 permissions:

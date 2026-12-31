@@ -265,7 +265,7 @@ fn a_watch_that_exits_while_the_link_stands_says_so_in_its_log() {
 }
 
 #[test]
-fn the_rotator_lines_are_in_the_reference_word_for_word() {
+fn docs_the_rotator_lines_are_in_the_reference_word_for_word() {
     for line in [
         needs_rotator("<name>"),
         auto_switch_off("<name>"),
