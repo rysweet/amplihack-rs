@@ -32,7 +32,9 @@
 //! measured full session or all-models week, or evidence after a failed
 //! read shows the live login cannot run, the walk stops as soon as the
 //! decision takes a confirmed plan login. A reading below the threshold
-//! but short of the margin cannot end it.
+//! but short of the margin cannot end it. If the model week or the entry
+//! call refuses that target before the swap, resume the same queue with
+//! the original deadline and the refused login kept out.
 //! The `wake:` line reports the plan reads and the reason for stopping.
 //!
 //! It does not read again a plan login whose kept reading already shows no
@@ -159,7 +161,7 @@ pub(super) fn measure(
     snap: &Snap,
     read: ReadFn,
     live: Live<'_>,
-    mut c: Cycle<'_>,
+    mut c: Cycle,
     (mut to_read, mut spent): (Vec<ProfileName>, Vec<(ProfileName, Probed)>),
     unbound: &[ProfileName],
 ) -> Result<Measurement, ProfileError> {
@@ -192,103 +194,33 @@ pub(super) fn measure(
     let rechecked = recheck::settle(&mut c, picked, &mut got, &mut labels, &mut carried);
     recheck::run_text(ctx, &mut c, deadline);
     // Issue #3962: no candidate's reading can end this stay.
-    let mut stays = due::stays_on_429(ctx, snap, &probe, live_label, at);
-    let plan_done = |queue: &VecDeque<ProfileName>| queue.front().is_none_or(is_credit);
-    let mut confirmed = first
+    let stays = due::stays_on_429(ctx, snap, &probe, live_label, at);
+    let confirmed = first
         .iter()
         .chain(&rechecked)
         .find(|n| confirms(ctx, snap, n, &got, at))
         .cloned();
-    let mut decide_now = confirmed.is_some() || plan_done(&queue);
-    let mut blocked = false;
-    let plan = first.iter().chain(&rechecked).chain(&queue);
-    let plan: Vec<ProfileName> = due::plan(plan, is_credit);
-    let mut due = false;
-    // The guard's bound on the last due decision; logins left unread by it.
-    let (mut bound, mut kept_no_room) = (None, 0);
-    loop {
-        let end = end(ctx, stays, deadline);
-        let ended = end.is_some() || queue.is_empty();
-        if decide_now || ended {
-            let (rest, unread) = rest(ctx, snap, &queue, at);
-            walked.unread = unread.len();
-            let settled = if confirmed.is_some() {
-                Unread::Confirmed
-            } else {
-                Unread::Settled
-            };
-            walked.why = (!queue.is_empty()).then_some(end.unwrap_or(settled));
-            let stored = carried.iter().cloned().chain(rest).collect();
-            let (mut probes, mut said) = (got.clone(), labels.clone());
-            if let Some(label) = end.and_then(not_read) {
-                probes.extend(unread.iter().map(|n| (n.clone(), Probed::failed())));
-                said.extend(unread.into_iter().map(|n| (n, label)));
-            }
-            let g = (probe.clone(), live_label, probes, said);
-            let mut m = decide::on(ctx, snap, &c, g, stored, Some(&walked))?;
-            let cannot_run = due::blocked(&ctx.settings, snap, &m);
-            // A recheck alone is a decision point only for a blocked login.
-            // Otherwise wait for the next candidate in the ordinary order.
-            let recheck_only = confirmed.is_some() && confirmed == rechecked;
-            if recheck_only && !cannot_run && !ended && !plan_done(&queue) {
-                (confirmed, decide_now) = (None, false);
-                continue;
-            }
-            let credit_left = queue.iter().any(is_credit);
-            due |= due::is_due(ctx, snap, &m);
-            blocked = due && cannot_run;
-            if stays && due {
-                // Discard the provisional 429 stay and its unread labels.
-                stays = false;
-                continue;
-            }
-            bound = due.then(|| due::bound(ctx, snap, &m)).flatten();
-            let plans_left = due && end.is_none() && !plan_done(&queue);
-            let early =
-                if blocked && end.is_none() && confirmed.as_ref().is_some_and(|n| !is_credit(n)) {
-                    due::take_first(ctx, snap, &mut m)? && plans_left
-                } else {
-                    false
-                };
-            let step = if plans_left && !early
-                || credit_left && waits_for_credit(snap, &m, confirmed.is_some())
-            {
-                Settle::ReadOn
-            } else {
-                settle(&m)
-            };
-            let finish = |mut m| {
-                due::finish(&mut m, (due, &plan, &got, kept_no_room), early);
-                Ok(m)
-            };
-            match step {
-                Settle::Done => return finish(m),
-                Settle::ReadOn if ended => return finish(m),
-                Settle::ReadOn => {}
-            }
-        }
-        let Some(next) = queue.pop_front() else {
-            continue;
-        };
-        let belongs = |p: &Probed| models_belong(ctx, snap, &next, p);
-        let b = bound.filter(|_| !is_credit(&next));
-        if let Some(p) = b.and_then(|b| due::kept_no_room(ctx, &next, at, b, belongs)) {
-            (confirmed, decide_now) = (None, plan_done(&queue));
-            carried.push((next, p));
-            kept_no_room += 1;
-            continue;
-        }
-        let one: (&[ProfileName], &[ProfileName]) = (std::slice::from_ref(&next), &[]);
-        let (_, _, mut g, l) = read(ctx, snap, Live::Done, one, at, start);
-        walked.check_text(ctx, snap, &mut g, at);
-        got.extend(g);
-        labels.extend(l);
-        let plan_login = !is_credit(&next);
-        confirmed = confirms(ctx, snap, &next, &got, at).then_some(next);
-        decide_now = (confirmed.is_some() && (!due || blocked && plan_login))
-            || (plan_login && plan_done(&queue));
-    }
+    let plan = due::plan(first.iter().chain(&rechecked).chain(&queue), is_credit);
+    let walk = Walk {
+        c,
+        start,
+        deadline,
+        read,
+        queue,
+        carried,
+        got,
+        labels,
+        walked,
+        plan,
+        kept_no_room: 0,
+    };
+    walk.advance(ctx, snap, (probe, live_label), confirmed, rechecked, stays)
 }
+
+#[path = "walk_resume.rs"]
+mod resume;
+use resume::Walk;
+pub(in crate::commands::profile::rotate) use resume::{Pending, resume_walk};
 
 /// The kept readings that stand for the candidates the walk did not reach,
 /// and the candidates that have none.

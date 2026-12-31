@@ -284,10 +284,8 @@ pub(in crate::commands::profile::rotate) fn again(
     let mut extra = m.seen.extra.clone();
     keep_out(&mut extra);
     extra.model_avoided.clear();
-    let lines = std::mem::take(&mut m.fresh_lines);
-    let again = decide_with(ctx, snap, probe, probes, m.measured_at, &extra)?;
+    let mut again = decide_with(ctx, snap, probe, probes, m.measured_at, &extra)?;
+    again.fresh_lines = std::mem::take(&mut m.fresh_lines);
     let again = fresh::gate(ctx, snap, again, Reread::Allowed)?;
-    let mut m = super::model_avoid::check(ctx, snap, again)?;
-    m.fresh_lines.splice(0..0, lines);
-    Ok(m)
+    super::model_avoid::check(ctx, snap, again)
 }

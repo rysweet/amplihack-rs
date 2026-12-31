@@ -6,14 +6,10 @@
 //! in the usual order on held readings. The session bound and relief floor
 //! still apply. Credit logins keep their order and rules.
 //!
-//! The `wake:` line counts the plan logins read with an answer and those
-//! with room. It explains an early stop, the final ranking or why no
-//! target won.
-//! The count uses the decision's session bound (`session_room::has_room`)
-//! and relief floor (`target::relief_floor`), including [`aged_floor`] for
-//! a move caused solely by the age of the live reading. After an
-//! HTTP 429 on the live login, `last_due` can read the usage history or the
-//! stored reading of that login, when the watch holds none of its own.
+//! The `wake:` line counts answered plan reads across the entire walk.
+//! Count room after refusals using the decision's session bound and
+//! relief floor, including [`aged_floor`] for a move due to age alone.
+//! Report the final stop, ranking or reason no target won.
 //!
 //! While a session window stays open, the kept figure can only rise
 //! unless the owner resets it. Skip a plan login already above
@@ -295,7 +291,11 @@ fn line(
     let bound = session_room::live_session(s, &live, not_run).unwrap_or(f64::INFINITY);
     let kept: Vec<Measured> = probes
         .iter()
-        .filter(|(n, _)| plan.contains(n))
+        .filter(|(n, _)| {
+            plan.contains(n)
+                && !m.seen.extra.rejected.contains(n)
+                && !m.seen.extra.model_entry.refused.contains(n)
+        })
         .map(|(n, p)| Measured::new(n.clone(), &p.for_models(s.models)).marked(&m.seen.extra, s))
         .filter(|c| session_room::has_room(s, bound, c))
         .collect();
@@ -303,7 +303,7 @@ fn line(
     let now = m.seen.decided_at;
     let ranked = target::ranked(s, &kept, floor, now);
     let won = match &m.decision {
-        _ if early => Won::LiveBlocked,
+        Decision::Swap { .. } if early => Won::LiveBlocked,
         Decision::Swap { to, .. } => match won(s, &kept, &ranked, to, now) {
             Won::Other if by_lifetime(&ranked, to, end) => Won::Lifetime,
             w => w,

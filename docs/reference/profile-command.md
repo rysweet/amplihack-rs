@@ -1639,6 +1639,15 @@ does not stop the walk. One at 92% can. If none qualifies, the walk
 continues through the remaining candidates and the usual fallback rules
 apply.
 
+Before the swap, the watch checks the chosen login for the models named
+by `--models`. If the model-week read rules it out or the entry call
+naming a model meets a limit, the watch keeps that login out for the
+cycle. It continues in the same order from where it stopped, under the
+original deadline. It can stop again at the next confirmed login with
+enough room. It reads no login twice and stops reading on a stop request
+or when the deadline passes. The `wake: swap due` line counts answered
+plan reads across the whole walk and gives the final reason for stopping.
+
 The watch normally skips a login whose kept reading shows it spent until
 its stated reset. It also skips a plan login whose
 kept reading, taken in its session window that is still open, already

@@ -209,7 +209,7 @@ pub(super) fn once<T>(ctx: &Ctx, picked: Option<&Picked>, reads: impl FnOnce() -
 /// its name comes back. Without one, HTTP 429 included, the kept reading goes
 /// to `carried` with its marks and its age, as if the login had not been read.
 pub(super) fn settle(
-    c: &mut Cycle<'_>,
+    c: &mut Cycle,
     picked: Option<Picked>,
     got: &mut Vec<Kept>,
     labels: &mut Vec<(ProfileName, ProbeLabel)>,
@@ -240,7 +240,7 @@ pub(super) fn settle(
 /// Runs the `/usage` text of the login [`pick`] gave, when it is read that
 /// way, and leaves the answer in `c` with its model weeks dated. Without an
 /// answer the login's record stands and only its turn has passed.
-pub(super) fn run_text(ctx: &Ctx, c: &mut Cycle<'_>, deadline: Option<Instant>) {
+pub(super) fn run_text(ctx: &Ctx, c: &mut Cycle, deadline: Option<Instant>) {
     let Some(who) = c.rechecked.as_ref().filter(|r| r.text) else {
         return;
     };

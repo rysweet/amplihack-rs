@@ -1,15 +1,12 @@
 //! Each cycle's inputs ([`Extra`]) and the standing of its plan logins
 //! for the cycle line, no-target line and stay notes ([`Seen`], #2910).
-//!
 //! [`Extra`] is built once a cycle at the edge ([`Extra::for_cycle`], the one
 //! history read) and passed to every decision of the cycle, so the decision
 //! itself opens no file and the live step, the gate and revalidation all
 //! decide on the same last good readings. None of these types is persisted.
 //!
-//! Issue #3105: [`Extra`] also holds the newest reading time the rotator
-//! already has for each candidate (the watch's kept readings and the history
-//! points read for the cycle). A dated reading older than that is
-//! superseded: never ranked, never substituted and never swapped on.
+//! A reading older than the newest held or historical reading of its
+//! candidate is never ranked, substituted or swapped on.
 
 use super::super::damp::high_use::Evidence;
 use super::super::damp::hold_end::HoldEnd;
@@ -55,6 +52,9 @@ pub struct Extra {
     pub session_rise: f64,
     /// Due walk's plan, reads, skips and whether the live login forced an early stop.
     pub due_walk: Option<(Arc<[ProfileName]>, usize, usize, bool)>,
+    /// The unread tail of a blocked walk until its target passes the model checks.
+    pub(in crate::commands::profile::rotate) pending_walk:
+        Option<super::super::cycle::event_read::walk::Pending>,
     /// The label of each candidate whose probe said nothing about its room.
     pub labels: BTreeMap<ProfileName, ProbeLabel>,
     /// The walk got older text. Rank the held figures but do not probe again.

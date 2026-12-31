@@ -83,7 +83,7 @@ mod tests;
 mod tests_confirm;
 /// Issue #3728: a watch cycle reads candidates in order until one is confirmed.
 #[path = "walk_read.rs"]
-mod walk;
+pub(in crate::commands::profile::rotate) mod walk;
 
 /// The last reading this watch took of each login, and when it was taken.
 /// Held in memory for the life of the watch process only: nothing is written,
@@ -361,9 +361,9 @@ pub(in crate::commands::profile::rotate) fn measure_and_decide_by(
     // Issue #3768: one call naming a model on each credit login with a standing credit record.
     let calls = model_check::for_cycle(ctx, snap);
     let c = decide::Cycle {
-        to_probe: &to_probe,
+        to_probe,
         own: usize::from(live.probed()),
-        calls: &calls,
+        calls,
         at: measured_at,
         spent: spent::marks(&spent, &ctx.settings, measured_at), // Issue #3717.
         live_elsewhere: super::super::prelude::shared_live::read(ctx), // Issue #3157.
