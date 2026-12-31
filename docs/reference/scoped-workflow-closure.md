@@ -13,7 +13,6 @@ multitask state persistence, and fail-closed monitor decisions.
 - [PR Scope Persistence](#pr-scope-persistence)
 - [PR Scope Helper](#pr-scope-helper)
 - [PR Scope Result Schema](#pr-scope-result-schema)
-- [Multitask State Fields](#multitask-state-fields)
 - [Process Scope API](#process-scope-api)
 - [Process Validation Outcomes](#process-validation-outcomes)
 - [Recipe Integration Contract](#recipe-integration-contract)

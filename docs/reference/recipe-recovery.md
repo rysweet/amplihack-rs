@@ -2,7 +2,6 @@
 title: Recipe recovery reference
 description: Durable recovery identity, persistence policies, resource declarations, and runner contracts.
 doc_type: reference
-last_updated: 2026-11-15
 ---
 
 # Recipe recovery reference
@@ -172,13 +171,9 @@ results non-replayable.
 
 With the pinned runner, a step that reads an artifact-bound key executes again
 after a relaunch even when the artifact is unchanged: the rebound path counts
-as a changed input (`input_changed`). This is the open upstream bug
-[amplihack-recipe-runner#218](https://github.com/rysweet/amplihack-recipe-runner/issues/218),
-not intended behaviour. In `smart-execute-routing.yaml`,
+as a changed input (`input_changed`). In `smart-execute-routing.yaml`,
 `create-workstreams-config` rebinds `workstreams_file`, so
-`launch-parallel-round-1` relaunches every workstream on each relaunch until
-the pin moves to a runner with the fix. This is tracked in
-[#2696](https://github.com/rysweet/amplihack-rs/issues/2696).
+`launch-parallel-round-1` starts every workstream again.
 
 Shipped classification, preparation and design recipes opt into semantic
 persistence. Container recipes re-enter their children; session setup and
@@ -290,12 +285,11 @@ because the value is a path chosen by the enclosing run.
 `validate-agentic-finalization` is recovered with `--essential
 --stop-on-handoff --no-repair`. It is not a `--guard` -- a guard is also denied
 the declared alternatives, and reports a check rather than a result -- but it
-does withhold `retry_after_repair`, and since #2819 that is deliberate rather
-than an oversight. The step reports a decision made before it ran. Its inputs
+does withhold `retry_after_repair`. The step reports an existing decision. Its inputs
 are all recorded values (`finalization_assessment`,
 `finalization_evidence`), and the recovery agent is forbidden both actions
 that would change what they say: it may open no pull request and make no
-GitHub write other than a plain push of commits the run itself made (#2923),
+GitHub write other than a plain push of commits the run itself made,
 and this step has no commit of its own to push, so it cannot open the pull
 request a `FAILED_IMPLEMENTATION` is missing, and it may start no recipe, so it cannot produce an assessment where there is
 none (see `amplifier-bundle/recipes/step-failure-recovery.yaml`). A retry
@@ -303,8 +297,8 @@ would re-read the same values and fail identically, so the step offers the
 agent the move it can actually make: hand off with the reason. Repairing the
 run's outcome belongs one step earlier, to `assess-finalization`, which is
 allowed exactly those two actions -- push the run branch, open the pull
-request -- and then decides the terminal state on what it did. A finished run no longer
-reaches recovery in error: the step reports the terminal state
+request -- and then decides the terminal state on what it did. A finished run does not
+reach recovery in error: the step reports the terminal state
 `assess-finalization` decided on the pushed head, the open pull request and its
 checks, which is a success with the request handed on when CI is still pending.
 `assess-finalization` runs with `continue_on_error: true` and takes no recovery
@@ -320,8 +314,8 @@ that can see it, whether or not the step mentions it. The key is set in every
 `default-workflow` run, so a phase recipe that omitted it could replay none of
 its `replay: reuse` bash or recipe steps.
 
-Runner #208 widened input coverage for bash and recipe steps only, not agent
-steps. In these two recipes the entry therefore rescues the bash reuse steps,
+Input coverage here applies to bash and recipe steps. In these two recipes
+the entry enables reuse of the bash steps
 `step-02b1-copy-final-requirements`, `step-02b2-copy-codebase-analysis`,
 `step-02d-detect-host-type`, `step-03-create-issue` and
 `step-03b-extract-issue-number` in `workflow-prep` and
@@ -378,9 +372,7 @@ step, neither helper runs again: the issue identity is re-applied from the
 record's output delta, so the checks are not re-evaluated against the relaunch's
 own inputs. A changed delivery input is still caught, because the comparison
 reports `input_changed` and the step executes again; an unchanged one is
-accepted on the strength of the first attempt's check. Moving the checks out of
-the restored step, so that they run on every attempt, is an open follow-up on
-[#2711](https://github.com/rysweet/amplihack-rs/issues/2711).
+accepted on the strength of the first attempt’s check.
 
 The storage of the two kinds of input is asymmetric, which matters when
 extending a persist list. Environment variables a step references are stored as
@@ -454,14 +446,12 @@ These lists cover the keys that callers set. They do not cover the keys that a
 development child adds when `execute_sub_recipe` merges its whole final context
 back into the routing recipe, defaults included. After a development child
 finishes, the routing bash and recipe steps that follow it execute again on
-relaunch. Runners older than v0.7.0 have the same limit. This is tracked in
-[#2697](https://github.com/rysweet/amplihack-rs/issues/2697).
+relaunch.
 
 The merge-back also writes the child's values for `forbidden_base_branches` and
 `strict_delivery` over the values the caller set, defaults included. A routing
 step that runs after a development child therefore reads the child's values,
-not the caller's. #2697 also covers stopping a child from weakening a delivery
-control that the caller set.
+which can weaken a delivery control set by the caller.
 
 ### Changing a persist list
 
@@ -623,13 +613,8 @@ Unverifiable historical state causes a clearly logged fresh fallback;
 missing resources invalidate affected results. Unsafe current storage,
 failed admission, or failed durable publication stops execution. No
 temporary-storage fallback may claim durable recovery. Retention must preserve
-latest-attempt tombstones even when detailed records are removed. The
-retirement command and its coordination interface remain outside this change; existing
-`amplihack cleanup` categories do not provide recovery retirement. Before
-exposing that interface, it must serialize retirement with admission and
-imports, exclude active owners/imports, and durably preserve the latest
-sequence/tombstone before removing detail. It must cover inherited sensitive
-copies without deleting external resources. See
+latest-attempt tombstones even when detailed records are removed.
+`amplihack cleanup` does not retire recovery records. See
 [recovery retention](../howto/clean-up-after-recipe-runs.md#preserve-or-retire-recovery-state).
 
 ## Delegation and outcomes

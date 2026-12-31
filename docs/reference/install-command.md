@@ -114,10 +114,9 @@ Phase 1 runs only when `--interactive` is passed **and** stdin is a TTY. If `--i
 Phase 10 runs **after** the version stamp, manifest, and Copilot-home staging, so an `mmdc` failure can never leave required install state unwritten. It is **optional and best-effort**: it attempts `npm install -g @mermaid-js/mermaid-cli` only when npm is available and `mmdc` is missing, and it always continues — a failed or skipped install emits a warning/info line and never fails the install. See [Best-Effort Mermaid CLI Provisioning](../features/mermaid-cli-best-effort-install.md).
 
 Phase 9b installs `recipe-runner-rs` with `cargo install` when it is not
-already present. It is a hard failure when it cannot (install-completeness,
-issue #527), but it runs after the uninstall manifest is written, so a failure
-never leaves staged assets without an `amplihack uninstall` path (issue
-#1491); the error says how to finish or clean up. On a fresh machine with no Rust toolchain it first runs the
+already present. Failure stops the install, but the manifest is already
+written so `amplihack uninstall` can remove the staged assets. The error
+explains how to finish or clean up. Without Rust, the installer first runs the
 official rustup installer (`rustup-init.sh -y --no-modify-path --profile
 minimal`) into `$CARGO_HOME` (default `~/.cargo`); shell profiles are not
 modified because amplihack finds `~/.cargo/bin` itself. If there is no `cc`
@@ -315,9 +314,8 @@ helper flows are rejected. `helper-path` itself remains valid and continues to
 resolve to `amplifier-bundle/bin/multitask-orchestrator.sh`.
 
 Those stale-marker checks are scoped to the current
-`recipes/smart-orchestrator.yaml` behavior. Historical docs and tests may still
-mention `orch_helper.py` or old helper-path behavior when describing past
-failures.
+`recipes/smart-orchestrator.yaml` behavior. A mention in docs or tests is not
+rejected.
 
 Located in `crates/amplihack-cli/src/commands/install/bundle_compat.rs`.
 

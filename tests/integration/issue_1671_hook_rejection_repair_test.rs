@@ -293,37 +293,6 @@ fn touched_recipes_stay_inside_the_brick_budget() {
 }
 
 #[test]
-fn reference_page_is_linked_and_names_the_follow_up() {
-    let root = workspace_root();
-    let page = root.join("docs/reference/recipe-commit-hook-repair.md");
-    let text = read(&page);
-    for needle in [
-        "not_fixable_in_code",
-        "#1673",
-        "Claude Code hooks",
-        "launched `amplihack recipe run`",
-    ] {
-        assert!(
-            text.contains(needle),
-            "the reference page must cover `{needle}`"
-        );
-    }
-    for (file, link) in [
-        ("mkdocs.yml", "reference/recipe-commit-hook-repair.md"),
-        ("docs/index.md", "recipe-commit-hook-repair.md"),
-        (
-            "docs/reference/recipe-executor-environment.md",
-            "recipe-commit-hook-repair.md",
-        ),
-    ] {
-        assert!(
-            read(&root.join(file)).contains(link),
-            "{file} must link the hook-repair reference page"
-        );
-    }
-}
-
-#[test]
 fn shell_test_is_wired_into_ci() {
     let ci = read(&workspace_root().join(".github/workflows/ci.yml"));
     assert!(

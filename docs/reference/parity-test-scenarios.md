@@ -1,8 +1,7 @@
 # Parity Test Scenarios — Reference
 
-The parity scenario files are retained as historical migration fixtures. The
-Python-based parity harness has been retired; native Rust tests and
-`scripts/probe-no-python.sh` now guard the shipped implementation.
+The parity scenario files are fixtures. Native Rust tests
+and `scripts/probe-no-python.sh` guard the shipped implementation.
 
 This document describes every scenario tier file, the test cases each contains,
 and what behaviour each tier validates.
@@ -130,9 +129,8 @@ symlinks.
 
 ### tier2-plugin.yaml — Plugin command
 
-Validates `amplihack plugin list`, `plugin install`, and `plugin uninstall`.
-Covers installing a plugin from a local directory, listing installed plugins,
-and removing them.
+Tests `amplihack plugin install`, `plugin uninstall`, `plugin verify` and
+`plugin link`, including invalid manifests and missing plugins.
 
 **Expected result:** All cases pass (no known gaps).
 
@@ -140,8 +138,8 @@ and removing them.
 
 ### tier3-memory.yaml — Memory command
 
-Validates `amplihack memory show`, `memory add`, and `memory clear`. Tests both
-empty-state and populated-state scenarios.
+Tests `amplihack memory tree` and `memory clean` on SQLite, including dry runs
+and deletion, plus JSON transfers with `memory export` and `memory import`.
 
 **Expected result:** All cases pass (no known gaps).
 
@@ -217,11 +215,9 @@ is confirmed on both Python and Rust.
 
 ### tier7-launcher-parity.yaml — Launcher gaps
 
-Documents launcher-level gaps: flags that the Python launcher injects into the
-child process (`--dangerously-skip-permissions`, `--model`) that the Rust
-launcher did not inject at the time of writing. See [GitHub Issue #25].
-
-**Expected result:** Divergence is expected and documented in YAML comments.
+Compares the arguments passed to the child process by each launcher,
+including `--dangerously-skip-permissions` and `--model`. See
+[Launch Flag Injection](launch-flag-injection.md) for the Rust rules.
 
 ---
 
@@ -246,10 +242,7 @@ then compared between Python and Rust.
 > - **Python launcher**: does not set `AMPLIHACK_AGENT_BINARY`.
 >
 > The `fs:agent_binary.txt` comparison will therefore show an empty file from
-> the Python run against `claude` from the Rust run. This is not a regression —
-> it documents a known behavioral gap. The Rust implementation reflects the
-> correct intended behavior. The Python implementation is expected to be updated
-> to match.
+> the Python run against `claude` from the Rust run.
 
 This divergence is also recorded as a YAML comment in `tier8-env-vars.yaml`
 alongside the `env-var-agent-binary-is-claude` case definition.

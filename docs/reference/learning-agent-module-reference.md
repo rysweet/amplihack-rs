@@ -1,7 +1,6 @@
 ---
 title: LearningAgent Module Reference
-description: Public API, configuration surface, file ownership, and validation references for the refactored LearningAgent.
-last_updated: 2026-03-30
+description: Public API, configuration surface, file ownership, and validation references for the LearningAgent.
 review_schedule: quarterly
 owner: goal-seeking
 doc_type: reference
@@ -23,19 +22,19 @@ related:
 - reasoning about temporal changes
 - synthesizing final answers with an LLM
 
-The refactor preserves the existing public API while moving implementation details into focused modules.
+These modules live in the Python amplihack checkout, outside this repository.
 
 ## Compatibility imports
 
-| Import                                                                   | Status                               | Notes                                                                       |
-| ------------------------------------------------------------------------ | ------------------------------------ | --------------------------------------------------------------------------- |
-| `// use amplihack_domain_agents:: LearningAgent` | Primary compatibility path           | Stable import path for direct callers                                       |
-| `// use amplihack_domain_agents:: LearningAgent`                | Supported for backward compatibility | Import works even though `LearningAgent` is not added to `__all__`          |
-| `// use amplihack_domain_agents:: GoalSeekingAgent`             | Preferred public entry point         | `GoalSeekingAgent` delegates learning and answering work to `LearningAgent` |
+| Import | Use |
+| --- | --- |
+| `from amplihack.agents.goal_seeking.learning_agent import LearningAgent` | Direct access |
+| `from amplihack.agents.goal_seeking import LearningAgent` | Compatibility import outside `__all__` |
+| `from amplihack.agents.goal_seeking import GoalSeekingAgent` | Public entry point that delegates to `LearningAgent` |
 
 ## Constructor
 
-```rust
+```python
 LearningAgent(
     agent_name: str = "learning_agent",
     model: str | None = None,
@@ -61,7 +60,7 @@ LearningAgent(
 
 ### `learn_from_content`
 
-```rust
+```python
 async def learn_from_content(self, content: str) -> dict[str, Any]
 ```
 
@@ -77,7 +76,7 @@ Extracts facts from content, attaches source and temporal metadata, stores the r
 
 ### `answer_question`
 
-```rust
+```python
 async def answer_question(
     self,
     question: str,
@@ -107,7 +106,7 @@ Runs the standard answer pipeline:
 
 ### `answer_question_agentic`
 
-```rust
+```python
 async def answer_question_agentic(
     self,
     question: str,
@@ -120,7 +119,7 @@ Runs the single-shot answer pipeline first, checks completeness, searches for mi
 
 ### `get_memory_stats`
 
-```rust
+```python
 def get_memory_stats(self) -> dict[str, Any]
 ```
 
@@ -128,7 +127,7 @@ Returns memory statistics from the active backend.
 
 ### `flush_memory`
 
-```rust
+```python
 def flush_memory(self) -> None
 ```
 
@@ -136,7 +135,7 @@ Flushes memory caches without discarding stored knowledge.
 
 ### `close`
 
-```rust
+```python
 def close(self) -> None
 ```
 
@@ -144,7 +143,7 @@ Closes the underlying memory backend and releases agent resources.
 
 ## Module ownership map
 
-The eight primary files are the stable ownership boundaries for the refactor.
+Each of the eight primary files owns one area.
 
 | File                      | Owns                                                                       |
 | ------------------------- | -------------------------------------------------------------------------- |
@@ -159,7 +158,7 @@ The eight primary files are the stable ownership boundaries for the refactor.
 
 ## Expected method placement
 
-The refactor keeps these methods with their owning modules.
+These methods belong in their owning modules.
 
 ### `learning_ingestion.py`
 
@@ -241,8 +240,6 @@ The facade still registers the same high-level actions on `ActionExecutor`.
 
 ## Configuration surface
 
-The refactor does not add new runtime configuration. It preserves the existing knobs.
-
 ### Constructor-driven configuration
 
 | Knob               | Scope                    | Effect                                                              |
@@ -257,8 +254,6 @@ The refactor does not add new runtime configuration. It preserves the existing k
 | Variable     | Used when          | Effect                              |
 | ------------ | ------------------ | ----------------------------------- |
 | `EVAL_MODEL` | `model` is omitted | Provides the default LLM model name |
-
-No new environment variables are introduced by the module split.
 
 ## Internal helper modules
 
@@ -283,16 +278,16 @@ These files stay private implementation details. Callers should continue to targ
 
 ## Validation commands
 
-The refactored LearningAgent is validated with focused checks:
+Run these checks from the root of the Python amplihack checkout.
 
 ```bash
-uv run ruff check crates/amplihack-agent-core/ tests/agents/goal_seeking
-uv run pyright crates/amplihack-agent-core/ tests/agents/goal_seeking
+uv run ruff check src/amplihack/agents/goal_seeking tests/agents/goal_seeking
+uv run pyright src/amplihack/agents/goal_seeking tests/agents/goal_seeking
 uv run python -m pytest tests/agents/goal_seeking/
 ```
 
 ## Related docs
 
 - [Understanding the LearningAgent module architecture](../concepts/learning-agent-module-architecture.md)
-- [How to maintain and extend the refactored LearningAgent](../howto/maintain-learning-agent-modules.md)
-- [Tutorial: trace the refactored LearningAgent end to end](../tutorials/learning-agent-refactor-tutorial.md)
+- [How to maintain and extend the LearningAgent](../howto/maintain-learning-agent-modules.md)
+- [Tutorial: trace the LearningAgent end to end](../tutorials/learning-agent-refactor-tutorial.md)

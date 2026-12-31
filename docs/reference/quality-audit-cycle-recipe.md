@@ -14,7 +14,7 @@ Reference for the `quality-audit-cycle` recipe
 | `validation_threshold` | `2`                            | Minimum validators that must agree (out of 3)                 |
 | `severity_threshold`   | `medium`                       | Minimum severity to report (`low`/`medium`/`high`/`critical`) |
 | `module_loc_limit`     | `300`                          | Flag modules exceeding this LOC count                         |
-| `fix_all_per_cycle`    | `true`                         | Must fix ALL confirmed findings before next cycle (#2842)     |
+| `fix_all_per_cycle`    | `true`                         | Must fix ALL confirmed findings before next cycle     |
 | `categories`           | (all)                          | Comma-separated category filter                               |
 | `output_dir`           | `./eval_results/quality_audit` | Where to write audit output files                             |
 
@@ -55,7 +55,7 @@ Cycle 3+: seek(deepest) → validate(×3) → merge → fix → verify → accum
   emerged in the current cycle.
 - **Stop** at `max_cycles` unconditionally.
 
-### merge-validations: Validator-Output Normalization (#833)
+### merge-validations: Validator-Output Normalization
 
 The three validator agents are prompted to emit a JSON verdict object, but
 agent output is free-form text: the JSON usually arrives wrapped in a
@@ -63,15 +63,12 @@ agent output is free-form text: the JSON usually arrives wrapped in a
 several concatenated JSON values. Feeding that raw text straight to
 `jq --slurpfile` aborts the whole audit cycle with
 `jq: Bad JSON in --slurpfile ... Invalid numeric literal at line 1, column 4`,
-discarding the seek and validation work already done (#833).
+discarding the seek and validation work already done.
 
 Before merging, the step normalizes each validator's raw output to a single
 JSON verdict object using a **self-contained** `extract_verdict()` shell
-function. The function depends only on `jq` and `sed` — both already required
-by the step — and on **no external binary**. (The earlier #820 attempt routed
-extraction through `amplihack orch helper extract-json`; when that binary was
-not on `PATH`, all three validators silently degraded to `{}`, masking real
-findings. #833 removes that dependency entirely.)
+function. It needs only `jq` and `sed`, so missing `amplihack` on `PATH`
+cannot turn valid findings into empty verdicts.
 
 #### Tiered extraction
 
@@ -86,7 +83,7 @@ normalized JSON object, trying each tier in order until one succeeds:
 | 3    | Trim to first `{` … last `}` and stream-scan candidates, **preferring the object that contains a `validated` key**; fall back to the last parseable object | object (PARSED)   |
 | 4    | Nothing parseable                                                                          | `{}` (UNPARSEABLE)|
 
-Tier 3 fixes a weakness in the earlier approach: when a validator prepends a
+Tier 3 handles a prepended log line: when a validator prepends a
 log line such as `{"level":"info","msg":"validating"}` before the real verdict,
 the extractor selects the object carrying the `validated` key rather than the
 first object it encounters. Each recovered candidate is re-validated by `jq`
@@ -133,7 +130,7 @@ trusted context variables (`output_dir`, `cycle_number`) and the fixed labels
 where its raw output is written.
 
 The merge then proceeds with the validators that did parse, so a single
-malformed validator can no longer take down the entire cycle.
+malformed validator cannot take down the entire cycle.
 
 #### All-unparseable fatal gate
 
@@ -180,12 +177,11 @@ produced no output to parse), so an EMPTY + UNPARSEABLE mix with zero PARSED is
 fatal, while an all-EMPTY cycle is not.
 
 The deterministic majority-vote merge (`group_by` on `finding_id`, confirm when
-`≥ validation_threshold` validators agree) is unchanged — it already tolerates
-`{}` inputs via `?` — only the inputs are normalized.
+`≥ validation_threshold` validators agree) tolerates `{}` inputs via `?`.
 
 #### Preserved security properties
 
-The step retains all hardening introduced for earlier safety fixes:
+The step has these protections:
 
 - Validator content is captured via single-quoted, long-unique-delimiter
   heredocs (`<<'__AMPLIHACK_SAFE_HEREDOC_V1_TMPWRITE__'`), so it is never
@@ -198,7 +194,7 @@ The step retains all hardening introduced for earlier safety fixes:
 - A defensive input-size cap is applied before the Tier-3 brace scan to avoid
   pathological CPU/disk use on multi-megabyte blobs.
 
-### verify-fixes: Git Diff Cross-Check (#646)
+### verify-fixes: Git Diff Cross-Check
 
 The `verify-fixes` step performs a two-layer verification:
 
@@ -216,9 +212,8 @@ The `verify-fixes` step performs a two-layer verification:
    VERIFY: FAIL — fix-agent claims N files fixed but git diff shows no file modifications
    ```
 
-   This prevents a class of bugs where the fix-agent produces structurally
-   valid JSON with `fixes_applied` entries but does not actually write changes
-   to disk.
+   This catches a fix-agent that produces structurally
+   valid JSON with `fixes_applied` entries but writes no changes to disk.
 
 **Decision table:**
 
@@ -229,7 +224,7 @@ The `verify-fixes` step performs a two-layer verification:
 | > 0              | 1 (dirty)             | Normal jq-only evaluation (git confirms real changes) |
 | 0                | 1 (dirty)             | Normal jq-only evaluation (changes from other sources ignored) |
 
-### run-recursive-cycle: Subprocess Invocation (#646)
+### run-recursive-cycle: Subprocess Invocation
 
 The `run-recursive-cycle` step re-invokes the quality-audit-cycle recipe for
 the next cycle. It uses `type: bash` with a subprocess call instead of
@@ -246,7 +241,7 @@ directly into `output: "final_report"`.
 
 **What bounds the recursion:**
 
-No time limit ends the nested run (issue #3869). Each nested run is started
+No time limit ends the nested run. Each nested run is started
 with `cycle_number` one higher than its parent's, and `recurse-decision`
 returns `STOP` once `cycle_number` reaches `max_cycles` (default `6`). The
 recursion is therefore at most `max_cycles` runs deep. To stop a run sooner,

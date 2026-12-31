@@ -1,16 +1,15 @@
 ---
 title: Step Failure Recovery Reference
-last_updated: 2026-11-18
 review_schedule: quarterly
 owner: workflow-team
 ---
 
 # Step Failure Recovery Reference
 
-A recipe step that opts in no longer ends the run when it fails. An agent
+A recipe step that opts in does not end the run when it fails. An agent
 reads the failure and chooses one of four ways forward; the driver validates
 the choice and appends it to a record. Only a recorded handoff can end the
-run, always with exit 81 (issue #2539). Recovery has no timers, no waits and
+run, always with exit 81. Recovery has no timers, no waits and
 no attempt counter.
 
 > **Internal command.** `amplihack orch helper step-recovery` is called by
@@ -62,7 +61,7 @@ record is an ordinary failure.
 | Recipe | Step | Flags |
 |---|---|---|
 | `autodrive-build` | `step-02-default-workflow` (sub-recipe), recovered by `step-02r-default-workflow-recovery` | `--already-failed --essential` |
-| `autodrive-goal-loop` | `goal-loop` (the goal loop's driver, #3129) | `--essential --stop-on-handoff` |
+| `autodrive-goal-loop` | `goal-loop` (the goal loop's driver) | `--essential --stop-on-handoff` |
 | `workflow-finalize` | `step-20b-push-cleanup` | `--essential --stop-on-handoff --no-repair` |
 | `workflow-finalize` | `step-21-pr-ready` | `--essential --stop-on-handoff` |
 | `workflow-finalize` | `validate-agentic-finalization` | `--essential --stop-on-handoff --no-repair` |
@@ -94,8 +93,7 @@ orphan checks, so a round that ends the run — and in
 particular one that ends it on a recorded handoff — leaves its baseline in
 place for the operator who has to act on it. The next run's first round
 reclaims every `pre-review.*` in the state directory, so a handoff nobody
-resumes leaves one on disk until then; #2834 tracks giving it a reclaimer that
-does not depend on a later run. See
+resumes leaves one on disk until then. See
 [pre-review evidence](recipe-checkout-isolation.md#pre-review-evidence).
 
 `workflow-worktree` `step-04-setup-worktree` writes the build's branch to
@@ -127,7 +125,7 @@ grep -l STEP_BODY amplifier-bundle/recipes/*.yaml       # no workflow-publish or
 grep -n 'recipe: "push-failure-recovery"' amplifier-bundle/recipes/*.yaml
 # expected: one line each in workflow-publish.yaml (step 15), workflow-pr-review.yaml (step 18c),
 # consensus-publish.yaml (step 9) and consensus-pr-feedback.yaml (step 12)
-grep -rn 'workflow_pull_rebase' amplifier-bundle/ docs/   # expected: no call; only comments and prose that record the history (#2839, #2994)
+grep -rn 'workflow_pull_rebase' amplifier-bundle/ docs/   # expected: no call
 ```
 
 ## The four choices
@@ -164,7 +162,7 @@ belongs to `assess-finalization`, which is permitted exactly three actions
 (push the run branch, open the pull request, bring CI to green) and then
 decides on what it did.
 
-A CI failure the run can fix never reaches this step (#2966). The probe lets
+A CI failure the run can fix never reaches this step. The probe lets
 failing checks continue, `step-22-ensure-mergeable` repairs them, and
 `assess-finalization` waits for what is pending and continues the repair before
 it decides. When an assessment session ends without deciding (a crash, a
@@ -230,9 +228,9 @@ from `{{…}}`:
         -- bash -c "$STEP_BODY" step-21-pr-ready
 ```
 
-Without a recovery directory the body runs in bash as before #2539. That
+Without a recovery directory the body runs in bash. That
 fallback stays in each step, not in the driver, so a step with recovery off
-needs no `amplihack` binary on `PATH`, exactly as before. A recovery step
+needs no `amplihack` binary on `PATH`. A recovery step
 after a sub-recipe instead prints an error and exits 1, since there is
 nothing to run.
 
@@ -289,7 +287,7 @@ run --step-id <id> --dir <dir> --goal <text> [--owner <v>]
 | `--essential` | `continue_recorded` not offered |
 | `--stop-on-handoff` | A handoff exits 81 |
 | `--no-repair` | `retry_after_repair` not offered (a step that publishes the worktree, or one whose every input was recorded before the first attempt) |
-| `--retry-on-recurrence` | `retry_after_repair` stays on offer on a recurrence. For a step whose command reads live state each time, so the same output again does not show that a retry cannot help; the record and the evidence still mark the recurrence. Refused with `--no-repair` or `--guard` (#2966) |
+| `--retry-on-recurrence` | `retry_after_repair` stays on offer on a recurrence. For a step whose command reads live state each time, so the same output again does not show that a retry cannot help; the record and the evidence still mark the recurrence. Refused with `--no-repair` or `--guard` |
 | `--guard` | Only `handoff` and declared alternatives; implies `--essential`, `--stop-on-handoff` and `--no-repair` |
 | `--already-failed` | Go straight to recovery; the record has `unavailable_reason` |
 | `--recipe-dir` | Run `<dir>/step-failure-recovery.yaml` (tests) |
@@ -331,12 +329,12 @@ directory, or start another orchestration.
 
 A local repair adds new commits only. The prompt forbids rewriting or
 discarding commits (amend, rebase, squash, reset to an earlier commit) and
-force-pushing (issue #2629). This limits how a repair may change history.
+force-pushing. This limits how a repair may change history.
 
 The one permitted GitHub write is a plain `git push` of commits the run itself
 made, on the branch the failed step was working on, through the repository's
 hooks and never with a flag that skips them. It lets recovery publish a commit
-a review has already seen locally instead of handing off (issue #2923, see
+a review has already seen locally instead of handing off (see
 [Auto-drive Round Push Before Review](auto-drive-round-push.md)). Opening,
 editing, merging or commenting on pull requests and issues, labels, reviews and
 any other API write stay forbidden. The permission is prompt text; no Rust code
@@ -412,7 +410,7 @@ are refused, and a record whose `step_id` does not match its file is invalid.
 
 The excerpt keeps the end of the output, so what a step must tell the owner
 belongs on its last line. `validate-agentic-finalization` does this for
-`BLOCKED_CI` (#2966): its failure line is
+`BLOCKED_CI`: its failure line is
 `ERROR: workflow finalization failed closed: <state>: <reason>; next action: <next action>`,
 built only from the already-cleaned fields, so the check, the cause, the owner
 and the exact step survive the 2000-character cut and reach the hand-off record.
@@ -436,18 +434,17 @@ A step with `--stop-on-handoff` or `--guard` exits 81, the runner stops, and
   `validate-agentic-finalization` and before `workflow-complete`, so a
   handed-off run never reaches `workflow-complete`.
 
-Behaviour change: a failure at `step-20b-push-cleanup`, `step-21-pr-ready` or
-`validate-agentic-finalization` now ends the run with exit 81 and a record,
-where it used to exit 1.
+A failure at `step-20b-push-cleanup`, `step-21-pr-ready` or
+`validate-agentic-finalization` ends the run with exit 81 and a record.
 
 `validate-agentic-finalization` ends the run only on a failure the run really
 has: a branch that was not pushed, no open PR, a PR at a different head, a
 check failing for a cause the run cannot fix (`BLOCKED_CI`, which names the
 check, the cause, the owner and the step), a dirty worktree or missing
 `git`/`jq`. A red CI the run can fix is repaired before the step runs, and
-does not reach it (#2966). A missing or unreadable
-context file, an unset empty object key and pending CI no longer produce a
-failure, so they never reach the guard (#2343, #1726). See
+does not reach it. A missing or unreadable
+context file, an unset empty object key and pending CI do not produce a
+failure, so they never reach the guard. See
 [The Run's Real Outcome](./default-workflow-agentic-finalization.md#the-runs-real-outcome).
 
 ## Recovery directory
@@ -474,7 +471,7 @@ Directory mode `0700`; record, evidence and spool files `0600`.
 
 `step_recovery_dir` is an ordinary context key, so the Rust runner counts it as
 an input of every bash and recipe step that can see it, whether or not the step
-mentions it. Runner #208 widened that coverage to bash steps; agent steps are
+mentions it. Agent steps are
 outside it. The key is set in every `default-workflow` run, and a key that
 cannot be saved makes its steps non-replayable, so `default-workflow`,
 `workflow-prep` and `workflow-design` name it in `recovery.persist.context`.

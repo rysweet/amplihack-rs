@@ -2,7 +2,6 @@
 title: Workflow context transport
 description: Source authority for verifier, completion, documentation and finalization consumers.
 type: reference
-updated: 2026-10-09
 ---
 
 # Workflow context transport
@@ -340,16 +339,12 @@ Before delimiter extraction, validation checks all five selected evidence fields
 Strings and Booleans are supported; absent/null fields remain conservative. A
 JSON number is a wrong type in all five, and in every other selected leaf but
 two: `finalization_assessment.pr_number` and `finalization_evidence.outcome.pr_number`
-also accept one, and render it as jq printed it (#2819). That exception is per
-key, as it already was for `pr_number` and `commits_ahead` in
-`workflow_finalization_metadata.sh`, and it is per key for a reason this PR
-reproduced: `git.dirty_worktree` is a blocker whose value is compared with the
-word `true`, so a JSON `1` there rendered as `"1"`, matched neither the blocker
-nor the empty value the live probe used to fire on, and let a worktree with
-uncommitted changes publish `EXISTING_OPEN_PR`. A blocker must not get weaker
-as a side effect of a type gate widening somewhere else.
+also accept one, and render it as jq printed it. That exception is per
+key. For example, `git.dirty_worktree` blocks publication when true.
+Treating JSON `1` as the string `"1"` could hide uncommitted work, so an
+unrecognized value requires a live probe.
 Wrong field/container types, malformed selected transport and embedded NUL in
-any extracted String no longer end the run (#2343). The field is treated as
+any extracted String do not end the run. The field is treated as
 unread, stale aliases do not repair it, and positive completion and explicit
 no-op do not override it. Finalization classifies on the run's real outcome
 instead. See
@@ -364,15 +359,14 @@ terminal state `assess-finalization` decided on them. The collected
 `git.dirty_worktree` record stands in for the live probe only when it says
 exactly `true` (the blocker) or exactly `false` (believed, and the probe is
 skipped). Every other value -- unread, `unknown`, `yes`, `1` -- is not an
-answer, so the worktree itself is asked, which it can always answer. Since #2809 it applies no
+answer, so the worktree itself is asked, which it can always answer. The script applies no
 rule of its own to reach a state: there is no reporting-failure rule, no
 completion-field rule and no no-op rule in bash. `FAILED_REPORTING`,
 `IMPLEMENTED_VERIFIED`, `ALLOW_NO_OP` and `HOLLOW_SUCCESS` are decisions the
 assessment reaches on the facts, which include the typed `finalizer_step_status`
-and the completion fields; `FAILED_INVALID_EVIDENCE` is no longer produced at
-all. Every such state remains subject to the blockers above, which precede the
-decision, and a state whose definition is an open pull request is not published
-when the decision names none (#2819). See
+and the completion fields. Finalization validation never selects
+`FAILED_INVALID_EVIDENCE`. The blockers above take precedence. A state that
+requires an open pull request is withheld if the decision names none. See
 [Terminal Classification](./default-workflow-agentic-finalization.md#terminal-classification).
 
 Validation emits one complete JSON Object with exactly these 19 String fields:
@@ -411,7 +405,9 @@ authority and use conservative evidence or structured failure. No error path
 may inject completion flags, scrape narrative for approval, or relax strict
 validation to make file transport appear successful.
 
-## Absence and corruption (#2343)
+<a id="absence-and-corruption-2343"></a>
+
+## Absence and corruption
 
 The reader distinguishes a value that is not there from a value that is wrong.
 Only the second is a bad-data status (`3`). Both can be reported: a context
@@ -423,7 +419,7 @@ says once why it carried nothing.
 | `AMPLIHACK_CONTEXT_FILE` set and the file is missing, unreadable, a symlink or a directory | `2` | empty | one `WARN` naming the path and the reason, at source time |
 | `AMPLIHACK_CONTEXT_FILE` set, a regular file that is not a single JSON object, or `jq` unavailable | `2` | empty | one `WARN` naming the path and the reason, at source time |
 | `AMPLIHACK_CONTEXT_FILE` not set at all | `2` | empty | empty |
-| Object-typed canonical key (`verdict_json`, `worktree_setup`, `pr_publish_result`, `finalization_assessment` and the like) declared with an empty default and not yet set (#1726) | `2` | empty | empty |
+| Object-typed canonical key (`verdict_json`, `worktree_setup`, `pr_publish_result`, `finalization_assessment` and the like) declared with an empty default and not yet set | `2` | empty | empty |
 | Field absent from a valid source | `2` | empty | empty |
 | Value present but unparseable, or containing a NUL byte | `3` | empty | the existing warning |
 | Unknown key | `3` | empty | the existing warning |
@@ -437,8 +433,7 @@ for any other key. Nothing is written to stderr at a read call: the file's
 state was already decided and reported, so repeating it per key would say the
 same thing a hundred times.
 
-Because that decision is made once, it is also the one place that can say why
-the file carried nothing, and since #2819 it does: one `WARN` line naming the
+One `WARN` line explains why the file supplied no data. It names the
 path (control characters removed, capped at 400 characters) and the reason --
 an empty path, a symlink, a directory, no such file, not a regular file, not
 readable, `jq` unavailable, or not exactly one JSON object. The status stays
@@ -453,7 +448,7 @@ Absence never grants success. A caller takes status `2` as "no data", reads the
 run's real outcome, and decides from that. Status `3` is kept for corrupt data
 only, so a typo in a key name cannot read as absence.
 
-The structural guarantees from #1538 are unchanged. The tier is chosen by the
+The tier is chosen by the
 presence of the name, so once `RECIPE_VAR_verdict_json` exists at any value,
 including empty, the legacy scalar is never consulted. A missing, symlinked or
 unparseable context file still suppresses fallback, and a symlink's target is
@@ -461,9 +456,8 @@ never read: the file was selected, so the legacy scalar stays out of reach
 whether or not the file turned out to hold anything.
 
 An unset empty object key is the common case on a run that never reached
-worktree setup or publish. Before this change it read as invalid context and
-disabled the open-PR check finalization had then (deleted by #2343); it now
-reads as empty and the run's real outcome is read instead.
+worktree setup or publish. It reads as empty so the caller can use the
+run’s actual outcome.
 
 Status `2` on an empty value applies only to object-typed canonical keys. An
 empty scalar key such as `branch_name` is a value and reads as empty with
@@ -485,7 +479,7 @@ workflow_finalization_metadata repo_path; echo "status=$?"
 # status=2
 ```
 
-Unset empty object key (#1726):
+Unset empty object key:
 
 ```bash
 unset AMPLIHACK_CONTEXT_FILE

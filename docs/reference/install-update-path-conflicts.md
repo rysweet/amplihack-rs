@@ -1,7 +1,6 @@
 ---
 title: Install/update PATH conflict reference
 description: Reference for Rust binary precedence, stale Python/uvx wrapper neutralization, PATH persistence, and install/update repair APIs.
-last_updated: 2026-07-10
 review_schedule: as-needed
 owner: amplihack-maintainers
 doc_type: reference

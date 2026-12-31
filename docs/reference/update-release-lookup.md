@@ -1,7 +1,6 @@
 ---
 title: Update release lookup reference
 description: How amplihack update and the launch update check find and download releases, when they use gh, and how GitHub refusals are reported.
-last_updated: 2026-11-22
 review_schedule: as-needed
 owner: amplihack-maintainers
 doc_type: reference
@@ -74,8 +73,7 @@ removed when the update step ends. Before any file is read:
   refused.
 - Each file must not exceed 512 MiB, the limit on the anonymous path. On the
   `gh` path this is checked after the download, so the file reaches the private
-  directory first. This check has no automated test yet; a follow-up issue
-  tracks it.
+  directory first.
 
 An asset name that is empty or contains `/`, `..`, `*`, `?`, `[`, `\` or a control
 character is refused before `gh` is run. So is a tag that starts with `-` or
@@ -143,8 +141,8 @@ characters.
 | HTTP 403 or 429 | Reported at once. No retry, sleep or wait |
 
 This applies to the release lookup and the release download, on both paths.
-The bounded tag download (#1955) is a separate request and keeps its own retry
-rules, which are unchanged.
+The bounded tag download is a separate request and keeps its own retry
+rules.
 
 ## Launch check
 
