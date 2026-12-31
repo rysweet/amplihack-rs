@@ -1,6 +1,8 @@
 # Agent Binary Routing
 
-`amplihack` supports four AI backends — `claude`, `copilot`, `codex`, and `amplifier` — each launched via the same `amplihack <tool>` pattern. This document explains how downstream components (recipe runner, hooks, sub-agents) know which backend is active, and why this matters.
+The recipe runner, hooks and sub-agents need to know which CLI you launched
+with `amplihack <tool>`. The resolver recognizes `agy`, `amplifier`, `claude`,
+`codex`, `copilot` and `gemini`.
 
 ## Contents
 
@@ -21,11 +23,12 @@
 
 The recipe runner, hooks, and various Python skill helpers must spawn new AI sessions on behalf of the user. They cannot hardcode the binary — if a user invokes `amplihack copilot` and triggers a recipe that spawns a follow-up session, that session must use `copilot`, not `claude`.
 
-Earlier iterations of `amplihack-rs` solved this by writing `AMPLIHACK_AGENT_BINARY` into the subprocess environment. This worked for direct child processes but degraded badly through:
+A child can inherit `AMPLIHACK_AGENT_BINARY` directly. Other processes may
+see a different environment or none of the caller's variables. Examples include
 
 - `tmux new-session -d` (which gives the command the tmux server's global
   environment, copied from whatever started the server, not the caller's; it
-  can hold another CLI's session markers. A detached launch now hands the
+  can hold another CLI's session markers. A detached launch hands the
   binary over with `$(amplihack agent-binary --shell)` inside the
   double-quoted command, which also removes them, see
   [Active Agent Binary](../reference/active-agent-binary.md#handing-the-binary-to-a-detached-launch))
@@ -36,15 +39,17 @@ Earlier iterations of `amplihack-rs` solved this by writing `AMPLIHACK_AGENT_BIN
 - sub-recipes that re-exec a fresh `amplihack` binary
 - Python `subprocess.run` calls that inherit a partially stripped env
 
-The result: a session started as `copilot` could end up running `claude` for late-arriving hooks or sub-recipes, and `SessionEnd` hooks would fail-silent looking for a `claude`-shaped file that did not exist.
-
 ## The solution: a config-driven resolver
 
-A single shared resolver (`amplihack_utils::agent_binary::resolve`) is now the only sanctioned way to determine the active binary. It consults these sources in order, falling through on missing or invalid input:
+A matching `user_config:<binary>` or `tmux_server:<marker>` tag ranks an
+inherited value at layer 3 or 4 respectively. The CLI passes the user's
+configuration and a check for server-held markers to the shared resolver,
+`amplihack_utils::agent_binary::resolve_detailed_configured`.
+It consults these sources in order, falling through on missing or invalid input:
 
 1. `AMPLIHACK_AGENT_BINARY` environment variable (explicit override), unless it
    is tagged `AMPLIHACK_AGENT_BINARY_SOURCE=default:<same binary>` as a parent's
-   guess (issue #1481), or `session:<same binary>` as a description of a
+   guess, or `session:<same binary>` as a description of a
    session amplihack launched or observed
 2. A live session marker: an environment variable the hosting CLI exports,
    such as `CLAUDECODE`, `CLAUDE_CODE_ENTRYPOINT` or `COPILOT_CLI`
@@ -66,7 +71,7 @@ is the reference for this order; this page explains why it looks the way it does
 ```mermaid
 flowchart TD
     A[Caller invokes resolve&#40;cwd&#41;] --> B{AMPLIHACK_AGENT_BINARY set?}
-    B -- yes --> T{Tagged default: or session:<br/>&lt;same binary&gt;?}
+    B -- yes --> T{Matching default, session,<br/>user_config or tmux_server tag?}
     T -- yes --> M
     T -- no --> V1[Validate against allowlist]
     V1 -- ok --> R1[Return env value]
@@ -93,11 +98,9 @@ Walk-up rules for the persisted launcher context:
   the walk continues upward.
   Every skipped file except a stale one is recorded with its path and reason
   (`agent_binary::resolve_detailed`), and `recipe run`'s stderr notice lists it
-  when the answer was inferred (issue #1525). Before that, an empty or
-  malformed file was dropped without a word, and a parent directory's file
-  could answer in its place.
+  when the answer was inferred.
 - Stop at the first `.git` boundary; do not cross into a parent repo.
-- Stop at the first world-writable or foreign-owned directory (issue #1335),
+- Stop at the first world-writable or foreign-owned directory,
   without reading a `.claude/runtime/launcher_context.json` in it. Such a file
   is still recorded, with the directory and why it is not trusted, so the
   notice names it rather than reporting only that no variable or marker was
@@ -125,12 +128,7 @@ in two places at start time:
 
 The launcher also removes every other CLI's session markers from the child.
 
-An untagged export would be layer 1, above every marker, and an environment
-variable cannot control where it ends up: tmux copies the environment of
-whatever starts its server into every later session, so one CLI's export would
-decide for another's session. The launcher's export only says which session it
-started, the same kind of evidence as `COPILOT_CLI`, so it ranks with the
-markers.
+tmux copies the starting process's environment to its server and later sessions. An untagged export from a Copilot session would therefore override a Claude Code marker in another pane. Tagging the launcher's choice as session evidence lets that pane's own marker win.
 
 The marker stripping is what keeps the ranking honest in the other direction.
 A Copilot session launched from a Claude Code shell would otherwise inherit
@@ -145,11 +143,10 @@ session markers of the CLI that invoked it, and exports the answer to
 `recipe-runner-rs` as `AMPLIHACK_AGENT_BINARY`. Steps run under the runner's
 curated environment, where those markers may be gone. When the answer came
 from the launcher context or the default layer, recipe run prints a notice on
-stderr naming the file it read, and any it skipped as unusable (#1525). Only an
-answer from layer 1 is exported untagged. One from the default layer is tagged
-`default:<binary>` (issue #1481), and one from a session marker or a launcher
-context `session:<binary>`, so that a step which starts a tmux server does not
-hand the run's answer to every later session on it as an instruction.
+stderr naming the file it read, and any it skipped as unusable. The runner receives
+a configured choice tagged `user_config:<binary>`, a default tagged
+`default:<binary>` and a marker or launcher context tagged `session:<binary>`.
+This keeps inherited values from becoming explicit overrides in later sessions.
 `session:claude` ranks ahead of every Copilot marker, so a Claude-hosted run's
 steps, which lose `CLAUDECODE` on the way down, are not taken over by a
 `COPILOT_CLI` that their tmux pane inherited.
@@ -160,17 +157,13 @@ overrode on stderr as well. For the same reason, an `AMPLIHACK_AGENT_BINARY`
 that fails validation is named whatever answered in its place, a session
 marker included.
 
-Inside `amplihack-rs`, code that picks the binary calls `resolve(&cwd)` rather
-than reading the env var directly. One older helper,
-`amplihack_utils::llm_client::detect_launcher`, still reads
-`AMPLIHACK_AGENT_BINARY` itself. It honours neither tag, and it does not check
-`CLAUDECODE`, the marker Claude Code exports. Nothing in amplihack calls it,
-so it decides nothing, and it was left as it was rather than taught a ranking
-that no caller exercises.
-Nothing in amplihack reads the variable's presence as a sign of running as a
-subprocess any more (issue #1525). Subprocess safety is decided as described in
-[COPILOT_SUBPROCESS_SAFE.md](../COPILOT_SUBPROCESS_SAFE.md), and a set
-`AMPLIHACK_AGENT_BINARY` plays no part in it.
+Use the shared resolver to pick a binary. The helper
+`amplihack_utils::llm_client::detect_launcher` reads `AMPLIHACK_AGENT_BINARY`
+directly and ignores source tags and `CLAUDECODE`.
+
+For subprocess safety, see
+[COPILOT_SUBPROCESS_SAFE.md](../COPILOT_SUBPROCESS_SAFE.md). Setting
+`AMPLIHACK_AGENT_BINARY` does not enable subprocess-safe mode.
 
 ```mermaid
 sequenceDiagram
@@ -190,17 +183,15 @@ sequenceDiagram
 
 ## Default: copilot
 
-The implicit default changed from `"claude"` to `"copilot"`. This affects only sessions where:
+The resolver falls back to `copilot` only when all of these are absent or unusable:
 
-- `AMPLIHACK_AGENT_BINARY` is unset (or is a tagged default guess), AND
-- No session marker is set, AND
-- No fresh, trusted `launcher_context.json` is found within the walk-up window
+- An explicit `AMPLIHACK_AGENT_BINARY` override
+- A live marker for this session
+- A configured `agent.binary`
+- A value or session marker supplied by the tmux server
+- A fresh, trusted `launcher_context.json` within the walk-up window
 
-For typical use the default never matters: the launcher exports
-`AMPLIHACK_AGENT_BINARY` tagged as its session, and a CLI session exports its
-own marker. The default
-only governs cold-start cases where none of those exist, and `amplihack recipe
-run` says so on stderr when it happens.
+`amplihack recipe run` reports this fallback on stderr.
 
 To force `claude` for a single command, prefix with
 `AMPLIHACK_AGENT_BINARY=claude`.
@@ -236,8 +227,6 @@ Installed settings register native hook commands such as:
 for each hook event. Missing or stale settings are detected by the install
 verifier and hook verification code, not by resolving script files.
 
-The user must take an explicit action — install the hook, switch binaries, or set the override. The system never silently runs `claude/session_end.py` in place of the missing `copilot/session_end.py`, and stub `session_end.py` files created solely to suppress the error are an architectural smell that the resolver is designed to reject. (See [PHILOSOPHY.md — Forbidden Patterns / Silent Fallbacks].)
-
 ## Security
 
 The resolver and hook paths are derived from values that may originate in user-controlled environment variables or files. To prevent injection and path-traversal:
@@ -259,4 +248,4 @@ The resolver and hook paths are derived from values that may originate in user-c
 - [Environment Variables](../reference/environment-variables.md#amplihack_agent_binary) — Env var reference
 - [Agent Configuration](../reference/agent-configuration.md) — Where this fits into broader config precedence
 - [Hook Specifications](../reference/hook-specifications.md) — Per-binary hook layout and event list
-- [Bootstrap Parity](./bootstrap-parity.md) — How the Rust CLI matches the Python launcher's environment contract
+- [Bootstrap Parity](./bootstrap-parity.md) — Installation order and Codex registration

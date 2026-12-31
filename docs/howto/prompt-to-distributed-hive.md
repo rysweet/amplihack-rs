@@ -54,6 +54,5 @@ use the `LocalEventBus` accessor directly.
 ## See also
 
 - [Hive Orchestration](../concepts/hive-orchestration.md)
-- [Hive Mind: Distributed Topology](../concepts/hive-mind-distributed.md)
 - [Deploy a Hive Swarm](./deploy-hive-swarm.md) (Azure deployment walkthrough)
 - [Hive API reference](../reference/hive-api.md)

@@ -360,6 +360,6 @@ All `PSC_*` environment variables are parsed through a `_env_int(name, default)`
 ## Related Documentation
 
 - [Configuration Reference](power-steering-checker-configuration.md) — All `PSC_*` environment variables
-- [Architecture Refactor Guide](../features/power-steering/architecture-refactor.md) — Module split rationale
+- The native stop hook separates transcript analysis, decisions and state storage.
 - [Power-Steering Overview](../features/power-steering/README.md) — Feature overview
 - [Customization Guide](../features/power-steering/customization-guide.md) — considerations.yaml reference

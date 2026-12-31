@@ -1,7 +1,6 @@
 ---
-title: "Bug Fix #3601: passed resets and session evidence in the rotator"
+title: "Passed resets and session evidence in the rotator"
 type: explanation
-issue: 3601
 files:
   - crates/amplihack-cli/src/commands/profile/rotate/overflow.rs
   - crates/amplihack-cli/src/commands/profile/rotate/affinity.rs
@@ -11,12 +10,7 @@ files:
   - crates/amplihack-cli/src/commands/profile/usage_cmd.rs
 ---
 
-# Bug Fix #3601: passed resets and session evidence in the rotator
-
-> Since issue #3988, a running session keeps a profile out only on a host
-> that cannot make the credit link, and the reason and ALERT below read
-> `link not possible` in place of `session running`. See
-> [The credit link](../reference/profile-command.md#the-credit-link).
+# Passed resets and session evidence in the rotator
 
 ## Logins whose stored reset has passed
 
@@ -33,22 +27,16 @@ failed-probe count, the hold after a swap and the home-key rule.
 
 ## Processes that are not sessions
 
-A process with `CLAUDE_CONFIG_DIR` set to a profile's directory makes the
-profile `session running`, and the rotator does not move onto it. Two kinds
-of process do not count. One is a child that `amplihack` starts for a usage
+A process with `CLAUDE_CONFIG_DIR` set to the profile directory can indicate a session. Two kinds of process do not count. One is a child that `amplihack` starts for a usage
 probe, a control request or an accepted-call check; each such child has
 `AMPLIHACK_PROFILE_PROBE_CHILD=1` in its environment. The other is an
 `amplihack profile usage`, `statusline`, `list` or `show` command, whether or
 not its environment can be read. A launcher, an unfamiliar command and other
-non-interactive work still make the profile `session running`.
+non-interactive work still count as session evidence.
 
 ## A credit login with a running session
 
-A credit login with a running session is not a target. After a swap, the
-session and the live login would both use the same login, and either could
-refresh its token. When no other login can be used, the ALERT reads
-`credit logins unavailable (session running): <profiles>`. Other ALERTs end
-with the same text in that case.
+A session blocks a move only where the host cannot make [the credit link](../reference/profile-command.md#the-credit-link). Without the link, two sessions could independently refresh the same login. The skip reason is `link not possible` and the ALERT can include `credit logins unavailable (link not possible): <profiles>`.
 
 ## A move onto a plan login near its limit
 
@@ -64,7 +52,4 @@ Parallel probes in one process record their usage one at a time, so one
 probe's record does not discard another's as busy. Other processes still
 use the bounded file lock. The probes run in parallel.
 
-## Installation
-
-Restart each running rotator. The lines are listed in the
-[profile command reference](../reference/profile-command.md).
+See the [profile command reference](../reference/profile-command.md) for log messages.

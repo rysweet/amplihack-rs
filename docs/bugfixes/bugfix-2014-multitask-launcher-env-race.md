@@ -1,8 +1,6 @@
 ---
-title: "Bug Fix #2014: multitask launcher tests no longer read the process profile variables"
+title: "Multitask launcher tests and the profile root variable"
 type: explanation
-issue: 2014
-updated: 2026-11-09
 files:
   - crates/amplihack-cli/src/commands/multitask/command_builder.rs
   - crates/amplihack-cli/src/commands/multitask/launcher.rs
@@ -13,16 +11,9 @@ files:
   - crates/amplihack-cli/src/commands/multitask/issue_2014_launcher_env.rs
 ---
 
-# Bug Fix #2014: Multitask Launcher Tests and the Profile Root Variable
+# Multitask Launcher Tests and the Profile Root Variable
 
-> **Issue:** [#2014](https://github.com/rysweet/amplihack-rs/issues/2014)
-
-The multitask launcher builders now take the environment as arguments. The
-tests pass an empty environment, so they no longer depend on what other tests
-in the same process do to `AMPLIHACK_CLAUDE_PROFILE` and
-`AMPLIHACK_CLAUDE_PROFILE_ROOT`. The only change in production behaviour is that
-`launch_workstream` no longer panics when any environment variable is not
-valid UTF-8.
+The launcher builders take the environment as arguments. Tests can supply an empty environment without depending on changes made by other threads.
 
 ## Contents
 
@@ -37,7 +28,7 @@ valid UTF-8.
 ## Cause
 
 `write_recipe_launcher` and `write_classic_launcher` build `run.sh` with
-`export` lines for the parent's Claude login profile (issue #1567). They read
+`export` lines for the parent's Claude login profile. They read
 `AMPLIHACK_CLAUDE_PROFILE` and `AMPLIHACK_CLAUDE_PROFILE_ROOT` from the
 process when they are called. A value that is set but not valid UTF-8 is
 refused, because dropping it could start the nested session under a
@@ -48,15 +39,11 @@ AMPLIHACK_CLAUDE_PROFILE_ROOT is set but is not valid UTF-8; refusing to start t
 ```
 
 libtest runs the tests of one binary on parallel threads of one process.
-`run_scripts_refuse_a_non_utf8_profile_root` set the root to `/\xff` under
-`env_lock()`, but `classic_launcher_script_is_lf_only_and_bash_valid` and
-`recipe_launcher_scripts_are_lf_only_and_bash_valid` read the variable
-without the lock. When the two overlapped, the launcher test failed with the
-error above. Each test passed when run alone.
+An `env_lock()` protects only tests that take it. A concurrent reader can still see a deliberately invalid profile root and fail while checking a script's syntax.
 
 ## The seam
 
-The two script builders and two new launcher functions take the profile
+The two script builders and two launcher functions take the profile
 getter and the auto-switch substitute as arguments. The original launcher
 functions keep their signatures and pass the production functions.
 
@@ -161,11 +148,8 @@ The following changes go with the seam:
   `with_profile_env(Some("work"), ..)` could reach the developer's real
   profile store through `substitute_inherited_profile`.
 - `issue_1570_launcher.rs` calls
-  `write_recipe_launcher_with(&ws, "amplihack claude", no_env, keep)` and no
-  longer has its own `without_profile` wrapper.
-- `issue_1966_criticality.rs`, which reached `main` after this fix was
-  written, makes the same call in its three launcher tests and imports
-  `no_env` and `keep` from `command_builder_tests.rs`.
+  `write_recipe_launcher_with(&ws, "amplihack claude", no_env, keep)`.
+- `issue_1966_criticality.rs` uses the same call and imports `no_env` and `keep` from `command_builder_tests.rs`.
 
 With an empty getter, `substitute_inherited_profile` and
 `ProfileStore::from_env()` are never called, so these tests do not read any
@@ -232,12 +216,7 @@ running. If the checks are pointed at `write_recipe_launcher` and
 
 ### `launch_workstream_tolerates_a_non_utf8_variable_and_sets_the_delegate`
 
-`launch_workstream` used to copy the process environment with
-`std::env::vars()` before it started `run.sh`. That call panics when any
-variable is not valid UTF-8, so `amplihack multitask` could crash instead of
-starting the workstream. The child now inherits the environment, and only
-`AMPLIHACK_DELEGATE` is set on its `Command`, so the child sees the same
-variables as before.
+`std::env::vars()` panics on non-UTF-8 values. `launch_workstream` lets the child inherit its environment and sets `AMPLIHACK_DELEGATE` directly on the command.
 
 The test sets `AMPLIHACK_CLAUDE_PROFILE_ROOT` to `/\xff` under `with_env`,
 launches a `run.sh` that writes `$AMPLIHACK_DELEGATE` to a file, waits for
@@ -274,7 +253,6 @@ done
   `with_env`. A test that only reads the variable gains no protection from
   that lock unless it takes the lock too.
 - `write_classic_launcher` writes `TASK.md` with the default umask, not 0600.
-  This is unchanged by this fix.
 
 ## Related
 

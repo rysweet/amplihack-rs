@@ -2,10 +2,8 @@
 title: "Draft PR metadata recovery and diagnostics"
 description: "GitHub draft metadata recovery, portable body transport, and sanitized errors through the pinned recipe runner."
 doc_type: reference
-last_updated: 2026-11-21
 review_schedule: as-needed
 owner: amplihack
-issue: 2306
 ---
 
 # Draft PR metadata recovery and diagnostics
@@ -16,9 +14,7 @@ exit status, and sanitized GitHub CLI stderr in both the structured message and
 the pinned recipe runner's serialized `StepResult.error`. Empty stderr receives
 an explicit explanation.
 
-The historical trigger on the four reported macOS runs remains unverified.
-
-This reference defines the publishing contract for issue #2306. It complements
+This reference complements
 the [existing title selection rules](bugfix-1968-publish-pr-merge-base-title.md)
 and [publish and finalize outcomes](../operations/workflow-resilience.md).
 
@@ -35,7 +31,6 @@ does not extend GitHub recovery behavior to Azure DevOps.
 - [Results and diagnostics](#results-and-diagnostics)
 - [Portability and diagnosis evidence](#portability-and-diagnosis-evidence)
 - [Test invocation](#test-invocation)
-- [Historical attribution](#historical-attribution)
 - [Behavioral verification contract](#behavioral-verification-contract)
 
 ## Invocation and configuration
@@ -74,7 +69,7 @@ files, and file counts and body listings use the existing merge-base diff rules.
 Each derivation operation is checked separately. A failed command, failed
 normalization, or unusable completed title activates recovery. Empty text,
 whitespace-only text, and an issue suffix without substantive title text are
-unusable. Appending ` (#2306)` cannot turn an empty base into a valid title.
+unusable. Appending ` (#123)` cannot turn an empty base into a valid title.
 
 Recovery follows two stages:
 
@@ -106,15 +101,15 @@ suffix. Normal issue and task titles retain conventional-prefix behavior.
 Derived references to other issues cannot become closing or claim signals.
 Diagnostics identify the title source or failed operation without echoing titles.
 
-The following title examples use issue #2306 and branch
-`feat/issue-2306-amplihack-rs-2306-p1`:
+The following title examples use issue #123 and branch
+`feat/draft-diagnostics`:
 
 | Available metadata | Result |
 | --- | --- |
-| Usable issue title `Fix draft PR diagnostics` | `fix: Fix draft PR diagnostics (#2306)` through normal selection |
-| Normal issue lookup unavailable; task line `Document PR recovery` | `docs: Document PR recovery (#2306)` through normal selection |
-| Derivation command fails; recovery issue title `Fix draft PR diagnostics` | A sanitized issue-derived title ending in ` (#2306)`; draft creation continues |
-| Derivation fails; recovery returns `{"title":42}` or `{"title":"   "}` | `Update feat/issue-2306-amplihack-rs-2306-p1 (#2306)` |
+| Usable issue title `Fix draft PR diagnostics` | `fix: Fix draft PR diagnostics (#123)` through normal selection |
+| Normal issue lookup unavailable; task line `Document PR recovery` | `docs: Document PR recovery (#123)` through normal selection |
+| Derivation command fails; recovery issue title `Fix draft PR diagnostics` | A sanitized issue-derived title ending in ` (#123)`; draft creation continues |
+| Derivation fails; recovery returns `{"title":42}` or `{"title":"   "}` | `Update feat/draft-diagnostics (#123)` |
 
 ## Body recovery
 
@@ -245,18 +240,9 @@ behavior in conditional contexts cannot serve as failure detection. Assignment
 failure statuses are captured in the `else` arm before subsequent commands can
 overwrite them.
 
-The historical command behind the four reported macOS failures is unknown.
-A blank-title hypothesis alone does not establish it, and `timeout` was available
-where the failures were reported. An injected failure establishes recovery behavior rather
-than a macOS portability diagnosis. Neither `head -c` nor another utility is
-identified as the cause without platform-backed evidence.
+### Choosing a temporary directory
 
-### Reproduced portability defect and correction
-
-The concrete defect is in **body-file transport**, not a proven blank-title
-failure: unqualified `mktemp` in `gh_pr_create_with_retry` and `write_body_file`
-can disregard the caller's designated temporary directory on macOS.
-
+On macOS an unqualified `mktemp` can disregard the caller's designated temporary directory.
 Apple's [shell_cmds-278 mktemp implementation](https://github.com/apple-oss-distributions/shell_cmds/blob/shell_cmds-278/mktemp/mktemp.c#L94-L115)
 turns a no-argument invocation into `-t tmp`, then prefers a successful
 `confstr(_CS_DARWIN_USER_TEMP_DIR)` lookup over `TMPDIR`. An explicit positional
@@ -266,67 +252,11 @@ also chooses the Darwin directory when `tmpdir` is unset. This matters when a
 process is given a writable `TMPDIR` and the host default is unavailable or
 outside its permitted filesystem. GNU `mktemp` uses `TMPDIR` for this invocation.
 
-The correction uses explicit `"${TMPDIR:-/tmp}/<purpose>.XXXXXX"` templates in
-the publisher **and** `workflow_body_file.sh`. Both files must change: otherwise
-the writer's two internal scratch files retain the same failure. The shared
-retry and provider captures likewise use private, atomic templates. There is no
-host-specific setting, new runtime dependency, or change to body transport.
-
-Reproducer platform: Linux x86_64, GCC 15.3.0; Apple `shell_cmds-278/mktemp.c`,
-SHA-256 `1c1fa511e9e8ab7692ef1a5d78578845fabb90c8941a8f1ec927dff85fd9da85`.
-This is a source-backed utility adapter, **not native Darwin execution**. The
-Apple implementation was compiled with `__APPLE__` and a tiny adapter for the
-Darwin-only `confstr` lookup. The adapter returns the chosen directory; option
-parsing, directory precedence, file creation, error status, and stderr come
-from Apple's unmodified implementation. Its complete adapter is:
-
-```c
-#include <stdlib.h>
-#include <string.h>
-size_t apple_temp_confstr(int name, char *buf, size_t len) {
-    const char *path = getenv("TEST_DARWIN_USER_TEMP_DIR");
-    if (!path) return 0;
-    size_t need = strlen(path) + 1;
-    if (len) { strncpy(buf, path, len); buf[len - 1] = 0; }
-    return need;
-}
-```
-
-Compile the downloaded Apple source and this adapter with:
-
-```sh
-gcc -D_GNU_SOURCE -D__APPLE__ -D_CS_DARWIN_USER_TEMP_DIR=65536 \
-  -Dconfstr=apple_temp_confstr apple-mktemp.c darwin-confstr.c -o apple-mktemp
-mkdir -p caller-tmp
-export TMPDIR="$PWD/caller-tmp"
-export TEST_DARWIN_USER_TEMP_DIR="$PWD/missing"
-./apple-mktemp
-./apple-mktemp "$TMPDIR/workflow.XXXXXX"
-```
-
-With `missing` absent, the first operation exited **1**, with empty stdout and
-`mkstemp failed on .../missing/tmp.<random>: No such file or directory` on
-stderr. The second exited **0**, creating a private file in `caller-tmp`.
-Running the actual old `gh_pr_create_with_retry` function under Bash 3.2.0
-with this Apple utility adapter exited **1**, producing no PR URL. Running the
-corrected function with the same adapter and a fake `gh` exited **0** and
-returned `https://github.com/owner/repo/pull/99`. No GitHub write occurred.
-
-The behavior test
-`apple_mktemp_directory_precedence_cannot_override_the_caller_tmpdir` models
-exactly this documented selection rule. It failed before the correction at
-`gh pr create stderr temp creation failed (exit 1)` and passed afterwards,
-including all inner body scratch files and their cleanup.
-
-No concrete GNU-only title command was established. Apple supports `head -c`,
-and title helpers also ran successfully under real Bash 3.2.0. The metadata
-recovery tests prove fault tolerance independently of this body-path diagnosis.
-The source-backed reproducer proves a general compatibility defect; it does
-**not** establish that any reported Mac had an unavailable Darwin temp directory.
+The publisher, `workflow_body_file.sh` and retry helpers use explicit `"${TMPDIR:-/tmp}/<purpose>.XXXXXX"` templates for private files, including the body writer's internal scratch files. `apple_mktemp_directory_precedence_cannot_override_the_caller_tmpdir` checks that the caller's directory is used and files are cleaned up.
 
 ### Test invocation
 
-The ordinary repository invocation for the new suite is:
+Run the metadata tests from the repository root.
 
 ```sh
 cargo test -p amplihack --test integration workflow_publish_pr_metadata
@@ -341,16 +271,7 @@ permissions, statuses and caller trap behavior. Each signalled process starts
 with the default action for SIGINT, SIGHUP and SIGTERM: Bash can neither trap
 nor reset a signal ignored on entry, and a background job of a non-interactive
 shell, such as auto-drive's QA run, inherits SIGINT ignored. Without that reset
-the SIGINT cases never end there. The suite has also been run once under a
-locally built GNU Bash 3.2.0, which verifies Bash syntax and semantics, not Darwin
-libc or every BSD utility. No repository script or CI job does this.
-
-### Historical attribution
-
-Original logs identifying the failed command in software-factory #180, #122,
-#109, and #114 were not supplied. Attribution remains **unverified**. Neither
-the injected metadata failures nor the reproduced temp-directory defect proves
-the cause of those runs.
+the SIGINT cases never end there.
 
 ## Behavioral verification contract
 

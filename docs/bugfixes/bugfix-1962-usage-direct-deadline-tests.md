@@ -1,27 +1,15 @@
 ---
-title: "Bug Fix #1962: load-independent deadline tests for the direct usage read"
+title: "Load-independent deadline tests for the direct usage read"
 type: explanation
-issue: 1962
 files:
   - crates/amplihack-cli/src/commands/profile/tests_usage_direct.rs
 ---
 
-# Bug Fix #1962: load-independent deadline tests for the direct usage read
+# Load-independent deadline tests for the direct usage read
 
-> **Issue:** [#1962](https://github.com/rysweet/amplihack-rs/issues/1962)
+The direct usage tests exercise one deadline shared by a `GET`, a refresh `POST` and a retried `GET`. A fake server delay close to a limit lets scheduler load decide which branch runs.
 
-This is a test-only change; no production code or constant was modified.
-
-## Cause
-
-Five tests in `tests_usage_direct.rs` check how the direct usage read spends
-one probe deadline across a `GET`, a refresh `POST` and a retried `GET`. Their
-fake-server delays sat a few hundred milliseconds from a limit. At a host load
-of about 33, a scheduler stall moved the read across the limit; for example
-`a_401_refresh_and_retry_share_one_deadline` saw no refresh `POST`. Each test
-passed when run alone.
-
-## The rule the tests now follow
+## Choosing delays
 
 1. A delay that decides a branch (refresh sent or skipped, answer in time or
    late) sits at least `SEND_MARGIN` (4 s) from the limit, or on the side of
@@ -59,10 +47,8 @@ mkdir -p "$TMPDIR"
 cargo test -p amplihack-cli --lib -- tests_usage_direct::
 ```
 
-The module takes about 7.5 s; the tests sleep rather than use the CPU.
 
 ## Related documents
 
 - [`amplihack profile` reference](../reference/profile-command.md)
-- [Bug Fix #1093](bugfix-1093-blarify-liveness-test-flake.md), a similar
-  timing fix by a different method.
+- The blarify poll tests isolate deadline decisions from writer scheduling.

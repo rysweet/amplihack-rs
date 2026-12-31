@@ -127,9 +127,8 @@ Agent reasoning is inherently variable-duration — architecture design may take
 30 seconds or 30 minutes depending on complexity. Hard timeouts cause premature
 kills that waste all prior work.
 
-`amplihack recipe run` sets no time limit on a run or a step
-([issue #3869](https://github.com/rysweet/amplihack-rs/issues/3869)): a
-`timeout:` in the YAML prints one line when the step passes it, and
+`amplihack recipe run` sets no time limit on a run or a step.
+A `timeout:` in the YAML prints one line when the step passes it, and
 `--step-timeout` has no effect. To end a run, stop it.
 See [Control step timeouts](../howto/run-a-recipe.md#control-step-timeouts).
 
@@ -141,7 +140,7 @@ See [Control step timeouts](../howto/run-a-recipe.md#control-step-timeouts).
 | Agent step for `git checkout` | Wastes tokens on deterministic work | Use a bash step |
 | Agent prompt without context vars | Agent has no information to work with | Interpolate `{{variables}}` |
 | Nested recipe without forwarding context | Sub-recipe runs with empty context | Pass required context explicitly |
-| `timeout_seconds` on agent step | Ends nothing (#3869); it only prints a line | Omit `timeout_seconds`; stop the run to end it |
+| `timeout_seconds` on agent step | Ends nothing; it only prints a line | Omit `timeout_seconds`; stop the run to end it |
 
 ## Example recipe sequence
 

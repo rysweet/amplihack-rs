@@ -1,57 +1,18 @@
 ---
-title: "Bug Fix #1968: merge-base diffs and issue-derived titles in the publish step"
+title: "Merge-base diffs and issue-derived titles in the publish step"
 type: explanation
-issue: 1968
 files:
   - amplifier-bundle/tools/workflow_publish_pr.sh
   - amplifier-bundle/recipes/workflow-publish.yaml
   - amplifier-bundle/recipes/tests/test-default-workflow-reliability.sh
 ---
 
-# Bug Fix #1968: merge-base diffs and issue-derived titles in the publish step
-
-> **Issue:** [#1968](https://github.com/rysweet/amplihack-rs/issues/1968)
+# Merge-base diffs and issue-derived titles in the publish step
 
 The publish step (`amplifier-bundle/tools/workflow_publish_pr.sh`, step 16 of
-`default-workflow`) builds the pull request title and body. It now measures the
+`default-workflow`) builds the pull request title and body. It measures the
 branch against its merge base, reports the full number of changed files, and
-takes the title from the issue rather than from a file-count template. The
-helper functions carry their own contracts in comments; this page records the
-problem, the decisions and the remaining risks.
-
-## Problem
-
-Three defects combined.
-
-1. **Two-dot diff.** The changed-file list and diff stat came from
-   `git diff "${BASE_REF}..HEAD"`, which compares the tip of the base with
-   `HEAD`. Once `main` moved on, every file changed on `main` since the branch
-   point appeared as a branch change, and could set the title's scope.
-2. **Count after truncation.** `CHANGED_COUNT` was counted after `head -40`, so
-   it never exceeded 40.
-3. **Template title.** The title was always
-   `Update <scope> with <N> changed files (#N)`, which said nothing about the
-   change and repeated the wrong count.
-
-For example, a branch that changed three files under `src/` and
-`amplifier-bundle/recipes/`, cut before `main` gained
-`.github/workflows/ci-1968.yml`, was titled
-`Update .github with 4 changed files (#1968)`. It is now titled
-`fix: workflow_publish_pr.sh titles PRs wrongly from a two-dot diff (#1968)`,
-and its body lists the three branch files under `3 files changed`.
-
-## Requirements and outcomes
-
-| ID | Requirement | Outcome |
-| --- | --- | --- |
-| A1 | Use the task description when the issue title is unavailable | Met, reading `RECIPE_VAR_task_description` only. The bare `TASK_DESCRIPTION` fallback was dropped: the runner omits it for large values and it can be inherited from an outer run (#1684). |
-| A2 | List and count files against the merge base | Met on the GitHub and Azure DevOps paths |
-| A3 | Report the true count; show at most 40 entries | Met |
-| A4 | Title from the issue, then the task, then the template | Met on the GitHub path |
-| A5 | Derived text cannot claim or close other issues | Met |
-| A6 | Derived text is treated as data | Met |
-| A7 | A failed lookup does not fail the publish | Met |
-| A8 | No change to no-diff, closed-obsolete and already-merged classification | Met. A branch with no net change against a moved base is still classed as having a diff; this predates #1968 and is out of scope. |
+selects the title from the first usable source. Comparing the tips directly can include files changed only on the base branch. Counting after truncating the displayed list would understate the size of large changes.
 
 ## Title sources
 
@@ -61,10 +22,10 @@ On the GitHub path the title comes from the first source that yields text:
 | --- | --- | --- |
 | 1 | The issue title, from `gh issue view` | yes |
 | 2 | The first non-blank line of `RECIPE_VAR_task_description`, without a leading Markdown heading marker (`# `, `## `) | yes |
-| 3 | The #929 template with the true count | no |
+| 3 | The changed-file template with the true count | no |
 
 Stderr names the source only (`PR title source: issue|task|template`), never
-the title text. Every title ends with ` (#<issue>)`.
+the title text. A linked issue adds the suffix ` (#<issue>)`.
 
 ## Design decisions
 
@@ -77,7 +38,7 @@ the title text. Every title ends with ` (#<issue>)`.
 - **Unchanged ranges.** `BRANCH_DIFF_STATUS`, `COMMITS_AHEAD` and
   `RECENT_COMMITS` keep `${BASE_REF}..HEAD`; for `rev-list` and `log` two dots
   already mean the branch's own commits.
-- **Full list, cut display.** The untruncated list feeds the count, the #929
+- **Full list, cut display.** The untruncated list feeds the count, the template
   scope, the `## Risk` section and the `Closes`/`Refs` choice. Only the body's
   display list stops at 40, followed by `- ... and <N-40> more`.
 - **Normalisation.** Keep the first 8 KiB, turn CR, LF and TAB into spaces,
@@ -125,9 +86,7 @@ the title text. Every title ends with ` (#<issue>)`.
   fence or a line starting with `<` switches the rest of the excerpt to
   ordinary mention protection because lists and HTML can change where code
   ends. Credential and issue-reference filtering still applies inside code.
-- **Cap.** At most 200 bytes including the ` (#N)` suffix, never splitting a
-  UTF-8 sequence, with trailing spaces and full stops removed. The suffix is
-  always kept because the claim check relies on it.
+- **Cap.** The 200-byte limit includes the suffix. For a linked issue, the claim check relies on that suffix, so only the title text is trimmed. The cut preserves UTF-8 characters and drops trailing spaces and full stops.
 - **Summary.** `Workflow-generated PR for #N: <title without suffix>.` is built
   from the capped title, so it shares the title's bound. The template keeps
   `Concise workflow-generated PR for <scope>.`
@@ -162,21 +121,15 @@ never executed, and the body Summary shows `` `@someone` ``.
 
 `scoped_pr_lookup` passes no `--expected-pr-title-prefix` to
 `workflow_pr_scope.sh` unless `EXPECTED_PR_TITLE_PREFIX` or
-`PR_EXPECTED_TITLE_PREFIX` is set, as `workflow_final_status.sh` and
-`workflow_pr_ready.sh` already did. Until this change it passed `Update` by
-default.
+`PR_EXPECTED_TITLE_PREFIX` is set.
 
 `workflow_pr_scope.sh` uses the prefix, with the head sha and the issue token,
 only to break a tie between several PRs, open or closed, that share the head
 and base. If exactly one candidate survives, it is chosen whatever its state;
 only when none survive does the lookup fall back to its primary key and prefer
-the open PR. Because the issue lookup is advisory, one branch can now carry
+the open PR. Because the issue lookup is advisory, one branch can carry
 both title styles: a run whose lookup failed opens `Update ...`, a later run
-`fix: ...`. With `Update` as the default, a closed `Update ...` PR beside an
-open `fix: ...` PR at the same head left one candidate, the closed PR, and the
-publish failed with `FAILED_CLOSED_UNMERGED`. With no default, both candidates
-survive and the open PR is adopted as `existing-open-pr`. Case 9 below covers
-this.
+`fix: ...`. Requiring `Update` could select a closed PR over an open one at the same head. With no default prefix, both survive and the open PR is adopted as `existing-open-pr`.
 
 ## Test matrix
 
@@ -209,9 +162,7 @@ Run it with:
 env -u RECIPE_VAR_task_description bash amplifier-bundle/recipes/tests/test-default-workflow-reliability.sh
 ```
 
-CI runs the same suite in the `Lint & Format` job, in the step
-`Recipes — default workflow reliability contracts (issues #929, #1968)`,
-with `HOME` set to a fresh directory. It takes about 70 seconds.
+CI runs the suite with `HOME` set to a fresh directory.
 
 ## Known risks
 
@@ -242,6 +193,5 @@ with `HOME` set to a fresh directory. It takes about 70 seconds.
   documents GitHub recovery when title or body derivation fails, and
   verified diagnostics through the pinned recipe runner; the successful
   title selection rules above remain in use.
-- [Bug Fix #929: PR titles and no-merge directives](bugfix-929-pr-title-and-no-merge.md)
-  introduced the scope rules the template title still uses.
+- [PR titles and no-merge directives](bugfix-929-pr-title-and-no-merge.md) explains how the template picks a scope.
 - [Default workflow overview](../workflows.md)

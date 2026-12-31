@@ -1,19 +1,8 @@
-# Five-Type Memory (Superseded)
+# Memory types and storage
 
-> Ported from legacy upstream `docs/memory/5-TYPE-MEMORY-GUIDE.md`.
-> The upstream page exists only as a redirect to current memory docs; the
-> redirect is preserved here for amplihack-rs users who follow links from
-> older READMEs or external references.
->
-> **See also:** [Memory Backend Architecture](./memory-backend-architecture.md) ·
-> [Memory Tree](./memory-tree.md) ·
-> [Agent Memory Quickstart](../howto/agent-memory-quickstart.md)
+`amplihack memory tree --type` accepts `conversation`, `decision`, `pattern`, `context`, `learning` and `artifact`. Use `artifact` for binary or large payloads.
 
-This older guide described an automatic 5-type memory flow with hook behavior
-and backend assumptions that are **not** the current source of truth for
-amplihack-rs.
-
-## Use These Docs Instead
+## Related documentation
 
 - [Agent Memory Quickstart](../howto/agent-memory-quickstart.md)
 - [Memory Backend Architecture](./memory-backend-architecture.md)
@@ -21,9 +10,7 @@ amplihack-rs.
 - [LadybugDB Reference](../reference/ladybug-reference.md)
 - [Memory Tree](./memory-tree.md)
 
-## Why This Page Was Retired
-
-The current docs separate two concerns that the 5-type guide conflated:
+## Choosing a backend
 
 - **The in-repo CLI memory backend** — exposed by the `amplihack memory`
   subcommands (`tree`, `export`, `import`, `clean`) and backed by either
@@ -33,14 +20,3 @@ The current docs separate two concerns that the 5-type guide conflated:
   goal-agent package that ships its own local `./memory/` directory and its
   own backend selection. See
   [Agent Memory Quickstart](../howto/agent-memory-quickstart.md).
-
-The older automatic-hook narrative and backend performance claims from the
-previous version of this page should not be treated as the current user
-guide.
-
-> **About the name.** "Five-type memory" refers to the original taxonomy of
-> `conversation`, `decision`, `pattern`, `context`, and `learning`. A sixth
-> type, `artifact`, was added later for binary or large-payload entries; the
-> page name is preserved for compatibility with older external links. All six
-> values are accepted by `amplihack memory tree --type` for backwards
-> compatibility — see [Memory Tree](./memory-tree.md) for the supported list.

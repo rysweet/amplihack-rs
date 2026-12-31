@@ -21,7 +21,8 @@ Any `Err` variant in the Copilot launch path triggers
 `ensure_node_for_copilot()`, which downloads an official Node.js binary
 distribution to `~/.amplihack/runtimes/` and prepends its `bin/` directory to
 `PATH`. Extraction uses atomic staging (`.extracting` temp directory, then
-rename) to prevent broken partial installs. In non-interactive mode the launch
+rename) to prevent broken partial installs. Before retrying, the bootstrap
+clears any leftover `.extracting` directory. In non-interactive mode the launch
 bootstrap is skipped, so nothing is downloaded. `amplihack install` reports the
 same errors as warnings and does not download Node.js during install.
 

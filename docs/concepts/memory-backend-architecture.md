@@ -18,15 +18,13 @@ regardless of which backend is active.
   - [Graph-db paths](#graph-db-paths)
 - [Hierarchical memory vs. flat memory](#hierarchical-memory-vs-flat-memory)
 - [The transfer layer](#the-transfer-layer)
-- [Migration path forward](#migration-path-forward)
 - [Related](#related)
 
 ---
 
 ## Why two backends?
 
-The original memory subsystem used LadybugDB (formerly Kuzu) exclusively — a graph database that
-delivers rich relationship queries and code-context enrichment, but requires
+LadybugDB supports relationship queries and code-context enrichment. It requires
 a native C++ shared library to link. This creates friction on
 platforms where the library is unavailable and couples every memory operation
 to the graph schema.
@@ -213,21 +211,6 @@ and defaults to graph-db for backward compatibility.
 
 See [Memory Export and Import Reference](../reference/memory-backend.md) for
 the complete format specification and security properties.
-
----
-
-## Migration path forward
-
-The remaining blocker for full SQLite migration is **LadybugDB parity**: the
-code-graph query and code-context enrichment features that the LadybugDB backend
-provides via `enrich_prompt_context_memories_with_code_context`. Until
-LadybugDB provides an equivalent, the graph-db backend is required for
-code-context-enriched recall.
-
-New installs and CI environments that do not use code-context enrichment
-should prefer the SQLite backend. Existing installs with a populated
-`memory_graph.db` continue to use graph-db automatically via
-auto-detection rule 3.
 
 ---
 

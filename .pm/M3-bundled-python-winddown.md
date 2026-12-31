@@ -28,7 +28,7 @@ the amplihack installation fully independent of a Python runtime.
 | Memory adapter completion | `crates/amplihack-memory/` | Code |
 | Python file removal | `amplifier-bundle/tools/*.py` | Deletion |
 | AC9 probe update | `crates/amplihack-cli/src/commands/doctor/` | Code |
-| Retirement direction doc | `docs/concepts/amplihack-retirement-direction.md` | Documentation |
+| Recipe execution | `recipe-runner-rs` runs the bundled YAML | Runtime |
 
 ## Dependencies
 

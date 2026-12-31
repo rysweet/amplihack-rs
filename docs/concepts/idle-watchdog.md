@@ -3,8 +3,7 @@
 > [Home](../index.md) > Concepts > Idle Watchdog
 
 > This page explains why amplihack supervises agentic child processes with idle
-> detection instead of wall-clock timeouts. It is the design rationale for
-> GitHub issue #867.
+> detection instead of wall-clock timeouts.
 
 **Type**: Explanation (Understanding-Oriented)
 
@@ -29,9 +28,9 @@ difference between two very different children:
 
 A wall-clock timeout kills both. Killing the first is a correctness bug: it
 discards good work, corrupts multi-turn agent state, and makes long tasks
-impossible. This is exactly what issue #867 fixes.
+impossible.
 
-## The Fix: Idle Detection
+## Idle Detection
 
 The idle watchdog watches **output**, not the clock.
 
@@ -73,8 +72,7 @@ signatures and configuration.
 
 ## Where It Applies
 
-Six subprocess call sites previously used wall-clock kills. All now defer to
-idle detection:
+The following subprocesses use idle detection.
 
 1. **Cascade steps** — advance on the child's real exit status, not elapsed time.
 2. **Multitask runs** — the default policy `continue-preserve` never kills on

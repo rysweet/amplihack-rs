@@ -10,26 +10,13 @@ in the new version take effect immediately.
 
 ## Problem
 
-Issue [#683](https://github.com/rysweet/amplihack-rs/issues/683).
-
 `amplihack update` performs two major steps:
 
 1. **Binary swap** — downloads and atomically replaces the on-disk binary.
 2. **Post-update repair install** — runs the new binary's
    `amplihack install --force-refresh` path.
 
-Prior to this fix, step 2 called `crate::commands::install::run_install`
-**in-process**. Because the old binary was still the running process image,
-the install step executed the **old** binary's code — not the newly downloaded
-version's code. Any fixes shipped in the new binary (such as PR
-[#687](https://github.com/rysweet/amplihack-rs/pull/687) removing stale XPIA
-hook file verification) would not take effect until the user manually ran
-`amplihack install` with the new binary.
-
-The result was a class of "phantom failures": users ran `amplihack update`,
-saw a success message, but the pre-update install logic — with its old bugs — had
-just re-staged assets. The new binary's fixes were present on disk but had
-never executed.
+Replacing an executable on disk leaves the running process on its old code. Calling install in that process would re-stage assets with the old installer and its checks. Starting the downloaded binary runs the matching installer immediately.
 
 The durable repair also prevents stale Python/uvx wrappers and stale installed
 `amplifier-bundle` assets from regaining control after update. Update must end
@@ -139,13 +126,10 @@ The new binary does. The old binary only replaces the two files in
 and then starts the new binary as a child. All bundle staging, link switching
 and cleanup run in that child.
 
-So the first update from 1.2.107 to a release with the
+The tested hand-off from 1.2.107 to the
 [versioned install layout](../concepts/versioned-install-layout.md#the-first-update-to-this-release)
-is safe for live recipe runs and needs no quiet window. The same hand-off has
-been in `amplihack update` since 0.9.69 (#690), so updates from 0.9.69 to
-1.2.106 should behave the same way, but only the 1.2.107 hand-off is tested.
-Installs older than 0.9.69 run the install in-process with their own code
-and re-stage the bundle in place; stop recipe runs before updating them.
+keeps live recipe runs working. Stop recipe runs before updating an install
+older than 0.9.69 because its updater replaces the bundle in place.
 
 Each release records the process that committed it in `.installed-by`
 (`version`, `exe`, `pid`, `post_update`). After an update, `post_update=1`
@@ -255,7 +239,7 @@ destination.
 
 ### Old binary without `--force-refresh`
 
-If an older binary (pre-#683) is somehow spawned as the subprocess, it will
+If an older binary is somehow spawned as the subprocess, it will
 not recognize the `--force-refresh` flag and clap will exit with an error.
 This is the correct behavior — it surfaces the version mismatch explicitly
 rather than silently running stale install code. The error message will
@@ -277,11 +261,9 @@ include the unrecognized flag name.
 | `crates/amplihack-cli/src/commands/install/framework_source.rs` | Chooses the source for `--force-refresh`: `--local`, a same-version `AMPLIHACK_HOME`, or the release tag. |
 | `crates/amplihack-cli/src/commands/install/tag_fetch.rs` | Fetches the tree for `v<binary version>` and checks its version. |
 | `crates/amplihack-cli/src/commands/install/bundle_compat.rs` | Validates source and staged framework bundles, rejects active `orch_helper.py` dependencies, and supports staged installed-bundle activation. |
-| `crates/amplihack-cli/src/cli_commands.rs` | `Commands::Install` gains a hidden `--force-refresh` flag (`#[arg(long = "force-refresh", hide = true)]`). |
+| `crates/amplihack-cli/src/cli_commands.rs` | `Commands::Install` accepts a hidden `--force-refresh` flag (`#[arg(long = "force-refresh", hide = true)]`). |
 | `crates/amplihack-cli/src/commands/mod.rs` | Destructures and passes `force_refresh` through to `run_install`. |
-| `crates/amplihack-cli/src/update/post_install.rs` | Unchanged. The closure injection pattern continues to work — the closure now spawns a subprocess instead of calling `run_install`. |
-
-No new crate dependencies introduced.
+| `crates/amplihack-cli/src/update/post_install.rs` | `run_post_update_install` invokes the installer closure unless installation is skipped. |
 
 ## Testing
 
@@ -294,7 +276,7 @@ No new crate dependencies introduced.
 | `exact_handoff_contract_matches_v1_2_107` | `update/tests/build_install_command.rs` | Argv is exactly `["install", "--force-refresh"]` and `AMPLIHACK_NO_UPDATE_CHECK`, `AMPLIHACK_NONINTERACTIVE` and `AMPLIHACK_POST_UPDATE_INSTALL` are set to `1`, as in 1.2.107 |
 | First update from 1.2.107 | `tests/issue_1954_first_install_restager.rs` | A stub old binary hands off as 1.2.107 does; `.installed-by` shows the new binary built and switched the release, and a live run finishes |
 | `update_check_source_includes_framework_restage` | `tests/bugfix_install_tests.rs` | Source-level assertion that `run_update` uses `build_install_command` (not `run_install` in-process) |
-| Existing `run_post_update_install` tests | `update/post_install.rs` | Skip-install intentional bypass, closure invocation, error propagation — all still pass unchanged |
+| `run_post_update_install` tests | `update/post_install.rs` | Skip-install bypass, closure invocation and error propagation |
 | PATH conflict resolver tests | `path_conflicts.rs` | User-bin first, candidate classification, unknown conflict reporting, inaccessible path handling, and manual repair decisions |
 | Stale wrapper repair tests | `tests/install_stale_wrapper_repair.rs` | Python wrapper quarantine, uvx wrapper quarantine, safe symlink handling, and no mutation of unknown executables |
 | Update repair flow tests | `tests/update_repair_flow.rs` | Update invokes the new binary's install repair path and ends with Rust-first resolution |
@@ -360,7 +342,3 @@ own update prompt. The `AMPLIHACK_NO_UPDATE_CHECK=1` env var set by
   how the update check is suppressed in the subprocess.
 - [Environment Variables Reference](../reference/environment-variables.md) —
   `AMPLIHACK_NO_UPDATE_CHECK`, `AMPLIHACK_NONINTERACTIVE`.
-- Issue [#683](https://github.com/rysweet/amplihack-rs/issues/683) — the
-  bug report that motivated this change.
-- PR [#687](https://github.com/rysweet/amplihack-rs/pull/687) — the XPIA
-  hook removal that exposed the stale-code problem.

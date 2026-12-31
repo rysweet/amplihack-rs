@@ -60,7 +60,7 @@ Set `RECIPE_RUNNER_ENGINE=rust` to use the full feature set.
 - [Choosing between quick-change, auto-drive-light and auto-drive-to-merge](#choosing-between-quick-change-auto-drive-light-and-auto-drive-to-merge)
 - [Creating Custom Recipes](#creating-custom-recipes)
 - [Integration with Amplihack](#integration-with-amplihack)
-- [UltraThink Recipe Runner Integration](./RECIPE_RUNNER_ULTRATHINK_INTEGRATION.md) - How ultrathink uses Recipe Runner for code-enforced workflow execution
+- [Rust runner execution](../concepts/recipe-runner-architecture.md)
 
 ## Documentation
 
@@ -73,23 +73,23 @@ Complete documentation for using the Recipe Runner:
 - **[Recipe Run Correlation Reference](../reference/recipe-run-correlation.md)** - Stable run IDs, log pointer schema, and result fields
 - **[Recipe Context Environment Export](../reference/recipe-context-environment.md)** - How context variables reach bash steps as environment variables (`$TASK_DESCRIPTION`, `$REPO_PATH`), the reserved-name denylist, and precedence
 - **[Tutorial: Propagate Recipe Context to Bash Steps](../tutorials/recipe-context-env-propagation.md)** - Hands-on walkthrough for top-level, nested, and skipped keys
-- **[Recipe Run Failure Cleanup](../RECIPE_RUN_FAILURE_CLEANUP.md)** - Deterministic descendant teardown, the fail-closed recursion-depth guard (`AMPLIHACK_SESSION_DEPTH` / `AMPLIHACK_MAX_DEPTH`), and caller git-state (`core.bare`) restoration on terminal failure (issue #964)
+- **[Recipe Run Failure Cleanup](../RECIPE_RUN_FAILURE_CLEANUP.md)** - Deterministic descendant teardown, the fail-closed recursion-depth guard (`AMPLIHACK_SESSION_DEPTH` / `AMPLIHACK_MAX_DEPTH`), and caller git-state (`core.bare`) restoration on terminal failure
 - **[Recipe CLI Examples](cli-examples.md)** - Real-world usage scenarios (development, testing, CI/CD, team workflows)
 - **[Workflow Provider Abstraction](../features/workflow-provider-abstraction.md)** - Provider-neutral tracking, change requests, terminal state, and stale cleanup through typed helpers
 - **[Recipe Simulation Reference](../reference/workflow-simulation.md)** - Deterministic fake-provider, fake-tool, and fake-agent simulation for recipe regression coverage
 - **[Step 03 Host-Aware Tracking Idempotency](../reference/recipe-step-03-idempotency.md)** - GitHub issue, Azure Boards work-item, and local tracking reuse/create contract
-- **[Tracking Issue Selection (#1595)](../reference/workflow-tracking-issue-selection.md)** - Explicit `issue_number`, marked and bare task-text references, and open-issue validation on GitHub
+- **[Tracking Issue Selection](../reference/workflow-tracking-issue-selection.md)** - Explicit `issue_number`, marked and bare task-text references, and open-issue validation on GitHub
 - **[Default Workflow Step 13 Validation](../reference/default-workflow-step-13-validation.md)** - Toolchain-aware outside-in local validation contract for the pre-commit gate
-- **[Step Outputs Ignore Inherited Bare Variables (#1561)](../reference/auto-drive-to-merge.md#step-outputs-ignore-inherited-bare-variables)** - The autodrive and workflow phase recipes read a step value only as `RECIPE_VAR_<key>`, and an object field only from that key's JSON; set a value with `-c <key>=<value>`. `NO_MERGE` is the one bare override, and it can only stop a merge
+- **[Step Outputs Ignore Inherited Bare Variables](../reference/workflow-terminal-state.md#inputs)** - The autodrive and workflow phase recipes read a step value only as `RECIPE_VAR_<key>`, and an object field only from that key's JSON; set a value with `-c <key>=<value>`. `NO_MERGE` is the one bare override, and it can only stop a merge
 - **[Workflow Terminal-State Reference](../reference/workflow-terminal-state.md)** - Target contract for development workflow completion evidence, no-op states, routed failure propagation, and `workflow_final_status.sh` API
 - **[How to Diagnose Workflow Terminal-State Failures](../howto/diagnose-workflow-terminal-state.md)** - Recovery guide for missing terminal evidence after planning, analysis, design, or worktree-only execution
 - **[Tutorial: Workflow Terminal-State Closure](../tutorials/workflow-terminal-state-closure.md)** - Walk through successful evidence, planning-only failure, and rerun behavior
 - **[Scoped Workflow Closure](../reference/scoped-workflow-closure.md)** - Persisted PR, process, and workstream ownership contract for default-workflow closure
-- **[Leak-Proof, Self-Healing Worktree Setup (#840)](issue-840-leak-proof-worktree.md)** - Orphan-worktree sweep and cleanup-on-failure for `step-04-setup-worktree`, with the `workflow_worktree_sweep.sh` helper API, the data-loss safety gate, and `AMPLIHACK_WORKTREE_STALE_SECS` configuration
-- **[Local Worktree Archives and the Sweep Lock (#2061)](issue-2061-sweep-local-archive.md)** - The step-4 orphan sweep keeps `refs/amplihack-archive/*` in the local clone, never pushes or runs the `pre-push` hook, and skips when another sweep of the same repository holds its lock
-- **[Relative-Path-Safe, Idempotent Worktree Setup (#1121)](issue-1121-relative-repo-path.md)** - Canonicalizes `repo_path` (`pwd -P`) and routes every `git worktree add` through a guarded `wt_add_idempotent` helper so `step-04-setup-worktree` reuses an already-present worktree instead of hard-failing with `already exists` (exit 128) under a relative `repo_path`
-- **[Re-runs Never Destroy an Existing Worktree's Work (#1565, #1626)](issue-1565-rerun-preserves-worktree.md)** - `step-04-setup-worktree` and consensus `step3-setup-worktree` keep a dirty or ahead branch and worktree untouched and move the re-run to a fresh branch via `workflow_worktree_deconflict.sh resolve --base`; how to continue the kept branch with `existing_branch`
-- **[Caller Branch Worktree Alias (#1762)](issue-1762-caller-branch-worktree-alias.md)** - When the target branch is checked out in the caller's clone, `step-04-setup-worktree` creates the task worktree on a local alias branch `<branch>--wt-<n>` tracking `origin/<branch>`, and later steps push with `git push origin HEAD:<branch>` and look the PR up by `<branch>`; covers the three stops (uncommitted changes, branch not on origin, unpushed commits), the default-branch exclusion and the `workflow_remote_branch.sh` resolver
+- **[Leak-Proof, Self-Healing Worktree Setup](issue-840-leak-proof-worktree.md)** - Orphan-worktree sweep and cleanup-on-failure for `step-04-setup-worktree`, with the `workflow_worktree_sweep.sh` helper API, the data-loss safety gate, and `AMPLIHACK_WORKTREE_STALE_SECS` configuration
+- **[Local Worktree Archives and the Sweep Lock](issue-2061-sweep-local-archive.md)** - The step-4 orphan sweep keeps `refs/amplihack-archive/*` in the local clone, never pushes or runs the `pre-push` hook, and skips when another sweep of the same repository holds its lock
+- **[Relative-Path-Safe, Idempotent Worktree Setup](issue-1121-relative-repo-path.md)** - Canonicalizes `repo_path` (`pwd -P`) and routes non-alias adds through a guarded `wt_add_idempotent` helper so `step-04-setup-worktree` reuses an already-present worktree instead of hard-failing with `already exists` (exit 128) under a relative `repo_path`
+- **[Re-runs Never Destroy an Existing Worktree's Work](issue-1565-rerun-preserves-worktree.md)** - `step-04-setup-worktree` and consensus `step3-setup-worktree` keep a dirty or ahead branch and worktree untouched and move the re-run to a fresh branch via `workflow_worktree_deconflict.sh resolve --base`; how to continue the kept branch with `existing_branch`
+- **[Caller Branch Worktree Alias](issue-1762-caller-branch-worktree-alias.md)** - When the target branch is checked out in the caller's clone, `step-04-setup-worktree` creates the task worktree on a local alias branch `<branch>--wt-<n>` tracking `origin/<branch>`, and later steps push with `git push origin HEAD:<branch>` and look the PR up by `<branch>`; covers the three stops (uncommitted changes, branch not on origin, unpushed commits), the default-branch exclusion and the `workflow_remote_branch.sh` resolver
 
 ## Why It Exists
 
@@ -350,39 +350,26 @@ amplihack ships with recipes covering the most common development workflows.
 | `ci-diagnostic`         | 5     | CI failure diagnosis and iterative fix loop             |
 | `quick-fix`             | 4     | Lightweight fix for simple, well-understood issues      |
 
-Recipes live in `~/.amplihack/.claude/recipes/`. Run `amplihack recipe list` to see all available recipes including any custom ones you have added.
+Run `amplihack recipe list` to see the recipes in the selected bundle or search directories.
 
 ### Choosing between quick-change, auto-drive-light and auto-drive-to-merge
 
 Three recipes take a task to a pull request with less supervision than `default-workflow` run by hand. They differ in how far they go and how much design work they do.
 
-**[PLANNED - Implementation Pending]** The auto-drive columns below describe
-the target authorization and finalization contracts. The current full composer
-defaults `no_merge` to `true` for the build without propagating it to final
-merging; passing it does not guarantee an open PR. Gate retirement is planned.
-See [current behavior and authority](../reference/auto-drive-to-merge.md#current-behavior-and-authority).
+| Recipe | Build | What happens after publication |
+| --- | --- | --- |
+| `quick-change` | One session for a small change. Over the default limits of 3 files or 150 lines, it hands the work to `default-workflow`. | Leaves the PR open for review. |
+| `auto-drive-light` | One session, followed by an eligibility check that informs the agent's review. | Runs the shared goal loop with `no_merge=true` by default. |
+| `auto-drive-to-merge` | Uses `autodrive-build` for work that needs the full workflow. | Runs the same loop with `no_merge=false` by default. |
 
-| | `quick-change` | `auto-drive-light` | `auto-drive-to-merge` |
-| --- | --- | --- | --- |
-| Build | One agent session | One agent session | `default-workflow`, including design and architect steps |
-| Ends at | An open PR | Verified open PR when merging disabled; confirmed merge when authorized | Verified open PR when merging disabled; confirmed merge when authorized |
-| Size check | Diff limits (3 files, 150 lines by default), hands over to `default-workflow` | Eligibility rules (300 lines, no new modules, public API, schema or recipe contract changes by default), escalates to `auto-drive-to-merge` | None |
-| Crusty review loop | No | Yes. A round whose findings are all minor ends the loop, and each finding is filed as its own follow-up issue linked to the task before merge | Yes, the same per-finding model |
-| Readiness and finalization | No | Shared agent steps and accepted evidence | Agent steps; all 13 criteria, captured authorization, expected-head protection, and platform confirmation |
-| Selected by smart-orchestrator | Yes, for small single-workstream tasks | No, run by name | No, run by name or skill |
-| Existing PR | Not supported | `pr_number` or `existing_branch` | `pr_number` or `existing_branch` |
-
-After implementation and validation, `no_merge=true` will keep a driven PR
-open. The planned defaults are `false` for full and `true` for light, with
-restrictions preserved through escalation. See the
-[planned verify-only guide](../howto/verify-pr-with-auto-drive.md).
-
-Use `quick-change` when you will review and merge the PR yourself. Use `auto-drive-light` for a small change that should be driven to merge without supervision. Use `auto-drive-to-merge` for a feature, a public interface change or anything that needs design.
+Both auto-drive recipes accept `pr_number` or `existing_branch` for an existing
+PR. The [goal loop](../reference/autodrive-goal-loop.md) checks the PR,
+handles review and repair, and can merge only with authorization.
+Set `no_merge=true` to leave a ready PR open.
 
 ```bash
-# [PLANNED] Requires implemented and tested invocation-wide authorization.
 amplihack recipe run auto-drive-light \
-  -c task_description="Clarify auto-drive readiness and merge outcomes in docs/reference/auto-drive-to-merge.md" \
+  -c task_description="Clarify auto-drive readiness and merge outcomes" \
   -c repo_path=. \
   -c no_merge=true
 ```
@@ -391,18 +378,9 @@ See [Quick-Change Recipe](../reference/quick-change-recipe.md), [Auto-Drive-Ligh
 
 ### Recipe Discovery
 
-The Recipe Runner automatically discovers recipes from these standard directories (in priority order):
-
-1. **Installed Package Path** — `site-packages/amplihack/amplifier-bundle/recipes/` (absolute, works from any directory)
-2. **Repository Root** — repo-root `amplifier-bundle/recipes/` (resolved via `Path(__file__)`, for editable installs)
-3. **User-Installed** — `~/.amplihack/.claude/recipes/` (custom user recipes)
-4. **CWD Bundle** — `amplifier-bundle/recipes/` (CWD-relative, legacy compatibility)
-5. **CWD Source** — `amplifier-bundle/recipes/` (CWD-relative, development)
-6. **Project-Specific** — `.claude/recipes/` (project-local recipes, can override)
-
-Later directories override earlier ones when recipe names collide. All bundled recipes are automatically available after installation without additional configuration.
-
-**Key Feature (v0.9.0)**: Recipe discovery includes the binary-relative path, ensuring all 16 bundled recipes are discoverable when you run amplihack from any working directory, not just from the amplihack repository itself.
+A named run uses the first matching recipe. The list command keeps the
+last parsed definition of each name. See [recipe discovery](recipe-discovery-troubleshooting.md#search-order)
+for the search order and the effect of selecting a bundle.
 
 ```bash
 # List all discovered recipes
@@ -524,21 +502,14 @@ amplihack recipe run my-workflow \
 
 **Problem**: `amplihack recipe list` shows no recipes or missing expected recipes.
 
-**Solution**: Recipe discovery automatically searches standard locations. Verify bundled recipes exist:
+**Solution**: Check the [search order](recipe-discovery-troubleshooting.md#search-order).
+List a directory directly to check what it supplies.
 
 ```bash
-# Check bundled recipe locations
-ls amplifier-bundle/recipes/*.yaml
-ls amplifier-bundle/recipes/*.yaml
-
-# Check user-installed recipes
-ls ~/.amplihack/.claude/recipes/*.yaml
-
-# Check project-specific recipes
-ls .claude/recipes/*.yaml
+amplihack recipe list ./amplifier-bundle/recipes
+amplihack recipe list ~/.amplihack/.claude/recipes
+amplihack recipe list ./.claude/recipes
 ```
-
-All bundled recipes (default-workflow, investigation, etc.) are automatically discovered. No manual installation required.
 
 ### Context Validation Errors
 
@@ -557,13 +528,11 @@ amplihack recipe run default-workflow \
   --context '{"task_description": "Add auth"}'  # ❌ JSON format not supported
 ```
 
-Context validation now provides immediate, actionable error messages indicating which variables are missing or malformed.
-
 ### Agent Reference Errors
 
 **Problem**: Recipe validation fails with "Agent not found" for `amplihack:agent-name`.
 
-**Solution**: All recipes use correct `amplihack:` namespace for agents:
+Use the `amplihack:` namespace when referring to a bundled agent.
 
 ```yaml
 # Correct agent reference
@@ -575,59 +544,26 @@ steps:
 # Wrong agent reference
 steps:
   - id: design
-    agent: architect  # ❌ Missing namespace (older format)
+    agent: architect  # ❌ Missing namespace
     prompt: "Design solution..."
 ```
 
-All bundled recipes have been updated to use proper `amplihack:` namespace references.
-
 ### Dry-Run JSON Issues
 
-**Problem**: Dry-run mode with conditional steps or `parse_json=true` produces invalid output.
-
-**Solution**: Dry-run now outputs valid mock JSON for conditional steps:
-
-```bash
-# Dry-run with JSON parsing steps
-amplihack recipe run default-workflow --dry-run
-
-# Expected output for parse_json steps
-[Step 5/22] parse-test-results (type: bash, parse_json: true)
-  Would execute: pytest --json-report
-  Would parse as JSON: {"mock": "data", "status": "dry-run"}
-  → Output: test_results
-
-# Conditional steps show evaluation
-[Step 10/22] deploy (condition: tests_pass)
-  Would evaluate condition: tests_pass = {"mock": "data"}
-  Condition would evaluate to: true
-  Would run agent: amplihack:deployment
-```
-
-Dry-run mode now handles all step types including bash commands with JSON parsing and conditional execution.
+Use `amplihack recipe run default-workflow --dry-run` to preview steps
+without running their commands. For a step with `parse_json: true`, check
+the producing command's actual output before relying on it in a condition.
+A preview cannot verify the JSON that command will emit.
 
 ### YAML Syntax Errors
 
-**Problem**: Recipe validation fails with YAML parse errors.
-
-**Solution**: All recipe YAML files have been validated and parse successfully:
+Check the recipe before running it.
 
 ```bash
-# Validate before running
 amplihack recipe validate my-recipe.yaml
-
-# Expected successful validation output
-Validating my-recipe.yaml...
-  [OK] Valid YAML syntax
-  [OK] Required fields present (name, steps)
-  [OK] All step IDs unique
-  [OK] Agent references valid
-  [OK] Template variables resolve
-
-Recipe "my-recipe" is valid (5 steps)
 ```
 
-All bundled recipes pass YAML validation without errors.
+If validation fails, correct the reported errors and run the check again.
 
 ## Integration with Amplihack
 

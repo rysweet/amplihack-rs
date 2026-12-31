@@ -175,4 +175,3 @@ guide to restore the correct lockfile entry.
 - [Fix the cxx-build Pin CI Failure](../howto/fix-cxx-build-ci-failure.md) — Restore the Cargo.lock pin after a failed CI check
 - [cxx documentation](https://cxx.rs/) — Official cxx bridge reference
 - [lbug Rust crate](https://docs.rs/lbug/0.15.3) — LadybugDB 0.15.3 API reference
-- [GitHub Issue #35](https://github.com/rysweet/amplihack-rs/issues/35) — Original linker error report

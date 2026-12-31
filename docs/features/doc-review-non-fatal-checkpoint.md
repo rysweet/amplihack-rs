@@ -2,7 +2,6 @@
 title: Nonfatal documentation review
 description: Preserve durable work while making documentation follow-up visible.
 type: explanation
-updated: 2026-10-08
 ---
 
 # Nonfatal documentation review

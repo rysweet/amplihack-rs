@@ -75,7 +75,7 @@ amplihack recipe run default-workflow \
 
 ## The Two-Plane Split
 
-Issue 107 deliberately separates **workflow safety enforcement** from **observer liveness detection**.
+The workflow separates **workflow safety enforcement** from **observer liveness detection**.
 
 | Plane          | Responsibilities                                                                                                                 | Does not do                                                                  |
 | -------------- | -------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |

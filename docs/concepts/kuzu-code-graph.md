@@ -13,7 +13,7 @@ relationships between them.
 - [blarify: consumption vs. generation](#blarify-consumption-vs-generation)
 - [SCIP: the primary ingestion path](#scip-the-primary-ingestion-path)
 - [Why scip-python is not Python delegation](#why-scip-python-is-not-python-delegation)
-- [Known gap: native blarify generation](#known-gap-native-blarify-generation)
+- [Index sources](#index-sources)
 - [On-disk layout](#on-disk-layout)
 - [Security model](#security-model)
 - [Related](#related)
@@ -187,24 +187,9 @@ tool use.
 
 ---
 
-## Known gap: native blarify generation
+## Index sources
 
-**Scope boundary for issue #77:**
-
-Generating `blarify.json` natively in Rust (replacing the Python tree-sitter
-blarify tool) is *not* part of this project's scope. Doing so would require
-porting 20+ tree-sitter language parsers — a multi-month effort tracked
-separately as issue #78.
-
-The current position:
-
-| Capability | Status |
-|-----------|--------|
-| Consume `blarify.json` from any source | ✅ Implemented |
-| Index via SCIP (no blarify needed) | ✅ Implemented |
-| No `python blarify` subprocess on the live path | ✅ Verified by probe |
-| Invoke `blarify` binary (if installed) as external tool | Acceptable, not yet needed |
-| Generate blarify JSON natively in Rust | ⏳ Issue #78 |
+The graph consumes `blarify.json` or indexes SCIP data directly. Importing an existing JSON graph does not require running the Python blarify tool.
 
 ---
 

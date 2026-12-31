@@ -19,7 +19,7 @@ gateway without embedding or operating LiteLLM:
 Intelligent guidance system that prevents common mistakes and ensures work completeness:
 
 - [Overview](power-steering/README.md)
-- [Architecture Refactor](power-steering/architecture-refactor.md)
+- The stop hook separates transcript analysis, decisions and state storage.
 - [Configuration](power-steering/configuration.md)
 - [Customization Guide](power-steering/customization-guide.md)
 - [Worktree Support](power-steering/worktree-support.md)
@@ -27,34 +27,33 @@ Intelligent guidance system that prevents common mistakes and ensures work compl
 
 ## Self-Heal
 
-- [Auto-Restage Framework Assets on Version Change](self-heal-asset-restage.md) — startup-time version-stamp check that re-runs `amplihack install` automatically when the binary version no longer matches `~/.amplihack/.installed-version`.
+- [Auto-Restage Framework Assets on Version Change](self-heal-asset-restage.md) — startup re-stages assets when the version stamp is missing, invalid or older than the binary. Launch repairs hook registrations separately.
 
 ## Update Check
 
-- [Post-Update Install — Re-exec New Binary](update-reexec-new-binary.md) — after `amplihack update` downloads a new binary, the post-update install step spawns the **new** binary as a subprocess instead of running the old binary's compiled-in install code (issue [#683](https://github.com/rysweet/amplihack-rs/issues/683)).
+- [Post-Update Install — Re-exec New Binary](update-reexec-new-binary.md) — after `amplihack update` downloads a new binary, the post-update install step spawns the **new** binary as a subprocess instead of running the old binary's compiled-in install code.
 - [Install/Update PATH Conflict Handling](../reference/install-update-path-conflicts.md) — detects stale system binaries that shadow `~/.local/bin`, prefers safe user-local update targets, and reports manual sudo repair guidance without attempting privileged writes.
-- [Framework Bundle Compatibility](../reference/framework-bundle-compatibility.md) — validates smart-orchestrator source and staged bundles so stale monolithic recipes cannot survive install/update repair (issue [#734](https://github.com/rysweet/amplihack-rs/issues/734)).
-- [Startup Self-Update Prompt — Subprocess-Safe Skip](startup-update-prompt-subprocess-safe.md) — startup self-update prompt skips automatically in CI, delegated agents, non-TTY stdin, with `--subprocess-safe`, or when `AMPLIHACK_NONINTERACTIVE` is set; emits a single skip-line to stderr (issue [#625](https://github.com/rysweet/amplihack-rs/issues/625)). `AMPLIHACK_AGENT_BINARY` names the agent CLI and does not suppress it (issue [#1525](https://github.com/rysweet/amplihack-rs/issues/1525)).
+- [Framework Bundle Compatibility](../reference/framework-bundle-compatibility.md) — validates smart-orchestrator source and staged bundles so stale monolithic recipes cannot survive install/update repair.
+- [Startup Self-Update Prompt — Subprocess-Safe Skip](startup-update-prompt-subprocess-safe.md) — startup self-update prompt skips automatically in CI, delegated agents, non-TTY stdin, with `--subprocess-safe`, or when `AMPLIHACK_NONINTERACTIVE` is set; emits a single skip-line to stderr. `AMPLIHACK_AGENT_BINARY` names the agent CLI and does not suppress it.
 
 ## Workflow Recovery
 
 - [Workflow-Owned PR Recovery Readiness](pr-recovery-readiness.md) — recover existing pull requests through `default-workflow`, reuse the PR branch, verify hook and additive-copy readiness, and finalize only through workflow-owned steps.
-- [Ancestry-Aware Step 15 Publish](workflow-publish-ancestry-aware-step15.md) — `workflow-publish` step 15 integrates with its upstream by branch ancestry: fast-forward when `behind == 0`, fail closed with structured `ahead=`/`behind=`/`merge_base=` evidence when histories diverge, and never blind-rebase already-integrated commits. Includes the PR #980 brick-rule cleanup that trims `workflow-publish.yaml` back under the 400-line limit (issue [#978](https://github.com/rysweet/amplihack-rs/issues/978)).
+- [Ancestry-Aware Step 15 Publish](workflow-publish-ancestry-aware-step15.md) — step 15 pushes directly when the upstream can fast-forward and reports the merge base and commit counts on divergence.
 - [Existing Branch Finalization Runbook](post-v0977-finalization.md) — inspect,
-  preserve, validate, publish, and merge an already-implemented branch; includes
-  the post-v0.9.77 issue-658 branch as the concrete example.
+  preserve, validate, publish and merge an already-implemented branch.
 - [Recipe Subprocess and Hook Input Contracts](../howto/validate-recipe-subprocess-hook-contract.md) — recipe-runner child environment and hook input compatibility contract; see the [recipe environment reference](../reference/recipe-executor-environment.md#recipe-runner-subprocess-launch) and [hook input contract](../reference/hook-specifications.md#hook-input-json-contract).
 - [Workflow Provider Abstraction](workflow-provider-abstraction.md) — provider-neutral tracking, change-request publication, terminal state, and stale cleanup through typed helpers and provider adapters.
 - [Provider-Aware Workflow Tracking](dual-provider-workflow.md) — compatibility entry point for the provider-neutral workflow contract.
-- [Non-Fatal Documentation Review Checkpoint](doc-review-non-fatal-checkpoint.md) — a failed `step-06b-documentation-review` no longer reports a generic FAILURE after durable side effects (pushed commit, opened/merged PR, posted review thread) already landed; the workflow checkpoints partial success, surfaces the artifact references, and ends in a degraded-success state with a `WARNING` + `NEEDS_ATTENTION` follow-up (issue [#834](https://github.com/rysweet/amplihack-rs/issues/834)).
+- [Non-Fatal Documentation Review Checkpoint](doc-review-non-fatal-checkpoint.md) — if the review fails or returns no feedback, the checkpoint reports `NEEDS_ATTENTION` with a warning and any available branch, commit or PR references. The workflow continues.
 
 ## Install Provisioning
 
-- [Best-Effort Mermaid CLI Provisioning](mermaid-cli-best-effort-install.md) — `amplihack install` provisions the Mermaid CLI (`mmdc`, npm `@mermaid-js/mermaid-cli`) on a best-effort basis so the `pr-guide` skill can render mermaid diagrams to images locally for Azure DevOps. Without `mmdc`, the skill keeps diagrams as source on Azure DevOps targets that do not render them, and sends no diagram text to any outside site. A failed or skipped install warns and continues (never blocks install); disable entirely with `AMPLIHACK_SKIP_MMDC=1` (issue [#828](https://github.com/rysweet/amplihack-rs/issues/828)).
+- [Best-Effort Mermaid CLI Provisioning](mermaid-cli-best-effort-install.md) — `amplihack install` provisions the Mermaid CLI (`mmdc`, npm `@mermaid-js/mermaid-cli`) on a best-effort basis so the `pr-guide` skill can render mermaid diagrams to images locally for Azure DevOps. Without `mmdc`, the skill keeps diagrams as source on Azure DevOps targets that do not render them, and sends no diagram text to any outside site. A failed or skipped install warns and continues (never blocks install); disable entirely with `AMPLIHACK_SKIP_MMDC=1`.
 
 ## Workflow Guardrails
 
-- [Skill-to-Agent Redirect](skill-to-agent-redirect.md) — the `PreToolUse` hook intercepts a `Skill` call naming an agent-only target (for example `prompt-writer`), blocks it with a non-fatal redirect to agent execution, and prevents the copilot runtime's `Skill not found` abort from silently skipping the requirements-clarification phase (issue [#838](https://github.com/rysweet/amplihack-rs/issues/838)). See the [API reference](../reference/skill-agent-redirect-api.md).
+- [Skill-to-Agent Redirect](skill-to-agent-redirect.md) — the `PreToolUse` hook intercepts a `Skill` call naming an agent-only target (for example `prompt-writer`), blocks it with a non-fatal redirect to agent execution, and prevents the copilot runtime's `Skill not found` abort from silently skipping the requirements-clarification phase. See the [API reference](../reference/skill-agent-redirect-api.md).
 
 ## Signal Channel
 

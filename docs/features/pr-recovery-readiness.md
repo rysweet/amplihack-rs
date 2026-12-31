@@ -9,7 +9,7 @@ manual merge.**
 ## Quick Navigation
 
 - [How to recover an existing PR with `default-workflow`](../howto/recover-existing-pr-with-default-workflow.md)
-- [Tutorial: recover PR 579 readiness](../tutorials/pr-recovery-readiness.md)
+- [Tutorial: check readiness after an interrupted PR](../tutorials/pr-recovery-readiness.md)
 - [PR recovery readiness reference](../reference/pr-recovery-readiness.md)
 
 ## What This Feature Does
@@ -34,13 +34,6 @@ long-running required check is still in progress and the GitHub merge state is
 blocked by branch protection. The workflow reports that state instead of
 bypassing it.
 
-PR 579 is the concrete recovery example used by the companion tutorial. Its
-recovery branch is:
-
-```text
-fix/issues-577-578-copilot-hooks-and-additive-copy
-```
-
 For exact-head no-op recovery, the head gate fails closed unless all three
 values match:
 
@@ -48,7 +41,7 @@ values match:
 local HEAD == PR headRefOid == expected_head_sha
 ```
 
-and the recovered pull request remains `rysweet/amplihack-rs#579`.
+The workflow must also recover the requested pull request.
 
 ## Quick Start
 
@@ -80,8 +73,8 @@ The workflow records a recovery identity block before it mutates or publishes:
 {
   "pr_recovery": {
     "repository": "rysweet/amplihack-rs",
-    "pr_number": 579,
-    "existing_branch": "fix/issues-577-578-copilot-hooks-and-additive-copy",
+    "pr_number": 123,
+    "existing_branch": "fix/hook-installation",
     "branch_reused": true,
     "replacement_branch_created": false,
     "manual_merge_performed": false
@@ -252,8 +245,8 @@ usable.
 ```json
 {
   "workflow_publish": {
-    "target_pr": 579,
-    "target_branch": "fix/issues-577-578-copilot-hooks-and-additive-copy",
+    "target_pr": 123,
+    "target_branch": "fix/hook-installation",
     "changes_required": true,
     "pushed": true,
     "replacement_branch_created": false
@@ -266,13 +259,13 @@ usable.
 ```json
 {
   "workflow_finalize": {
-    "pr_number": 579,
+    "pr_number": 123,
     "final_status": "ready",
     "hook_readiness": "ready",
     "additive_copy_readiness": "ready",
     "manual_merge_performed": false,
     "evidence": [
-      "PR #579 branch reused",
+      "PR #123 branch reused",
       "Copilot plugin hook registration verified",
       "mapped directory replacement verified",
       "publish complete or not required"
@@ -289,7 +282,7 @@ workflow-owned changes:
 ```json
 {
   "workflow_finalize": {
-    "pr_number": 579,
+    "pr_number": 123,
     "head_sha": "8fb46865fb4412038b9313a62c02cc5aa0693132",
     "final_status": "ready",
     "changes_required": false,
@@ -317,7 +310,7 @@ Valid final statuses are:
 
 | Status | Meaning |
 | --- | --- |
-| `ready` | Recovery completed and PR 579 is ready for normal workflow-managed completion. |
+| `ready` | Recovery completed and the PR is ready for normal workflow-managed completion. |
 | `blocked` | Recovery stopped on a concrete remaining blocker. |
 | `finalized` | The workflow completed its permitted finalization path. |
 
@@ -326,6 +319,6 @@ Manual merge is never part of this feature's recovery contract.
 ## Related Documentation
 
 - [How to recover an existing PR with `default-workflow`](../howto/recover-existing-pr-with-default-workflow.md)
-- [Tutorial: recover PR 579 readiness](../tutorials/pr-recovery-readiness.md)
+- [Tutorial: check readiness after an interrupted PR](../tutorials/pr-recovery-readiness.md)
 - [PR recovery readiness reference](../reference/pr-recovery-readiness.md)
 - [amplihack install reference](../reference/install-command.md)

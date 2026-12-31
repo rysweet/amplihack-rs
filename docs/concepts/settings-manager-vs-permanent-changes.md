@@ -4,15 +4,15 @@ Understanding when to use backup/restore patterns versus direct configuration wr
 
 ## The Backup/Restore Pattern
 
-SettingsManager implements a classic backup/restore pattern:
+In pseudocode, a settings manager can save and restore a session's settings.
 
-```rust
+```text
 class SettingsManager:
     def __enter__(self):
         self.backup = read_current_settings()
         return self
 
-    def __exit__(self):
+    def __exit__(self, exc_type, exc, traceback):
         restore_settings(self.backup)
 ```
 
@@ -22,8 +22,7 @@ This pattern is **correct** for temporary changes that should revert.
 
 Using SettingsManager for permanent changes creates a bug:
 
-```rust
-# BUGGY CODE (pre-v0.9.1)
+```text
 with SettingsManager() as settings:
     # 1. SettingsManager creates backup WITHOUT hooks
     backup = read_settings()  # No hooks yet
@@ -53,7 +52,7 @@ with SettingsManager() as settings:
 
 **Example - Testing temporary feature:**
 
-```rust
+```text
 with SettingsManager() as settings:
     settings.enable_experimental_feature()
     run_tests()
@@ -69,10 +68,9 @@ with SettingsManager() as settings:
 - System-wide configuration
 - Setup and installation operations
 
-**Example - Installing hooks (v0.9.1+):**
+**Example - Installing hooks:**
 
-```rust
-# CORRECT CODE (v0.9.1+)
+```text
 def launch_interactive():
     ensure_settings_json()  # Direct write
     # No backup/restore - hooks persist
@@ -112,33 +110,9 @@ New Production State (changes persist)
 | Is this user configuration?        | No             | Yes          |
 | Is this part of installation?      | No             | Yes          |
 
-## The Fix (Issue #2335)
+## Persisting hooks
 
-**Before (Buggy):**
-
-```rust
-def launch_interactive():
-    with SettingsManager() as settings:  # Creates backup WITHOUT hooks
-        ensure_settings_json()           # Adds hooks
-        # ... session ...
-        # On exit: restores backup WITHOUT hooks (BUG)
-```
-
-**After (Fixed):**
-
-```rust
-def launch_interactive():
-    ensure_settings_json()  # Direct write - hooks persist
-    # ... session ...
-    # On exit: hooks remain in settings.json
-```
-
-**Impact:**
-
-- Hooks persist across sessions
-- No more "hook not found" errors
-- Simpler code (removed ~15 lines)
-- Correct abstraction usage
+Write permanent hook settings outside a temporary backup and restore block. Otherwise restoring the backup at exit can remove the hooks the session just installed.
 
 ## Architecture Principle
 
@@ -155,7 +129,7 @@ def launch_interactive():
 
 Context managers (with statements) are inherently designed for cleanup:
 
-```rust
+```text
 with open(file) as f:    # Open
     process(f)           # Use
     # Automatic close on exit
@@ -171,30 +145,15 @@ SettingsManager follows this pattern - it's **supposed to** revert changes.
 
 For permanent changes, use direct operations:
 
-```rust
+```text
 config = load_config()
 config.update(permanent_changes)
 save_config(config)
 # Changes persist - no automatic revert
 ```
 
-## Future Considerations
-
-If temporary hook configuration is needed:
-
-```rust
-# Hypothetical future use case
-def test_with_temporary_hooks():
-    with SettingsManager() as settings:  # OK for temporary testing
-        settings.add_test_hooks()
-        run_integration_tests()
-        # On exit: test hooks removed automatically
-```
-
-Key difference: Explicitly intended as temporary, clearly documented as such.
-
 ## Related Documentation
 
-- [Changelog v0.9.1](../features/power-steering/changelog-v0.9.1.md) - Complete fix details
+- Verify that hook registration survives session exit.
 - [Hook Configuration Guide](../howto/configure-hooks.md) - Hook setup and persistence
 - [Troubleshoot Hooks](../howto/configure-hooks.md) - Diagnosing hook issues

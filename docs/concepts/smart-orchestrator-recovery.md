@@ -2,7 +2,6 @@
 title: Smart-orchestrator recovery
 description: Adaptive routing recovery and the entry point for durable usage-limit relaunch recovery.
 doc_type: explanation
-last_updated: 2026-11-11
 ---
 
 # Smart-Orchestrator Recovery
@@ -122,14 +121,10 @@ legitimate but minimal output.
 
 ## Issue dedup integration
 
-Currently, the `file-routing-bug` step creates issues with **no dedup
-guards**. Each routing failure files a new issue regardless of whether an
-identical one exists. This is the primary source of duplicate issue noise.
-
-The [Issue Deduplication](../reference/issue-dedup.md) reference documents
-both the existing `default-workflow` guards (which the smart-orchestrator
-lacks) and the proposed Rust-side fingerprint dedup that would cover both
-recipes.
+The `file-routing-bug` step calls `smart_routing_gap_report.sh`. It attempts
+to create a new issue for each routing gap without checking for an existing
+report. If creation fails, the helper saves the report to a temporary file
+and prints its path with a `diag:` prefix.
 
 ## Recursion guard
 
@@ -163,6 +158,6 @@ best result.
 
 ## Related
 
-- [Issue Deduplication](../reference/issue-dedup.md) — Dedup guards and proposed fingerprint system
+- [Issue Deduplication](../reference/issue-dedup.md) — Duplicate checks in `default-workflow`
 - [Recipe Execution Flow](./recipe-execution-flow.md) — Step-by-step execution semantics
 - [Recipe Runner Architecture](./recipe-runner-architecture.md) — External binary model
