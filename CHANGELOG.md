@@ -8,6 +8,33 @@ release tag `vX` points at.
 
 ---
 
+## [1.2.456] - 2026-12-31
+
+### A wait pauses the run when GitHub's allowance is spent
+
+Fixes [#4169](https://github.com/rysweet/amplihack-rs/issues/4169).
+
+#### Fixed
+
+- `amplihack recipe await` pauses the run when GitHub's allowance is spent at
+  the check it makes before the pause, for `check`, `pr-merge` and `answer` on a
+  pull request comment, as it already did for a `question`. Before, the run
+  ended with status 1. Other `gh` failures still end it.
+
+### The rotator checks the shared live logins once more before it swaps
+
+Fixes [#4185](https://github.com/rysweet/amplihack-rs/issues/4185).
+
+#### Fixed
+
+- With `--shared-live-dir` set, `profile rotate` lists the other rotators'
+  records once more under the rotate lock, directly before a swap. If the
+  target has become live elsewhere since the previous listing, the rotator
+  prefers another eligible login with room confirmed in the same cycle.
+  If none qualifies, the rotator stays on the current login for an upgrade
+  and keeps the original target for any other move. The check adds no
+  usage read.
+
 ## [0.6.1] — 2026-03-16 — Test stability fixes
 
 ### Fixed
