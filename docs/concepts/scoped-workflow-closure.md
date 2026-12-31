@@ -162,8 +162,8 @@ The design centralizes identity decisions:
 - one Rust validator for process ownership
 - one persisted scope model shared by multitask launcher and orchestrator
 
-Recipes and monitors no longer duplicate partial matching rules. They ask the
-scope validator whether a candidate is current work and respect the result.
+Recipes and monitors use the scope validator to decide whether a candidate
+belongs to the current workflow.
 
 ## Related
 

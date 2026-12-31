@@ -10,7 +10,7 @@ Notifications](../howto/manage-tool-update-checks.md) for that path.
 ## Problem
 
 `amplihack` runs a startup self-update check before dispatch on launch
-subcommands (`launch`, `claude`, `copilot`, `codex`, `amplifier`). If the
+subcommands (`launch`, `claude`, `copilot`, `codex`, `gemini`, `amplifier`). If the
 release it last looked up is newer, it prints to stderr (the lookup itself runs
 [off the launch path](../reference/update-release-lookup.md#launch-check)):
 
@@ -59,14 +59,12 @@ have the same outcome):
 | `AMPLIHACK_NONINTERACTIVE`  | Env var set to non-empty value                      |        ✅          |
 | `CI`                        | Env var set to non-empty value (`1`, `true`, etc.)  |        ✅          |
 | `--subprocess-safe` in argv | Literal long-form match in pre-clap argument scan   |        ✅          |
-| Non-launch subcommand       | `args[1]` not in `{launch, claude, copilot, codex, amplifier}` | ❌ silent   |
+| Non-launch subcommand       | `args[1]` not in `{launch, claude, copilot, codex, gemini, amplifier}` | ❌ silent   |
 | stdin is not a TTY          | `io::stdin().is_terminal() == false` (checked after `classify_skip_reason`) | ✅          |
 
-`AMPLIHACK_AGENT_BINARY` names which agent CLI to run. A user who exports it to
-choose one is still at a terminal and should still be offered the update. It is
-also no longer a signal for `amplihack copilot`'s subprocess-safe defaults, so
-the two places agree. Delegated launches are still skipped: `amplihack recipe
-run` sets `AMPLIHACK_NONINTERACTIVE=1` and pipes every step's stdio.
+`AMPLIHACK_AGENT_BINARY` selects the agent CLI. It neither suppresses the
+update prompt nor enables subprocess-safe defaults for `amplihack copilot`.
+`amplihack recipe run` sets `AMPLIHACK_NONINTERACTIVE=1` for delegated steps.
 
 The skip-line is intentionally **not** emitted for the three "silent" cases so
 that:
@@ -114,12 +112,11 @@ arms in the entry point are mutually exclusive and each arm `return`s after
 emitting, so a process satisfying both `AMPLIHACK_NONINTERACTIVE=1` *and* a
 non-TTY stdin sees exactly one line — not two.
 
-### 5-second timeout preserved
+### Interactive timeout
 
-When the check **does** run (interactive TTY, no skip signals), the existing
-hard wall-clock timeout in `read_user_input_with_timeout` is unchanged:
-`libc::poll` with a 5000ms deadline, after which the prompt defaults to `N`
-and dispatch continues. This path is exercised by an end-to-end PTY test that
+On a Unix terminal, `read_user_input_with_timeout` waits up to five seconds
+using `libc::poll`. On timeout the prompt defaults to `N` and dispatch
+continues. This path is exercised by an end-to-end PTY test that
 spawns `amplihack copilot --help` under a real pseudo-terminal, asserts the
 prompt is printed, sends no input, and asserts the process exits within 7
 seconds.
@@ -189,9 +186,6 @@ Even with no env vars and no flags, redirecting stdin from a pipe or
 amplihack copilot </dev/null -p "Headless run"
 # Skip-line printed; no prompt; returns within seconds.
 ```
-
-This is the bug-fix path for the original report — engineer subprocesses that
-inherited closed/redirected stdin no longer hang on the prompt.
 
 ## Configuration Reference
 
@@ -310,13 +304,7 @@ let status = cmd.status()?;
 The child inherits the env var, classifies as subprocess-safe, skips the
 prompt, emits the skip-line, and proceeds to dispatch within milliseconds.
 
-## Migration notes
-
-### For interactive `amplihack` users
-
-**No action required.** Interactive TTY behavior is unchanged. You still see
-the `Update now? [y/N] (5s timeout):` prompt and still have 5 seconds to
-answer.
+## Running unattended
 
 ### For CI maintainers
 
@@ -326,7 +314,7 @@ fires without configuration changes. If your CI runner does *not* set `CI`,
 either:
 
 * Add `env: CI: "true"` to the workflow, or
-* Set `AMPLIHACK_NONINTERACTIVE=1` (preserves the older convention).
+* Set `AMPLIHACK_NONINTERACTIVE=1`.
 
 ### For parity-test harnesses
 
@@ -347,25 +335,9 @@ The implicit non-TTY skip also covers the `</dev/null` case automatically.
 > harnesses), switch to `AMPLIHACK_NO_UPDATE_CHECK=1` or
 > `AMPLIHACK_PARITY_TEST=1` — both remain silent-skip paths.
 
-## Out of Scope
-
-This feature does **not**:
-
-* Modify `update::auto_update::prompt_and_upgrade` (a separate dead-code
-  prompt path scheduled for removal in a follow-up).
-* Modify the npm pre-launch tool notice (`tool_update_check/`) — that path
-  is non-interactive and never blocked. See [Manage Tool Update
-  Notifications](../howto/manage-tool-update-checks.md).
-* Change the default interactive behavior — the prompt still appears at a
-  real terminal and still has a 5-second timeout.
-* Introduce a new update mechanism, telemetry, or auto-install policy.
-* Modify any subcommand other than the launch allowlist (`launch`, `claude`,
-  `copilot`, `codex`, `amplifier`); non-launch subcommands continue to skip
-  the check silently as they always did.
-
 ## Security Considerations
 
-* **No new attack surface.** `classify_skip_reason` is a pure function over
+* **Input handling.** `classify_skip_reason` is a pure function over
   env vars and argv — it never shells out, never opens files, and never
   constructs paths from env values. The `SubprocessSafe` env signals are
   presence checks (`!is_empty()`) only; the values themselves are never
@@ -376,19 +348,12 @@ This feature does **not**:
 * **`--subprocess-safe` matched by literal `OsStr` equality.** Prefix
   matches (`--subprocess-safe-extra`), short forms (`-s`), and embedded
   substrings are not recognized.
-* **5-second hard timeout preserved.** `read_user_input_with_timeout` keeps
-  its `libc::poll` 5000ms deadline. The fix narrows the cases in which the
-  prompt is shown at all; it does not weaken the timeout for cases in which
-  it still is.
 * **Synthetic release env var (`AMPLIHACK_TEST_FAKE_LATEST_VERSION`) is
   guarded** by `!tag.is_empty()`, validates through `normalize_tag`, returns
   an `asset_url` on the allowlisted `github.com` host, and sets
   `checksum_url=None` so any download path remains gated by the existing
   URL allowlist. The variable cannot be used to redirect real downloads or
   bypass SHA-256 verification.
-* **No `unsafe`, no `unwrap`, no panics added.** All env reads use
-  `std::env::var(...).ok()` and `.is_empty()` checks; argv scanning uses
-  iterator combinators.
 
 ## See also
 

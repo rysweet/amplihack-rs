@@ -6,8 +6,9 @@ project's `.claude/runtime/power-steering/.disabled` marker.
 
 ## Re-enabling power steering
 
-If `AMPLIHACK_SKIP_POWER_STEERING` is set, the CLI leaves the marker
-alone. Otherwise, when the marker exists, the CLI asks
+Subprocess-safe mode (`--subprocess-safe`) and `AMPLIHACK_SKIP_POWER_STEERING`
+each suppress the prompt and leave the marker alone. Otherwise, if the marker
+exists, the CLI asks
 
 ```text
 Would you like to re-enable it? [Y/n] (30s timeout, defaults to YES):
@@ -18,5 +19,5 @@ whitespace. Any other answer, a timeout or an input error makes the CLI
 try to remove the marker. If removal fails, check the warning and the
 file permissions.
 
-The prompt changes only the marker in this [worktree](./worktree-support.md).
+The prompt affects only this [worktree](./worktree-support.md).
 The stop hook still needs an enabled [power steering configuration](../features/power-steering/worktree-support.md).

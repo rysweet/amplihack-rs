@@ -15,8 +15,9 @@ related:
 
 amplihack spawns many child processes whose input is text of unbounded size:
 agent prompts, tmux scrollback, recipe context such as `cycle_history`, pull
-request bodies and commit messages. This page explains why that text no longer
-travels in argv or in an environment value, and which channel it uses instead.
+request bodies and commit messages. Large inputs can exceed the kernel's limits
+on arguments and environment variables. The delivery channel depends on
+the receiving tool.
 
 For the API, constants and per-tool table, see the
 [Large Payload Delivery Reference](../reference/large-payload-delivery.md).
@@ -215,7 +216,7 @@ value twice, as `RECIPE_VAR_<key>` and as its uppercase alias. The nested run
 then adds its own context on top, so a large parent value could push the
 nested spawn past `ARG_MAX` even when the nested recipe never used it.
 
-The nested run now removes inherited `RECIPE_VAR_*` variables, their
+The nested run removes inherited `RECIPE_VAR_*` variables, their
 uppercase aliases and `AMPLIHACK_CONTEXT_FILE` before adding its own context.
 The pinned runner never sets the context file, but an older runner does, and a
 nested step would then read the parent's values when its own `RECIPE_VAR_*`
@@ -241,10 +242,8 @@ admiral therefore change both ends:
    removal is part of the tmux command, because the launching script returns
    before the agent starts.
 
-`--prompt-file` is a launch-subcommand option that requires `--auto`. Auto
-mode is the only mode it can serve: `amplihack claude` has no `--ultrathink`,
-`--analyze` or `--fix` option, so remote and admiral runs in those modes already
-failed on the VM. They are now refused locally, before anything is sent.
+`--prompt-file` requires `--auto`. Remote and admiral runs reject
+`ultrathink`, `analyze` and `fix` locally, before sending the prompt.
 
 Because `--prompt-file` is parsed by the subcommand rather than passed through
 after `--`, a VM running an older amplihack stops with

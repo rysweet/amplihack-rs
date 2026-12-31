@@ -13,13 +13,13 @@ The launch prompt and stop hook use the project directory for the
 current session. They do not use the separate `get_shared_runtime_dir`
 utility in `crates/amplihack-utils/src/worktree.rs`.
 
-For callers that request a shared directory, that utility accepts a
-nonempty `AMPLIHACK_RUNTIME_DIR` after checking it lies under the user's
-home directory or `/tmp`. Otherwise it uses `git rev-parse --git-common-dir`
-to locate the main checkout's `.claude/runtime`. If Git cannot resolve
-the common directory, the utility uses the project's `.claude/runtime`.
-It creates the resolved directory with owner-only permissions and caches
-the result in the process.
+A nonempty `AMPLIHACK_RUNTIME_DIR` must point under the user's home
+directory or `/tmp`. The utility returns a valid path as supplied,
+without creating or caching it. An invalid path raises an error.
+
+With no override, `git rev-parse --git-common-dir` locates the main checkout.
+The utility creates its `.claude/runtime` with owner-only permissions and
+caches the path. If Git fails, it does the same in the project directory.
 
 Use `git worktree` to create, list or remove worktrees.
 

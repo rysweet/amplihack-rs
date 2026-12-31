@@ -39,20 +39,17 @@ in one table and reaches every writer and doctor without further edits.
 
 ### The home file is never stripped
 
-The session-start step no longer removes the global hooks. With project-local
-hooks present, both copies stay, and a session started in `$HOME` leaves the
-home file byte-equal. This keeps the home file in the state that
-install, the launch repair, the rotator cycle and doctor all expect: if the
-step still removed the hooks, each of those would put them back and the next
-session would take them out again, rewriting the file on every cycle.
+Session start keeps the global hooks even when project hooks exist.
+Starting a session in `$HOME` leaves the home file unchanged. Stripping the
+hooks would cause launch repair and the rotator to put them back every cycle.
 
-### Every writer heals, none creates
+### When writers create a settings file
 
-Install, update, the launch repair, profile refresh, profile seeding and the
-rotator cycle all call the same merge. Only install creates a settings file;
-the others leave an absent file absent. Each writes only when the drift
-comparison reports a difference, so a healthy file is never rewritten and its
-modification time stays put.
+Install, update, launch repair, profile refresh, profile seeding and the
+rotator use the same merge. Install and launch repair can create
+`~/.claude/settings.json`. With an absolute `CLAUDE_CONFIG_DIR`, launch
+repairs only an existing `settings.json` there. The hook repair skips a
+current block and warns if it cannot parse or safely write the file.
 
 The rotator check runs when a cycle finishes, not on a timer. It follows the
 existing cycle cadence and adds no interval or retry. The rotator itself does
@@ -103,13 +100,9 @@ value, or absence, the user gave it.
 - **File mode.** The atomic writer creates files with mode `0600`, so the home
   `settings.json` becomes `0600` after its first repair. The file can contain
   tokens in `env`, so the narrower mode is intended.
-- **Two copies of the hooks.** A project with project-local hooks now has them
-  in the home file as well. Where both name the same command string, the
-  question is the same as for the launch file. Where the project-local file
-  uses a different path, such as an older `tools/amplihack/` command, Claude
-  Code treats them as different hooks and runs both. The removal step existed
-  to avoid this; keeping the home file intact was preferred to a session
-  without hooks.
+- **Two copies of the hooks.** Home and project settings can both define the
+  same hook. Claude Code runs identical commands once. If the project uses
+  a different path, Claude Code treats the commands as distinct and runs both.
 - **More writes.** Repairing on any drift, rather than only on a fully missing
   block, writes more often. Writes are atomic and happen only on change.
 

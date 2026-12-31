@@ -27,7 +27,7 @@ Intelligent guidance system that prevents common mistakes and ensures work compl
 
 ## Self-Heal
 
-- [Auto-Restage Framework Assets on Version Change](self-heal-asset-restage.md) — startup-time version-stamp check that re-runs `amplihack install` automatically when the binary version no longer matches `~/.amplihack/.installed-version`.
+- [Auto-Restage Framework Assets on Version Change](self-heal-asset-restage.md) — startup re-stages assets when the version stamp is missing, invalid or older than the binary. Launch repairs hook registrations separately.
 
 ## Update Check
 
@@ -45,7 +45,7 @@ Intelligent guidance system that prevents common mistakes and ensures work compl
 - [Recipe Subprocess and Hook Input Contracts](../howto/validate-recipe-subprocess-hook-contract.md) — recipe-runner child environment and hook input compatibility contract; see the [recipe environment reference](../reference/recipe-executor-environment.md#recipe-runner-subprocess-launch) and [hook input contract](../reference/hook-specifications.md#hook-input-json-contract).
 - [Workflow Provider Abstraction](workflow-provider-abstraction.md) — provider-neutral tracking, change-request publication, terminal state, and stale cleanup through typed helpers and provider adapters.
 - [Provider-Aware Workflow Tracking](dual-provider-workflow.md) — compatibility entry point for the provider-neutral workflow contract.
-- [Non-Fatal Documentation Review Checkpoint](doc-review-non-fatal-checkpoint.md) — a failed `step-06b-documentation-review` no longer reports a generic FAILURE after durable side effects (pushed commit, opened/merged PR, posted review thread) already landed; the workflow checkpoints partial success, surfaces the artifact references, and ends in a degraded-success state with a `WARNING` + `NEEDS_ATTENTION` follow-up.
+- [Non-Fatal Documentation Review Checkpoint](doc-review-non-fatal-checkpoint.md) — if the review fails or returns no feedback, the checkpoint reports `NEEDS_ATTENTION` with a warning and any available branch, commit or PR references. The workflow continues.
 
 ## Install Provisioning
 

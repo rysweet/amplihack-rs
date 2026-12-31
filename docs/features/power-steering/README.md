@@ -84,7 +84,10 @@ Each consideration is either:
 
 ### 🔄 Auto-Re-enable on Startup
 
-When you disable power steering with a marker, the CLI offers to remove it at startup unless `AMPLIHACK_SKIP_POWER_STEERING` is set.
+At startup the CLI offers to remove the marker. Subprocess-safe mode
+(`--subprocess-safe`) and `AMPLIHACK_SKIP_POWER_STEERING` each skip the
+prompt. Copilot also enters this mode with `AMPLIHACK_NONINTERACTIVE=1`
+or when any standard stream is not a terminal.
 
 **Prompt behavior**:
 
@@ -102,8 +105,6 @@ Would you like to re-enable it? [Y/n] (30s timeout, defaults to YES):
 
 - **YES** or timeout: Removes the `.disabled` file
 - **NO**: Leaves the `.disabled` file in place
-
-Setting `AMPLIHACK_SKIP_POWER_STEERING` skips the prompt and leaves the file in place.
 
 ### 🎯 Preference Awareness
 
@@ -295,7 +296,7 @@ touch .claude/runtime/power-steering/.disabled
 **What happens next**:
 
 1. The stop hook skips blocker checks while the marker exists
-2. Unless `AMPLIHACK_SKIP_POWER_STEERING` is set, the next launch asks
+2. Outside subprocess-safe mode, the next launch asks unless `AMPLIHACK_SKIP_POWER_STEERING` is set.
    ```
    Power-Steering is currently disabled.
    Would you like to re-enable it? [Y/n] (30s timeout, defaults to YES):
@@ -356,7 +357,7 @@ When enabled, power steering runs from the stop hook.
    ```bash
    ls -la .claude/runtime/power-steering/.disabled
    ```
-2. Check that `AMPLIHACK_SKIP_POWER_STEERING` is unset.
+2. Check that subprocess-safe mode is off and `AMPLIHACK_SKIP_POWER_STEERING` is unset.
 3. Check that the CLI started in the project containing the marker.
 
 **Problem**: Prompt times out too quickly

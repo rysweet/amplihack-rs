@@ -90,21 +90,12 @@ to `smart-classify-route`, `smart-execute-routing`, `smart-reflect-loop`, and
 
 ## Example: Idempotent Run Output
 
-The second run of `amplihack install` produces output identical to the first, but each phase reports "updated" rather than "created":
+On a successful repeat install, look for these lines in the output.
 
-```
-✓ Python 3.11.4 detected
-✓ amplihack Python package detected
-📦 Using framework source /home/alice/src/amplihack-rs (v1.2.99, from AMPLIHACK_HOME)
-✓ Updated amplihack → ~/.local/bin/amplihack
-✓ Updated amplihack-hooks → ~/.local/bin/amplihack-hooks
-✓ Staged framework assets (47 files, 12 directories)
-✓ Runtime directories already exist
-✓ Backed up ~/.claude/settings.json → settings.json.backup.1741651200
-✓ Updated 7 Claude Code hook registrations (in place)
-✓ Verified staged framework assets
-✓ Updated install manifest
-amplihack installed successfully.
+```text
+  ✅ settings.json configured
+  ✅ Native amplihack hook contract matches hooks.json
+✅ Amplihack installation completed successfully!
 ```
 
 ## See Also

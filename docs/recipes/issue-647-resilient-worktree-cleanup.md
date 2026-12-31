@@ -1,7 +1,7 @@
 # Resilient Worktree Cleanup in Default Workflow
 
-Late-stage workflow steps (19c, 20b, 21) no longer hard-fail when the worktree
-directory has been cleaned up before the finalize phase completes.
+If the worktree disappears, steps 19c and 21 can run elsewhere.
+Step 20b skips the cleanup commit and push.
 
 ---
 
@@ -141,10 +141,8 @@ split:
 
 ### Shell Tests
 
-| Test file | What changed |
-|-----------|-------------|
-| `tests/issue_412_fail_loud_other_recipes.sh` | `:?` count assertions updated: finalize `2→0`, pr-review `2→1` |
-| `tests/issue_414_fail_loud_phase_bricks.sh` | Section B counts, Section C loop membership, Section F resilience assertions updated |
+The shell checks verify which steps require a worktree and which can
+continue when it is missing.
 
 ### Running the Tests
 

@@ -28,8 +28,7 @@ An empty slug falls back to `cksum` of the task. If `git check-ref-format --bran
 
 ### Worktree Base Resolution
 
-`workflow-worktree` no longer assumes `origin/main`. It resolves the remote base
-ref in this order:
+`workflow-worktree` resolves the remote base ref in this order:
 
 1. `origin/HEAD`
 2. `origin/master`

@@ -8,8 +8,9 @@ build directory would stop working as soon as that directory was removed.
 
 `amplihack install` deploys `amplihack-hooks` and switches the release
 links before registering the installed binary's path in `settings.json`.
-It then verifies the framework assets and records the installation in
-the manifest. An automatic framework repair leaves `settings.json` alone.
+It verifies the assets and records the install in the manifest.
+A re-stage leaves `settings.json` alone. The launch bootstrap separately
+repairs missing or stale hook registrations.
 
 ## Codex bootstrap and native registration
 

@@ -50,10 +50,9 @@ The script runs no `git push`, `git fetch`, `git ls-remote` or
 
 ### Consequence for unmerged work
 
-Archive refs no longer leave the machine. Unmerged work on a stale branch now
-exists in two places, both in the local clone: the kept worktree and branch,
-and the archive ref. If the clone is deleted, that work is gone. Push the
-branch yourself if you want a copy on the remote.
+The sweep keeps unmerged commits in the local clone, on the branch in its
+worktree and under the archive ref. Deleting the clone loses both copies.
+Push the branch yourself if you want a remote copy.
 
 ## Sweep lock
 

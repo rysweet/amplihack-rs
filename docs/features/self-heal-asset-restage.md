@@ -107,23 +107,21 @@ guessing.
 
 Control characters in printed paths appear as `?`. The launch bootstrap
 (`ensure_framework_installed`) applies the same check first; an unreadable
-stamp fails both launch and self-heal. When the binary is
-not older, its hook repair still writes `settings.json` if the file is
-missing or parses with no amplihack hooks. A `settings.json` that does not
-parse is left unchanged and a warning is printed. Builds of untagged `main`
+stamp fails both launch and self-heal. Unless the binary is older, the launch
+bootstrap repairs any drift in amplihack's hooks block. It can create
+`~/.claude/settings.json`. With an absolute `CLAUDE_CONFIG_DIR`, it repairs
+only an existing `settings.json` there. Invalid JSON or a refused write
+produces a warning and leaves the file intact. Builds of untagged `main`
 commits still report `MAJOR.MINOR.0` (see
 [Release tags point at a stamp commit](../reference/ci-pipeline.md#release-tags-point-at-a-stamp-commit)).
 
 ### Other tools' configuration
 
-"User settings" covers every tool's configuration file, not just Claude
-Code's. An implicit re-stage, the launch bootstrap and `amplihack copilot`
-refresh only files under directories amplihack owns. They treat each tool's
-own configuration file this way:
+A re-stage and the separate launch repairs affect each tool differently.
 
 | File | Implicit (self-heal, launch bootstrap, `amplihack copilot`) | `amplihack install` |
 |---|---|---|
-| `~/.claude/settings.json` | never written by a re-stage; the bootstrap fills in hooks only when the file has none | hooks merged, file backed up |
+| `~/.claude/settings.json` | A re-stage leaves it alone. Launch can create it or repair missing, extra or stale amplihack hooks | hooks merged, file backed up |
 | `~/.copilot/config.json` | left byte-identical once it holds any amplihack entry (`installedPlugins`, `plugins` or an amplihack hook); written only when it has none, which is a first install. Decided once per run, before any writer | amplihack entries refreshed |
 | `~/.copilot/installed-plugins/amplihack@local/`, `~/.copilot/.github/hooks/` | refreshed (amplihack-owned) | refreshed |
 | Codex plugin (`~/.codex/hooks.json`, the Codex marketplace) | reconciled only when Codex is the selected client, exactly as by `amplihack install`; a legacy or changed ownership proof, or a Codex without native plugin support, fails the command and leaves `~/.codex` untouched. Never touched by a binary older than the install. Skipped with a warning when no source was found and the stamp differs from the binary, which is the [kept-bundle](#failed-source-fetch-with-a-compatible-bundle) state | reconciled |
@@ -134,20 +132,18 @@ unchanged and prints a stderr warning naming `amplihack install`.
 
 ### Hooks a newer release adds
 
-Because a re-stage never writes `settings.json`, upgrading the binary any
-way other than `amplihack install` or `amplihack update` (npm wrapper,
-tarball, `cargo install`) does not register hook events the new release
-adds. The re-stage compares this build's amplihack hook registrations with
-the scope's `settings.json`. If the file already has amplihack hooks but
-lacks some of this build's, one line goes to stderr:
+A re-stage checks hook registrations without editing `settings.json`.
+The next launch outside subprocess-safe mode can register new hooks,
+or you can run `amplihack install`.
+If the file has some amplihack hooks but lacks others this build supplies,
+one line goes to stderr:
 
 ```
 amplihack: warning: /home/dev/.claude/settings.json lacks hook registrations this version (1.3.0) adds: PreCompact (pre-compact). An automatic re-stage never edits settings.json; run `amplihack install` to add them.
 ```
 
-Nothing is printed when no registration is missing. Nothing is printed for a
-file with no amplihack hooks either, because the launch bootstrap registers
-them. A file that is missing or does not parse is not reported here.
+This warning does not apply to absent or unparseable files, files without
+amplihack hooks, or files with all the required registrations.
 
 ## Skip rules
 

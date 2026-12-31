@@ -131,8 +131,10 @@ remains the only hard guarantee against a double merge.
 
 ## What This Is Not
 
-- Branch protection and the merge queue are enforced on the server.
-- The recipe runner controls reflection-loop bounds.
+- **Not GitHub branch protection or a merge queue.** Those are issue #1050 and
+  require human sign-off; this lease does not change them.
+- **Not the engine-side reflection-loop bound.** That is
+  `rysweet/amplihack-recipe-runner` issue #132, a separate repository.
 - **Not a distributed consensus system.** It coordinates cooperating local
   sessions through a shared store; it does not tolerate Byzantine actors.
 
@@ -141,3 +143,5 @@ remains the only hard guarantee against a double merge.
 - [PR-Ownership Lease Reference](../reference/pr-ownership-lease.md) - Types, errors, configuration, behavior contract
 - [How to Coordinate Concurrent PR Sessions](../howto/coordinate-concurrent-pr-sessions.md) - Practical usage
 - [Power Steering File Locking](../reference/power-steering-file-locking.md) - Related advisory-lock coordination pattern
+- Issue #1051 - This feature
+- Issue #1050 - Branch protection / merge queue (out of scope)

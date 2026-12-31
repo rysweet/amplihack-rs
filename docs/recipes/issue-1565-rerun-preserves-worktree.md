@@ -80,7 +80,7 @@ Setup cannot distinguish earlier work from someone else's edits. Resetting could
 | 2, not ahead | Branch exists, no worktree, 0 commits ahead | Worktree attached to the existing branch, which is then fast-forwarded when the conditions below hold. | `true` |
 | 2, ahead | Branch exists, no worktree, commits ahead | Branch kept at the same SHA. This run gets a fresh branch. | `true` |
 | 3 | Branch does not exist | Branch and worktree created from `BASE_REF`. | `true` |
-| Foreign | Branch is checked out by a worktree at a different path | Unchanged from before: this run gets a fresh branch. | `true` |
+| Foreign | Branch is checked out by a worktree at a different path | This run gets a fresh branch. | `true` |
 
 A kept branch is fast-forwarded to `BASE_REF`
 ([`workflow_fast_forward_kept.sh`](../../amplifier-bundle/tools/workflow_fast_forward_kept.sh))
@@ -211,7 +211,8 @@ bare `origin`, under `env -i` with a scratch `HOME` and
 | S1: dirty State 1 (untracked file, modified file, unpushed commit) | All three survive in the original worktree and branch. The run gets a new branch whose HEAD is `BASE_REF`, its worktree exists under `worktrees/`, `created=true`, and stderr names the kept branch. |
 | S2: clean State 1 | Same branch and path, `created=false`. |
 | S3: State 2, 1 commit ahead | Old branch still at the same SHA. The run gets a new branch. |
-| S4: `resolve` without `--base` | Output unchanged from before. |
+| S4: clean branch without a worktree | The run attaches a worktree to the same branch (`created=true`). |
+| H1: `resolve` without `--base` | The helper returns the same branch for a dirty worktree at the requested path. |
 | S5: helper missing | Exits non-zero, stderr says `refusing to reset`, all work survives. |
 | S6: old helper that prints `--base` | Exits non-zero, no ref created. |
 | Static | Step-04 contains no `checkout -- .`, `clean -f`, `reset --hard` or `branch -D`. |
@@ -222,7 +223,7 @@ Run it locally:
 bash amplifier-bundle/recipes/tests/test-issue-1565-rerun-preserves-dirty-worktree.sh
 ```
 
-To confirm it catches the old behaviour, point it at another copy of the YAML:
+To test another copy of the YAML, run
 
 ```bash
 git show origin/main:amplifier-bundle/recipes/workflow-worktree.yaml \
