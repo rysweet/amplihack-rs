@@ -73,17 +73,19 @@ assertion there is about the 120 s default: the cases expect the stand-ins to
 answer or to close the connection, and a slow host must not end them first. A case there
 that expects a timeout gives its own `--timeout-secs`, which wins.
 
-The rule holds for waits and deadlines. The one exception to "no test reads a
-clock" is in `issue_1578_profile_usage`, whose cases date fixtures from the real
-clock: the reset times, the stored reading, the ledger's swap times, a login's
-expiry time, and the time that one case compares a recorded reading with. The
-command compares each of these with the real clock, and no test setting replaces
-it. In `a_slow_profile_times_out_without_holding_up_the_others` the stored
-reading has a margin of 600 s
-(`AMPLIHACK_PROFILE_USAGE_PASSIVE_MAX_AGE_SECS`, as the case sets it). The
-comparison of a reading's age (`fresh_reading`) is tested where the evaluation
-time is supplied, in `the_age_limit_is_inclusive_and_a_stale_reading_is_none`
-of `tests_usage_passive`.
+These rules are about waits and deadlines. A fixture dated from the real clock is
+neither. `issue_1578_profile_usage` is an example. Its cases date reset times, a
+stored reading and a login's expiry time from the real clock, and the command
+compares each of these with its clock. One case also takes the time before the
+run, and the test compares that with the time the command stamped on a reading.
+The ledger's swap times are dated the same way because other commands read them;
+`profile usage` compares them with no clock. In
+`a_slow_profile_times_out_without_holding_up_the_others` the stored reading has
+a margin of 600 s (`AMPLIHACK_PROFILE_USAGE_PASSIVE_MAX_AGE_SECS`, as the case
+sets it). The comparison of a reading's age (`fresh_reading`) is tested where
+the evaluation time is supplied, in
+`the_age_limit_is_inclusive_and_a_stale_reading_is_none` of
+`tests_usage_passive`.
 
 Wall-clock dependencies to look for:
 
@@ -889,7 +891,7 @@ No test sets these two, and none needs to:
 
 | Wait | Why it is fixed |
 |------|-----------------|
-| 2 s for a probe's pipes after its exit (`READ_GRACE`) | The probe's process group is killed first. A host too slow to drain the pipes has a failed read: a `/usage` row then says the output could not be read, and a usage request takes a complete answer from what was read, or times out, or, under automatic probing, falls back to `/usage`. A request that may use the usage request alone returns unparsed and starts no `/usage`. No figure comes from cut-short `/usage` output. |
+| 2 s for a probe's pipes after its exit (`READ_GRACE`) | The probe's process group is killed first. A host too slow to drain the pipes has a failed read: a `/usage` row then says the output could not be read, and a usage request takes a complete answer from what was read, or times out. Otherwise it falls back to `/usage` under automatic probing, while a request that may use the usage request alone gives no reading and starts no `/usage`. No figure comes from cut-short `/usage` output. |
 | 10 s for a renewal of an expired login (`LIVE_REFRESH_TIMEOUT`) | It bounds how long an unanswering token server holds a cycle and the login's lock. Unit tests of the refresh pass their own limit and clock. |
 
 The probe deadline (120 s) is not one of them: a test sets it with

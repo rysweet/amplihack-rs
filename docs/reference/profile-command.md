@@ -1171,9 +1171,11 @@ they are. `/usage` shows the same stored figures, so amplihack treats both
 alike and adds no age check.
 
 Under automatic probing, any other outcome of the usage request, apart from
-reaching the deadline, falls back to `/usage` in the time left. A request that
-may use the usage request alone, such as the one after a rate-limited direct
-read, returns unparsed and starts no `/usage`. The outcomes that fall back:
+reaching the deadline, falls back to `/usage` in the time left. One request may
+use the usage request alone: the one sent after a direct read that was
+rate-limited with no usable retry time. When that request gives no reading,
+`/usage` is not started and the row reports the direct read's failure. The
+outcomes that fall back:
 
 | Usage request outcome | Why it falls back |
 |-----------------------|-------------------|
@@ -2486,14 +2488,15 @@ warning: rotate: read of <name> panicked; no result
 The reasons for `error` are fixed text, never the underlying I/O error. A
 failure to start, write to, read or wait for the usage request is not an
 `error` of its own: under automatic probing it falls back to `/usage`, so the
-`claude` reasons below come from the `/usage` attempt. A request that may use
-the usage request alone returns unparsed and starts no `/usage`. Where it
-followed a failed direct read, the row then gives that read's failure.
+`claude` reasons below come from the `/usage` attempt. The one request that may
+use the usage request alone follows a direct read that was rate-limited with no
+usable retry time. When it gives no reading, `/usage` is not started and the row
+reports the direct read's failure.
 
 | Reason | When |
 |--------|------|
 | `profile directory refused` | The profile cannot be resolved, or its directory fails the check just before a read or a spawn. |
-| `direct read: <reason>` | Only under `AMPLIHACK_PROFILE_USAGE_PROBE=direct`: the direct read failed with one of the [fixed reasons](#direct-read-failures). |
+| `direct read: <reason>` | The direct read failed with one of the [fixed reasons](#direct-read-failures) and nothing after it gave a reading: no `claude` was started (always so under `AMPLIHACK_PROFILE_USAGE_PROBE=direct`, and for some failures otherwise), the usage request sent alone gave none, or the `/usage` output was not recognised. |
 | `claude not found` | A fallback was needed and the `claude` binary could not be found. |
 | `could not start claude` | Spawning `claude` failed. |
 | `could not read claude output` | Reading the child's stdout or stderr failed, or a pipe was still open 2 seconds after the child exited (a process that left its group still held it), so the output may be cut short. |
