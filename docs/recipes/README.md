@@ -238,6 +238,21 @@ steps:
 | `timeout`    | int or None | No       | Timeout in seconds for bash steps (default: None = no timeout)                 |
 | `env`        | dict        | No       | Names beginning with `AMPLIHACK_` mapped to string values, added to the environment of an agent step's child exactly as written. The pinned runner (see `claude-plugin/recipe-runner.rev`) passes it on for agent steps only and checks each entry when it reads the recipe: an entry cannot set `PATH`, `HOME`, a credential or a variable the runner sets itself. The launcher acts on the two Claude step settings and the `AMPLIHACK_CLAUDE_RUN_PROMPT` mark only when `AMPLIHACK_CLAUDE_STEP_SETTINGS=1`; see [Environment Variables](../reference/environment-variables.md#amplihack_claude_step_settings) |
 
+### Runner version for `agent_binary`, `stand_ins`, `return_to` and `after`
+
+The fields of the next three sections need `recipe-runner-rs` v0.8.7. An older
+runner can ignore them without an error, so the recipe succeeds without doing
+what they say. An update of amplihack can leave the older runner in place, so
+run `amplihack install` after it, which brings a runner that amplihack
+installed to the pinned revision (`claude-plugin/recipe-runner.rev`). An
+interactive launch such as `amplihack claude` tries the same, unless freshness
+checks are off.
+
+Three runners can stay as they are: one named by `RECIPE_RUNNER_RS_PATH`, one
+that the [downgrade guard](../reference/recipe-runner-validation.md#installer-downgrade-guard)
+keeps, and one that you installed yourself and that amplihack has no record of.
+Update such a runner yourself.
+
 ### Stand-ins for a step (`agent_binary` and `stand_ins`)
 
 An agent step can name the program that runs it, and the entries that take the
