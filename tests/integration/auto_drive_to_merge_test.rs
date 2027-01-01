@@ -502,7 +502,7 @@ fn prohibited_constructs(line: &str) -> Vec<&'static str> {
 }
 
 #[test]
-fn forbidden_flags_never_appear_in_an_executable_position() {
+fn docs_forbidden_flags_never_appear_in_an_executable_position() {
     // Never a hook-skipping commit flag; never a branch-protection bypass;
     // never a merge that goes around the gate. A line may NAME one only while
     // marking it as prohibited, and no executable line may name one at all. If
@@ -1652,7 +1652,7 @@ fn a_required_count_of_zero_beside_a_review_rule_is_not_read_as_zero() {
 // ── Skill + registration ─────────────────────────────────────────────────────
 
 #[test]
-fn skill_is_discoverable_and_states_the_contract() {
+fn docs_skill_is_discoverable_and_states_the_contract() {
     let bundled = workspace_root().join("amplifier-bundle/skills/auto-drive-to-merge/SKILL.md");
     let mirror = workspace_root().join("docs/claude/skills/auto-drive-to-merge/SKILL.md");
     assert!(bundled.is_file(), "missing {}", bundled.display());

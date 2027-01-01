@@ -29,7 +29,7 @@ fn the_switch_note_names_the_profile_and_the_release_command() {
 }
 
 #[test]
-fn the_switch_note_is_quoted_word_for_word() {
+fn docs_the_switch_note_is_quoted_word_for_word() {
     let note = msg::switch_platform_note(&n("api-key"));
     assert!(REFERENCE.contains(&note), "reference lacks: {note}");
 }

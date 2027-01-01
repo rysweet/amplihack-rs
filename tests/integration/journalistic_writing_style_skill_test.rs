@@ -333,7 +333,7 @@ fn bundle_total_counts_agree_with_each_other() {
 }
 
 #[test]
-fn catalog_lists_the_skill_in_byte_order_with_matching_counts() {
+fn docs_catalog_lists_the_skill_in_byte_order_with_matching_counts() {
     let catalog = read(CATALOG);
     let row = format!("| `{NAME}` | `{NAME}/SKILL.md` |");
     let rows: Vec<&str> = catalog.lines().filter(|l| l.starts_with("| `")).collect();

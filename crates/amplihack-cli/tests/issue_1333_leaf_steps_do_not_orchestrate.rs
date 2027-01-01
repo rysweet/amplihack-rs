@@ -105,7 +105,7 @@ fn normalise(text: &str) -> String {
 }
 
 #[test]
-fn ungated_instruction_files_carry_no_routing_instructions() {
+fn docs_ungated_instruction_files_carry_no_routing_instructions() {
     let root = repo_root();
     let mut findings = Vec::new();
 

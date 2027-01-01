@@ -271,7 +271,7 @@ fn agent_points_to_assessment_for_tool_choice() {
 // ============================================================================
 
 #[test]
-fn assessment_has_decision_framework() {
+fn docs_assessment_has_decision_framework() {
     let body = read(ASSESSMENT);
     for needle in [
         "# Verus vs Lean 4 vs TLA+ for Rust",
@@ -286,7 +286,7 @@ fn assessment_has_decision_framework() {
 }
 
 #[test]
-fn assessment_covers_all_three_tools_cost_models() {
+fn docs_assessment_covers_all_three_tools_cost_models() {
     let body = read(ASSESSMENT);
     for tool in ["Verus", "Lean 4", "TLA+"] {
         assert!(
@@ -301,7 +301,7 @@ fn assessment_covers_all_three_tools_cost_models() {
 }
 
 #[test]
-fn assessment_names_concrete_simard_targets() {
+fn docs_assessment_names_concrete_simard_targets() {
     let body = read(ASSESSMENT);
     for target in [
         "cost-ledger",
@@ -319,7 +319,7 @@ fn assessment_names_concrete_simard_targets() {
 }
 
 #[test]
-fn assessment_states_honest_limits() {
+fn docs_assessment_states_honest_limits() {
     let body = read(ASSESSMENT);
     assert!(
         body.contains("cannot practically cover"),
@@ -334,7 +334,7 @@ fn assessment_states_honest_limits() {
 }
 
 #[test]
-fn assessment_keeps_lean_as_research_track() {
+fn docs_assessment_keeps_lean_as_research_track() {
     let body = read(ASSESSMENT);
     assert!(
         body.contains("research track"),
@@ -344,7 +344,7 @@ fn assessment_keeps_lean_as_research_track() {
 
 /// Durable reference guidance must not be framed as a dated point-in-time report.
 #[test]
-fn assessment_stays_durable_no_dated_framing() {
+fn docs_assessment_stays_durable_no_dated_framing() {
     let body = read(ASSESSMENT).to_lowercase();
     for banned in [
         "as of today",
@@ -364,7 +364,7 @@ fn assessment_stays_durable_no_dated_framing() {
 // ============================================================================
 
 #[test]
-fn agent_and_assessment_cite_primary_sources() {
+fn docs_agent_and_assessment_cite_primary_sources() {
     let agent = read(AGENT);
     let assessment = read(ASSESSMENT);
     let sources = [
@@ -391,7 +391,7 @@ fn agent_and_assessment_cite_primary_sources() {
 // ============================================================================
 
 #[test]
-fn artifacts_do_not_use_forbidden_names() {
+fn docs_artifacts_do_not_use_forbidden_names() {
     for f in ARTIFACTS {
         let body = read(f);
         assert!(
@@ -414,7 +414,7 @@ fn artifacts_do_not_use_forbidden_names() {
 // ============================================================================
 
 #[test]
-fn artifacts_are_ascii_clean() {
+fn docs_artifacts_are_ascii_clean() {
     for f in ARTIFACTS {
         let body = read(f);
         for (idx, ch) in body.char_indices() {

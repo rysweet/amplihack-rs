@@ -1225,7 +1225,7 @@ fn shell_tests_turn_git_prompts_off_at_the_top() {
 // ── How-to ───────────────────────────────────────────────────────────────────
 
 #[test]
-fn howto_is_linked_and_offers_no_weakening() {
+fn docs_howto_is_linked_and_offers_no_weakening() {
     let root = workspace_root();
     let howto = read(&root.join("docs/howto/keep-tests-from-prompting-for-git.md"));
     for (file, link) in [

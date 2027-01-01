@@ -140,8 +140,7 @@ trap 'rm -rf "$RUNTIME"' EXIT
 mkdir -p "$RUNTIME/bin" "$RUNTIME/home" "$RUNTIME/empty" "$RUNTIME/context-only/amplifier-bundle/tools" \
     "$RUNTIME/bundle/amplifier-bundle/tools"
 if [[ -n "${AMPLIHACK_BIN:-}" ]]; then TOOL="$AMPLIHACK_BIN"; else
-    # The caller's RUSTC_WRAPPER, as test-bug-834-doc-review-non-fatal.sh builds it, so
-    # that this finds that build current rather than rebuilding with another wrapper.
+    # Install Smoke Test supplies AMPLIHACK_BIN. Local builds keep the caller's RUSTC_WRAPPER.
     (cd "$REPO_ROOT" && cargo build --locked -p amplihack --bin amplihack)
     TOOL="${CARGO_TARGET_DIR:-$REPO_ROOT/target}/debug/amplihack"
 fi

@@ -397,6 +397,14 @@ jobs:
             exit 0
           fi
 
+          # Keep tag repairs and the tip check above this decision.
+          CHANGES=$(bash .github/scripts/changed-files.sh)
+          if grep -Fxq 'release=false' <<< "$CHANGES"; then
+            TAG=$(git tag --sort=-version:refname | awk '/^v[0-9]+\.[0-9]+\.[0-9]+$/ && !found { print; found=1 }')
+            echo "No release: nothing that an install or the binary contains has changed since ${TAG}." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
           # Ensure the computed tag doesn't already exist on a different commit
           while git rev-parse "v${MAJOR}.${MINOR}.${NEW_PATCH}" >/dev/null 2>&1; do
             echo "Tag v${MAJOR}.${MINOR}.${NEW_PATCH} already exists, bumping"

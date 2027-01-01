@@ -5,6 +5,11 @@ on:
     branches: [main]
     paths:
       - "**/*.rs"
+      - "!**/tests/**"
+      - "!**/*_tests/**"
+      - "!**/*_tests.rs"
+      - "!**/tests.rs"
+      - "!**/tests_*.rs"
       - "**/Cargo.toml"
       - "Cargo.toml"
       - "Cargo.lock"

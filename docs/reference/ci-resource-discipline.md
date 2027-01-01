@@ -71,11 +71,11 @@ The contract applies to the workflow files as follows:
 
 | Workflow file | Jobs | Resource discipline |
 | --- | --- | --- |
-| `.github/workflows/ci.yml` | `check`, `test`, `install-smoke`, `cross-compile`, `sccache-prune`, `release` | Concurrency by workflow, event and ref, cache keys scoped by target, and `cache-targets: false` for the native-heavy workspace tests. |
+| `.github/workflows/ci.yml` | `check`, `test`, `install-smoke`, `cross-compile`, `sccache-prune`, `release` | Required jobs [select steps by changed files](ci-pipeline.md#work-by-changed-files). Concurrency by workflow, event and ref, cache keys scoped by target, and `cache-targets: false` for workspace tests. |
 | `.github/workflows/docs.yml` | `build`, `deploy` | Path filters for documentation, and deploy depends on a successful strict build. |
 | `.github/workflows/release.yml` | `version-bump`, `build`, `release`, `sccache-prune` | Publishing is not cancellable and the matrix is bounded to release targets. |
-| `.github/workflows/publish-snapshot.yml` | `cross-compile`, `release` | Rust path filters and a target matrix bounded to snapshot targets. |
-| `.github/workflows/atlas.yml` | `build-atlas` | Artifact retention is explicit. |
+| `.github/workflows/publish-snapshot.yml` | `cross-compile`, `release` | Pushes select Rust sources excluding test-only paths, Cargo manifests, the lockfile and the workflow. The matrix covers snapshot targets. |
+| `.github/workflows/atlas.yml` | `build-atlas` | Pushes select `docs/atlas/` and the workflow itself. Artifact retention is explicit. |
 | `.github/workflows/invisible-char-scan.yml` | `scan` | Safe base checkout and read-only permissions. |
 
 Provider-neutral workflow tests belong in `.github/workflows/ci.yml` as unit

@@ -71,8 +71,9 @@ pytest tests/ -k "TestPerformance" -v
 
 Security tests run automatically on:
 
-- Every commit to main branch
-- Every pull request
+- Commits to the main branch and pull requests that change more than documents
+  (see [Work by changed files](../reference/ci-pipeline.md#work-by-changed-files)). For documents
+  alone, CI runs only the tests that read documents.
 - Pre-commit hooks (optional)
 
 CI configuration includes:

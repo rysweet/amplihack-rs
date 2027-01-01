@@ -148,7 +148,7 @@ fn every_amplihack_command_the_skill_runs_exists() {
 /// The guides name the skill as the reader, so the next person to ask
 /// "what notices a crash loop" finds it.
 #[test]
-fn the_guides_name_the_skill_as_the_reader_of_the_record() {
+fn docs_the_guides_name_the_skill_as_the_reader_of_the_record() {
     assert!(KEEP_RUNNING.contains("### Who reads the record"));
     for (guide, text) in [
         ("keep-sessions-running.md", KEEP_RUNNING),

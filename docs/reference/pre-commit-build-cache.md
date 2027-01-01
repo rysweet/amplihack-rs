@@ -567,7 +567,8 @@ against deleting `$HOME`, the cache root, the checkout or the current cache
 through a second link, and `CDPATH`. The ownership checks need a second user
 account and are not exercised in CI.
 `tests/issue_1440_precommit_cache_location.sh` covers the location and the
-directory sweep. The `ci.yml` workflow runs both tests on every pull request.
+directory sweep. The `ci.yml` workflow runs both tests when the changed files
+ask for shell checks (see [Work by changed files](ci-pipeline.md#work-by-changed-files)).
 `crates/amplihack-cli/tests/issue_1808_run_cleanup/scripts.rs` covers the
 target name inside and outside a run, the `created` and `reused` records,
 the duplicate-record check, and paths that try to inject shell or `printf`

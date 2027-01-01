@@ -136,7 +136,7 @@ and the script never sends a signal to any process.
 | 1 | At least one leaked rotator. One line each is printed. |
 | 2 | `/proc` exists but the scan could not read its own entry or saw no processes. |
 
-CI runs the check in the `test` job after both nextest steps and
+CI runs the check in the `test` job after the nextest steps and
 `cargo test --doc`, as **No leaked rotator daemons (issue #1690)**, with
 `if: always()` so it also runs after a failing test. The `check` job runs the
 self-test `tests/issue_1690_leaked_rotator_check.sh`. That script starts a
