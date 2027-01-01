@@ -52,13 +52,17 @@ fn report(error_type: &str, message: &str) -> String {
 /// The step's launches, and the run's output, for a first launch that stops
 /// on `stop`.
 fn run(stop: &str) -> (usize, std::process::Output, String) {
-    let (_tmp, rec, output) = run_recipe_on_gemini(
-        FAKE_GEMINI,
-        &[
-            ("AMPLIHACK_3819_STOP", stop),
-            ("AMPLIHACK_RATELIMIT_BASE_DELAY_SECS", "0"),
-        ],
-    );
+    run_with(stop, &[])
+}
+
+/// [`run`] with `env` set over the run's own.
+fn run_with(stop: &str, env: &[(&str, &str)]) -> (usize, std::process::Output, String) {
+    let mut vars = vec![
+        ("AMPLIHACK_3819_STOP", stop),
+        ("AMPLIHACK_RATELIMIT_BASE_DELAY_SECS", "0"),
+    ];
+    vars.extend_from_slice(env);
+    let (_tmp, rec, output) = run_recipe_on_gemini(FAKE_GEMINI, &vars);
     let shown = describe(&output, &rec);
     (recorded(&rec, "argv.").len(), output, shown)
 }
@@ -88,13 +92,28 @@ fn a_short_stated_reset_is_waited_out_and_started_again() {
          Please retry in 1.5s.",
     );
     let started = std::time::Instant::now();
-    let (launches, output, shown) = run(&stop);
+    let (launches, output, shown) = run_with(&stop, &[("AMPLIHACK_USAGE_LIMIT_WAIT", "1")]);
     assert!(output.status.success(), "the run must succeed:\n{shown}");
     assert_eq!(launches, 2, "one stop, one relaunch:\n{shown}");
     assert!(
         started.elapsed() >= std::time::Duration::from_secs(2),
         "the stated reset is waited for, rounded up to whole seconds"
     );
+}
+
+/// Issue #4218: with the usage wait off, a usage limit ends the step at once,
+/// however soon its reset.
+#[test]
+fn with_the_usage_wait_off_a_usage_limit_is_not_waited_out() {
+    let stop = report(
+        "RetryableQuotaError",
+        "You exceeded your current quota, please check your plan and billing details. \
+         Please retry in 1.5s.",
+    );
+    let (launches, output, shown) = run(&stop);
+    assert!(!output.status.success(), "the run must fail:\n{shown}");
+    assert_eq!(launches, 1, "no relaunch:\n{shown}");
+    assert!(shown.contains("Gemini usage limit (session)"), "{shown}");
 }
 
 /// A quota stop that lifts in an hour is not repeated by either layer: the
