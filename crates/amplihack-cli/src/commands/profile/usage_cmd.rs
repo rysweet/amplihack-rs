@@ -64,6 +64,11 @@ const STREAM_CAP: usize = 64 * 1024;
 /// How long to wait for the pipes to close after the child exits. Only a
 /// process that left the child's group can still hold them open; it is not
 /// waited for, and the probe fails with [`ErrorReason::ReadFailed`].
+///
+/// Fixed: the group is killed before this wait, so otherwise only the two
+/// reader threads have to run. A host too slow for that gets a row that says
+/// the output could not be read, never a wrong figure, and no test needs
+/// another value.
 const READ_GRACE: Duration = Duration::from_secs(2);
 const POLL: Duration = Duration::from_millis(25);
 /// Reset text and labels are cut to this many characters in the table.

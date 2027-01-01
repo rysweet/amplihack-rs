@@ -258,6 +258,9 @@ pub(super) fn fixture() -> (Fixture, Endpoint) {
     (f, Endpoint::new())
 }
 
+/// Commands here run under the 120 s probe deadline a user gets. A test can
+/// set it (`AMPLIHACK_PROFILE_USAGE_TIMEOUT_SECS`); no case asserts it, so
+/// none does.
 pub(super) fn run(f: &Fixture, ep: &Endpoint, args: &[&str]) -> std::process::Output {
     let out = f
         .cmd(args)

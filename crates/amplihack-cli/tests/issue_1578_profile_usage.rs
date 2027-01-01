@@ -20,7 +20,7 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 fn now() -> i64 {
     SystemTime::now()
@@ -60,7 +60,9 @@ fn reset_text(t: i64) -> String {
 /// sleeps for the seconds in `<p>.wait` if present, then prints a 16 KiB
 /// `system` line and the canned answer. Without `<p>.json` it exits 1 at
 /// once, so the probe falls back to `/usage`. With `$CANNED/marks`, the
-/// `/usage` path appends `S <p>` and `E <p>` around a 0.5 s sleep.
+/// `/usage` path appends `S <p>` and `E <p>` around a 0.5 s sleep. After the
+/// sleep of `.wait` or `.slow` it writes `slept.<p>`, which a probe that is
+/// ended at its deadline never does.
 /// Issue #3750: `auth status`, the sign-in end read, exits 1 at once
 /// (`unknown`) and is not recorded as a start.
 const FAKE_CLAUDE: &str = r#"#!/bin/sh
@@ -74,7 +76,10 @@ case " $* " in
     [ -f "$CANNED/$p.json" ] || exit 1
     printf '%s\n' "$#" "$@" > "$RECORD_DIR/args-request.$p"
     cat > "$RECORD_DIR/stdin.$p"
-    if [ -f "$CANNED/$p.wait" ]; then sleep "$(cat "$CANNED/$p.wait")"; fi
+    if [ -f "$CANNED/$p.wait" ]; then
+      sleep "$(cat "$CANNED/$p.wait")"
+      echo > "$RECORD_DIR/slept.$p"
+    fi
     printf '{"type":"system","subtype":"init","note":"SYSTEM-LINE-MARKER-1698","pad":"%s"}\n' "$(head -c 16384 /dev/zero | tr '\0' x)"
     cat "$CANNED/$p.json"
     exit 0 ;;
@@ -88,6 +93,7 @@ if [ -f "$CANNED/marks" ]; then
 fi
 if [ -f "$CANNED/$p.slow" ]; then
   sleep 30
+  echo > "$RECORD_DIR/slept.$p"
 fi
 [ -x "$CANNED/$p.hook" ] && "$CANNED/$p.hook"
 [ -f "$CANNED/$p.err" ] && cat "$CANNED/$p.err" >&2
@@ -658,8 +664,22 @@ fn a_slow_profile_times_out_without_holding_up_the_others() {
     f.add_logged_in("e");
     fs::write(f.canned.join("e.slow"), "").unwrap();
     f.canned("e", "Current session: 1% used · resets 4pm (UTC)\n");
-    let start = Instant::now();
-    let (rows, _) = f.json(&[
+    // Only `e` may race the 2 s deadline: `a` is answered from a passive
+    // reading and starts no `claude`, however slow the host is.
+    fs::create_dir_all(f.state()).unwrap();
+    fs::set_permissions(f.state(), fs::Permissions::from_mode(0o700)).unwrap();
+    let observed = now();
+    private_file(
+        &f.state().join("usage.json"),
+        &serde_json::json!({"version": 1, "accounts": {"a": {
+            "five_hour": {"used_percentage": 20, "resets_at": observed + 2 * 3600},
+            "seven_day": {"used_percentage": 30, "resets_at": observed + 3 * 86_400},
+            "observed_at": observed,
+            "source": "statusline",
+        }}})
+        .to_string(),
+    );
+    let args = [
         "profile",
         "usage",
         "--json",
@@ -667,9 +687,17 @@ fn a_slow_profile_times_out_without_holding_up_the_others() {
         "2",
         "a",
         "e",
-    ]);
-    let took = start.elapsed();
-    assert!(took < Duration::from_secs(20), "took {took:?}");
+    ];
+    let out = f
+        .cmd(&args)
+        .env("AMPLIHACK_PROFILE_USAGE_PASSIVE_MAX_AGE_SECS", "600")
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert_no_secrets(&out);
+    let rows: Vec<serde_json::Value> = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(f.recorded("args.a"), None, "`a` must start no claude");
+    assert_eq!(f.recorded("slept.e"), None, "the slow probe was waited out");
     assert_eq!(names(&rows), ["a", "e"]);
     assert_eq!(rows[0]["state"], "ok");
     assert_eq!(rows[1]["state"], "timeout");
@@ -681,18 +709,15 @@ fn timeout_env_is_honoured_and_a_bad_value_warns() {
     let f = Fixture::new(false);
     f.add_logged_in("e");
     fs::write(f.canned.join("e.slow"), "").unwrap();
-    let start = Instant::now();
     let out = f
         .cmd(&["profile", "usage", "--json", "e"])
         .env("AMPLIHACK_PROFILE_USAGE_TIMEOUT_SECS", "1")
         .output()
         .unwrap();
-    assert!(out.status.success());
-    assert!(
-        start.elapsed() < Duration::from_secs(20),
-        "{:?}",
-        start.elapsed()
-    );
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let rows: Vec<serde_json::Value> = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(rows[0]["state"], "timeout", "{rows:?}");
+    assert_eq!(f.recorded("slept.e"), None, "the slow probe was waited out");
 
     let out = f
         .cmd(&["profile", "usage", "--json", "c"])
@@ -1208,9 +1233,8 @@ fn a_slow_request_inside_the_deadline_is_used() {
     let f = Fixture::new(false);
     f.answers("a", &answer(42.0, 17.0, false));
     fs::write(f.canned.join("a.wait"), "2").unwrap();
-    let start = Instant::now();
     let (rows, _) = f.json(&["profile", "usage", "--json", "--timeout-secs", "10", "a"]);
-    assert!(start.elapsed() >= Duration::from_secs(2));
+    assert!(f.recorded("slept.a").is_some(), "the stand-in did not wait");
     assert_eq!(rows[0]["state"], "ok");
     assert_eq!(session(&rows[0]), 42.0);
     assert_eq!(f.recorded("args.a"), None);
@@ -1221,12 +1245,7 @@ fn a_request_past_the_deadline_is_timeout_and_usage_never_runs() {
     let f = Fixture::new(false);
     f.answers("a", &answer(42.0, 17.0, false));
     fs::write(f.canned.join("a.wait"), "30").unwrap();
-    // Resolved before the clock starts: the first lookup in a process may
-    // build the binary, and that time is not the command's (issue #2931).
-    let _ = amplihack_bin();
-    let start = Instant::now();
     let out = f.ok(&["profile", "usage", "--table", "--timeout-secs", "1", "a"]);
-    assert!(start.elapsed() < Duration::from_secs(15));
     let stdout = text(&out.stdout);
     let row = table_rows(&stdout)[0];
     let cells: Vec<&str> = row.split_whitespace().collect();
@@ -1241,6 +1260,7 @@ fn a_request_past_the_deadline_is_timeout_and_usage_never_runs() {
         "{row}"
     );
     assert_eq!(f.recorded("args.a"), None, "no /usage after the deadline");
+    assert_eq!(f.recorded("slept.a"), None, "the request was waited out");
 
     let (rows, _) = f.json(&["profile", "usage", "--json", "--timeout-secs", "1", "a"]);
     assert_eq!(rows[0]["state"], "timeout");

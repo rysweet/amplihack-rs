@@ -24,6 +24,7 @@ helpers and test knobs to use, and how to validate the changed behavior.
 - [Inject a clock](#inject-a-clock)
 - [Run a private copy of the binary](#run-a-private-copy-of-the-binary)
 - [Use a debug-only knob](#use-a-debug-only-knob)
+- [Product waits that stay fixed](#product-waits-that-stay-fixed)
 - [Wait for the version probe to exit](#wait-for-the-version-probe-to-exit)
 - [Recipe runner tests](#recipe-runner-tests)
 - [Fleet TUI tests](#fleet-tui-tests)
@@ -868,6 +869,18 @@ strings target/release/amplihack \
 The full list of test-only variables is in the
 [environment variable reference](../reference/amplihack-env-vars.md).
 
+## Product waits that stay fixed
+
+No test sets these two, and none needs to:
+
+| Wait | Why it is fixed |
+|------|-----------------|
+| 2 s for a probe's pipes after its exit (`READ_GRACE`) | The probe's process group is killed first. A host too slow to drain the pipes gets a row that says the output could not be read, never a wrong figure. |
+| 10 s for a renewal of an expired login (`LIVE_REFRESH_TIMEOUT`) | It bounds how long an unanswering token server holds a cycle and the login's lock. Unit tests of the refresh pass their own limit and clock. |
+
+The probe deadline (120 s) is not one of them: a test sets it with
+`AMPLIHACK_PROFILE_USAGE_TIMEOUT_SECS`.
+
 ## Wait for the version probe to exit
 
 `amplihack_utils::launch_target` picks a launch target by running each
@@ -1109,6 +1122,11 @@ own thread. A read error or early EOF ends that connection only, so a slow
 client no longer panics the server's single worker and breaks every later
 read. It never echoes request data. Dropping the endpoint stops and joins the
 acceptor.
+
+The other loopback stand-ins follow the same pattern: one thread per
+connection, a read limit of `CEILING`, no lifetime of their own, and a drop
+that does not panic during an unwind. A stand-in that serves one connection at
+a time lets a silent client hold every other one.
 
 ### `stop_until_gone`
 

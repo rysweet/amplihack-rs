@@ -162,9 +162,7 @@ impl Drop for Fake {
 
 fn serve(mut stream: TcpStream, script: &Mutex<Script>, stop: &AtomicBool) {
     stream.set_nonblocking(false).unwrap();
-    stream
-        .set_read_timeout(Some(Duration::from_secs(5)))
-        .unwrap();
+    stream.set_read_timeout(Some(CEILING)).unwrap();
     let mut reader = BufReader::new(stream.try_clone().unwrap());
     let mut first = String::new();
     if reader.read_line(&mut first).is_err() {

@@ -27,6 +27,10 @@ use std::time::Duration;
 pub type RefreshFn = fn(&Path, &Path) -> Result<bool, Refused>;
 
 /// Each refresh of an expired live login ends within this time.
+///
+/// Fixed: it bounds how long an unanswering token server holds a cycle and
+/// the login's lock. Unit tests of the refresh pass their own limit and clock
+/// to `usage_direct`, and command tests use a loopback stand-in.
 pub const LIVE_REFRESH_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// The refresh a cycle uses: [`refresh_direct`], except in unit tests,
