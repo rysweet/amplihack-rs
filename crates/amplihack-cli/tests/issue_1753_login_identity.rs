@@ -5,9 +5,10 @@
 #![cfg(unix)]
 
 use crate::support::profile_rotate::{Fixture, account_json, ino, is_link, private_file, text};
+use crate::support::wait::CEILING;
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
-use std::net::TcpListener;
+use std::net::{TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
@@ -39,109 +40,23 @@ impl Endpoint {
         let refreshed = Arc::clone(&refreshes);
         let thread = std::thread::spawn(move || {
             while !stopping.load(Ordering::Relaxed) {
-                let (mut stream, _) = match listener.accept() {
-                    Ok(found) => found,
+                match listener.accept() {
+                    Ok((stream, _)) => {
+                        let answers = Arc::clone(&answers);
+                        let refreshing = Arc::clone(&refreshing);
+                        let refreshed = Arc::clone(&refreshed);
+                        std::thread::spawn(move || {
+                            serve(stream, &answers, &refreshing, &refreshed)
+                        });
+                    }
                     Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
                         std::thread::sleep(std::time::Duration::from_millis(5));
-                        continue;
                     }
+                    // A connection that failed before it was accepted (for
+                    // example reset by its client) concerns that client only.
+                    Err(e) if e.kind() == std::io::ErrorKind::ConnectionAborted => {}
                     Err(e) => panic!("task-local identity server: {e}"),
-                };
-                // The listener polls, so it is non-blocking. On macOS and the
-                // BSDs an accepted connection inherits that mode (Linux does
-                // not pass it on), and a read that arrives before the request
-                // then fails with `WouldBlock` in place of waiting. The
-                // connection is read in blocking mode under the limit below.
-                stream.set_nonblocking(false).unwrap();
-                stream
-                    .set_read_timeout(Some(std::time::Duration::from_secs(5)))
-                    .unwrap();
-                let mut reader = BufReader::new(stream.try_clone().unwrap());
-                let mut first = String::new();
-                reader.read_line(&mut first).unwrap();
-                let mut token = String::new();
-                let mut content_length = 0usize;
-                loop {
-                    let mut line = String::new();
-                    if reader.read_line(&mut line).unwrap() == 0 || line == "\r\n" {
-                        break;
-                    }
-                    if let Some((key, value)) = line.split_once(':')
-                        && key.eq_ignore_ascii_case("content-length")
-                    {
-                        content_length = value.trim().parse().unwrap();
-                    }
-                    if let Some((key, value)) = line.split_once(':')
-                        && key.eq_ignore_ascii_case("authorization")
-                    {
-                        token = value.trim().to_string();
-                    }
                 }
-                let who = ["work", "spare", "extra"]
-                    .into_iter()
-                    .find(|p| token == format!("Bearer fake-task1753-{p}"));
-                let (status, body) = if first.starts_with("POST /v1/oauth/token ") {
-                    assert!(content_length <= 65536);
-                    let mut raw = vec![0; content_length];
-                    reader.read_exact(&mut raw).unwrap();
-                    let request: serde_json::Value = serde_json::from_slice(&raw).unwrap();
-                    refreshed.fetch_add(1, Ordering::Relaxed);
-                    // Each fake refresh token renews one fake login only.
-                    let renews = match request["refresh_token"].as_str() {
-                        Some("fake-task1753-extra-refresh") => Some("extra"),
-                        Some("fake-task1753-spare-refresh") => Some("spare"),
-                        Some(LIVE_REFRESH) => Some("work"),
-                        _ => None,
-                    };
-                    if refreshing.load(Ordering::Relaxed)
-                        && let Some(p) = renews
-                    {
-                        (
-                            "200 OK",
-                            serde_json::json!({
-                                "access_token": format!("fake-task1753-{p}"),
-                                "refresh_token": request["refresh_token"], "expires_in": 3600
-                            }),
-                        )
-                    } else {
-                        (
-                            "401 Unauthorized",
-                            serde_json::json!({"error": "fake-only"}),
-                        )
-                    }
-                } else {
-                    match who {
-                        Some(p) if first.starts_with("GET /api/oauth/profile ") => (
-                            "200 OK",
-                            answers.lock().unwrap().get(p).cloned().unwrap_or_else(|| {
-                                serde_json::json!({"account": {
-                                    "uuid": format!("uuid-{p}"),
-                                    "email": format!("{p}@example.com")
-                                }})
-                            }),
-                        ),
-                        Some(_) if first.starts_with("GET /api/oauth/usage ") => (
-                            "200 OK",
-                            serde_json::json!({
-                                "five_hour": {"utilization": if token.ends_with("-work") { 90 } else { 10 }, "resets_at":
-                                    (chrono::Utc::now() + chrono::Duration::hours(3)).to_rfc3339()},
-                                "seven_day": {"utilization": 20, "resets_at":
-                                    (chrono::Utc::now() + chrono::Duration::days(3)).to_rfc3339()}
-                            }),
-                        ),
-                        _ => (
-                            "401 Unauthorized",
-                            serde_json::json!({"error": "fake-only"}),
-                        ),
-                    }
-                };
-                let body = body.to_string();
-                write!(
-                    stream,
-                    "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                    body.len()
-                )
-                .unwrap();
             }
         });
         Self {
@@ -157,13 +72,148 @@ impl Endpoint {
     pub(super) fn identity(&self, who: &str, answer: serde_json::Value) {
         self.identities.lock().unwrap().insert(who.into(), answer);
     }
+
+    /// A connection to the stand-in on which nothing is ever sent. The
+    /// caller holds it while a command runs.
+    pub(super) fn silent_connection(&self) -> std::net::TcpStream {
+        let address = self.base.strip_prefix("http://").unwrap();
+        std::net::TcpStream::connect(address).unwrap()
+    }
 }
 
 impl Drop for Endpoint {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
-        self.thread.take().unwrap().join().unwrap();
+        // A second panic while a failed test unwinds would abort the whole
+        // test binary.
+        if let Err(panic) = self.thread.take().unwrap().join()
+            && !std::thread::panicking()
+        {
+            std::panic::resume_unwind(panic);
+        }
     }
+}
+
+/// Answers one request on a connection of its own. A read error, a timeout,
+/// an early end of input or a request it cannot parse ends this connection
+/// without an answer; a failed write is the client's concern.
+fn serve(
+    mut stream: TcpStream,
+    identities: &Mutex<HashMap<String, serde_json::Value>>,
+    refresh_allowed: &AtomicBool,
+    refreshes: &AtomicUsize,
+) {
+    // The listener polls, so it is non-blocking. On macOS and the BSDs an
+    // accepted connection inherits that mode (Linux does not pass it on), and
+    // a read that arrives before the request then fails with `WouldBlock` in
+    // place of waiting.
+    if stream.set_nonblocking(false).is_err() || stream.set_read_timeout(Some(CEILING)).is_err() {
+        return;
+    }
+    let Ok(read_half) = stream.try_clone() else {
+        return;
+    };
+    let mut reader = BufReader::new(read_half);
+    let mut first = String::new();
+    if !matches!(reader.read_line(&mut first), Ok(n) if n > 0) {
+        return;
+    }
+    let mut token = String::new();
+    let mut content_length = 0usize;
+    loop {
+        let mut line = String::new();
+        match reader.read_line(&mut line) {
+            Ok(0) | Err(_) => return,
+            Ok(_) if line == "\r\n" => break,
+            Ok(_) => {}
+        }
+        if let Some((key, value)) = line.split_once(':') {
+            if key.eq_ignore_ascii_case("content-length") {
+                let Ok(length) = value.trim().parse() else {
+                    return;
+                };
+                content_length = length;
+            }
+            if key.eq_ignore_ascii_case("authorization") {
+                token = value.trim().to_string();
+            }
+        }
+    }
+    let who = ["work", "spare", "extra"]
+        .into_iter()
+        .find(|p| token == format!("Bearer fake-task1753-{p}"));
+    let (status, body) = if first.starts_with("POST /v1/oauth/token ") {
+        if content_length > 65536 {
+            return;
+        }
+        let mut raw = vec![0; content_length];
+        if reader.read_exact(&mut raw).is_err() {
+            return;
+        }
+        let Ok(request) = serde_json::from_slice::<serde_json::Value>(&raw) else {
+            return;
+        };
+        refreshes.fetch_add(1, Ordering::Relaxed);
+        // Each fake refresh token renews one fake login only.
+        let renews = match request["refresh_token"].as_str() {
+            Some("fake-task1753-extra-refresh") => Some("extra"),
+            Some("fake-task1753-spare-refresh") => Some("spare"),
+            Some(LIVE_REFRESH) => Some("work"),
+            _ => None,
+        };
+        if refresh_allowed.load(Ordering::Relaxed)
+            && let Some(p) = renews
+        {
+            (
+                "200 OK",
+                serde_json::json!({
+                    "access_token": format!("fake-task1753-{p}"),
+                    "refresh_token": request["refresh_token"], "expires_in": 3600
+                }),
+            )
+        } else {
+            (
+                "401 Unauthorized",
+                serde_json::json!({"error": "fake-only"}),
+            )
+        }
+    } else {
+        match who {
+            Some(p) if first.starts_with("GET /api/oauth/profile ") => (
+                "200 OK",
+                identities
+                    .lock()
+                    .unwrap()
+                    .get(p)
+                    .cloned()
+                    .unwrap_or_else(|| {
+                        serde_json::json!({"account": {
+                            "uuid": format!("uuid-{p}"),
+                            "email": format!("{p}@example.com")
+                        }})
+                    }),
+            ),
+            Some(_) if first.starts_with("GET /api/oauth/usage ") => (
+                "200 OK",
+                serde_json::json!({
+                    "five_hour": {"utilization": if token.ends_with("-work") { 90 } else { 10 }, "resets_at":
+                        (chrono::Utc::now() + chrono::Duration::hours(3)).to_rfc3339()},
+                    "seven_day": {"utilization": 20, "resets_at":
+                        (chrono::Utc::now() + chrono::Duration::days(3)).to_rfc3339()}
+                }),
+            ),
+            _ => (
+                "401 Unauthorized",
+                serde_json::json!({"error": "fake-only"}),
+            ),
+        }
+    };
+    let body = body.to_string();
+    let _ = write!(
+        stream,
+        "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    );
 }
 
 fn fake_login(path: &std::path::Path, account: &str) {
