@@ -237,6 +237,20 @@ fn a_work_failure_beside_a_refusal_keeps_its_own_status() {
     }
 }
 
+/// A usage-limit line beside a failure of the work, or of the environment, is
+/// not read as a limit.
+#[test]
+fn a_failure_beside_a_usage_limit_keeps_its_own_status() {
+    for other in [
+        "test result: FAILED. 3 passed; 1 failed",
+        "Error: permission denied",
+    ] {
+        let f = Fixture::new();
+        let out = step(&f, &format!("{LIMIT_TEXT}\n{other}"), "0", "7");
+        assert_own_status(&f, &out, 7);
+    }
+}
+
 /// A client stopped by a signal was stopped, not turned away.
 #[test]
 fn a_client_killed_by_a_signal_keeps_its_signal_status() {
@@ -352,6 +366,22 @@ fn the_reason_line_follows_an_unterminated_message_on_its_own_line() {
     assert_eq!(out.status.code(), Some(7), "{}", describe(&out));
     assert!(
         text(&out.stderr).ends_with("error: the tests failed"),
+        "{}",
+        describe(&out)
+    );
+
+    // With an overflow list set the launcher names the step's harness after
+    // the client's message.
+    let mut c = f.step();
+    c.env("AMPLIHACK_CLAUDE_BINARY_PATH", &stub)
+        .env("AMPLIHACK_OVERFLOW_HARNESSES", "codex")
+        .env("AMPLIHACK_RECIPE_RUN_ID", "run-4219")
+        .env("AMPLIHACK_RUN_DIR", &f.records)
+        .env("LIMIT_MESSAGE", "error: the tests failed");
+    let out = f.run(&mut c);
+    assert_eq!(out.status.code(), Some(7), "{}", describe(&out));
+    assert!(
+        text(&out.stderr).contains("error: the tests failed\namplihack.recipe.agent_harness "),
         "{}",
         describe(&out)
     );

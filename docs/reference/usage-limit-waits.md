@@ -125,6 +125,14 @@ program name and no text of the client.
 | `sign_in_rejected` | A supervised step failed because the client rejected the sign-in, with the wait on or off. |
 | `program_unavailable` | No runnable program was found, or the file to start does not exist. Every `amplihack <program>` launch reports this, a launch by a person too. |
 
+`rate_limit` is read only from
+[a 429 report](./profile-command.md#a-limit-after-a-wait) as that page defines
+it. Claude Code 2.1.354 words its 429 as
+`API Error: Request rejected (429) · …`, or, with a subscription,
+`API Error: Server is temporarily limiting requests (not your usage limit) · …`.
+Neither is a 429 report: a step that fails with either keeps the client's own
+status and writes no reason line.
+
 `usage_limit`, `rate_limit` and `sign_in_rejected` are read from the output of
 a failed attempt where a limit is read: a line of standard error, or the last
 non-empty line of standard output.
@@ -139,10 +147,12 @@ A step in which a signal ended any attempt's client (a status above `128`)
 never ends with `83` and writes no reason line, whatever a later attempt on
 another login meets; where that attempt is the step's last, its status is kept.
 A failure that the recipe runner's classifier reads as one
-of the work keeps its status against a rejected sign-in or a 429 beside it; a
-usage limit is met in the middle of a turn, and stays a usage limit. A 429
-beside a failure of the environment, such as `permission denied`, keeps the
-status too.
+of the work keeps its status against a rejected sign-in, a 429 or a
+usage-limit message beside it. A failure of the environment, such as
+`permission denied`, keeps it against a 429 or a usage-limit message, and not
+against a rejected sign-in. The classifier reads such output as no usage limit,
+so the step is not waited for and is not run again under another login: it ends
+with the client's own status, and writes no reason line.
 
 A client that exits `83` by itself keeps that status and no line is written.
 The launcher that the supervisor starts for an attempt confirms its own refusal

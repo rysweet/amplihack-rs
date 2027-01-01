@@ -24,7 +24,7 @@ use super::state::{Ledger, State};
 use super::takeover::{capacity_candidate, profile_check};
 use super::usage::{Reading, ReadingSource, Window};
 use crate::commands::profile::attempt::{
-    Attempt, Limited, Program, Signals, note_key_error, run_attempt_with_recovery,
+    Attempt, Limited, Program, Signals, end_client_line, note_key_error, run_attempt_with_recovery,
 };
 use crate::commands::profile::harness_overflow::attempt::{
     Ctx, Finished, Overflowed, overflow_attempt,
@@ -762,7 +762,7 @@ fn attempts(
         // whether a 429 is a limit worth waiting for or the transient fault
         // it is everywhere else.
         let resumed_on_a_signal = waiter.resumed_on_a_signal();
-        let mut output = attempt.output();
+        let output = attempt.output();
         // The wait's clock, read once. The message's reset is read against it
         // below, and so is every judgement this block makes about that reset,
         // so the two cannot disagree about where the clock stands.
@@ -788,7 +788,7 @@ fn attempts(
                 && signals.received().is_none()
                 && !stdin.prompt_cut_short();
             if rejected {
-                output.end_stderr_line();
+                end_client_line();
             }
             if rejected
                 && let Some(step) = overflow.as_deref_mut()
@@ -823,7 +823,7 @@ fn attempts(
             // where a signal stopped a client, or whose work failed.
             stdin.settle();
             if stdin.prompt_cut_short() {
-                output.end_stderr_line();
+                end_client_line();
             }
             // A rejected login is itself an environmental failure, so only a
             // 429 gives way to that verdict.
@@ -848,7 +848,7 @@ fn attempts(
             };
             let code = turned_away
                 .map(|why| {
-                    output.end_stderr_line();
+                    end_client_line();
                     turned_away::report(&why);
                     turned_away::TURNED_AWAY_EXIT
                 })
@@ -869,7 +869,7 @@ fn attempts(
         // every byte the copier read is kept.
         if !cut_short && stdin.prompt_cut_short() {
             cut_short = true;
-            output.end_stderr_line();
+            end_client_line();
             waiter.block(NoWait::PromptCutShort, PROMPT_CUT_SHORT);
         }
         // Issue #2334: the limit is reported to the
@@ -905,7 +905,7 @@ fn attempts(
             model_written = false;
         }
         // From here the supervisor writes lines of its own.
-        output.end_stderr_line();
+        end_client_line();
         // Issue #2857: a usage limit decides the wait, as it always has. The
         // 429 arm above ran only when there is no limit message at all, so a
         // retry that printed both is planned by the message here and the 429
@@ -1277,6 +1277,7 @@ fn cut_short_result(out: Option<i32>, stdin: &RerunStdin) -> Option<i32> {
     if !stdin.prompt_cut_short() {
         return out;
     }
+    end_client_line();
     eprintln!(
         "amplihack: this step's prompt was cut short on its way to the attempt, so the \
          attempt was not given the whole task and its result is not this step's result"
