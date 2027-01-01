@@ -18,6 +18,7 @@ use crate::support::wait::{output_within, wait_until};
 use chrono::{Datelike, Timelike};
 use std::collections::BTreeSet;
 use std::fs;
+use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -57,11 +58,12 @@ fn reset_text(t: i64) -> String {
 /// An executable `<p>.hook` runs during the probe (test-only).
 ///
 /// Issue #1698: the usage request (`--input-format` in argv) writes
-/// `asked.<p>` on entry and is answered only when `<p>.json` or `<p>.held`
-/// exists: the fake records its arguments and stdin, sleeps for the seconds
-/// in `<p>.wait` if present, or with `<p>.held` waits for the test to write
-/// `<p>.json`, then prints a 16 KiB `system` line and the canned answer.
-/// Without either it exits 1 at once, so the probe falls back to `/usage`.
+/// `asked.<p>` on entry and is answered only when `<p>.json` or the FIFO
+/// `<p>.held` exists: the fake records its arguments and stdin, sleeps for the
+/// seconds in `<p>.wait` if present, then prints a 16 KiB `system` line and
+/// the canned answer. With `<p>.held` and no `<p>.json` yet, it first writes
+/// `held.<p>` and waits for the test to send the answer's path down the FIFO.
+/// Without either file it exits 1 at once, so the probe falls back to `/usage`.
 /// With `$CANNED/marks`, the `/usage` path appends `S <p>` and `E <p>` around
 /// a 0.5 s sleep. After a successful sleep of `.wait` or `.slow` it writes
 /// `slept.<p>`, which a probe that is ended at its deadline never does.
@@ -76,18 +78,21 @@ p=$(basename "${CLAUDE_CONFIG_DIR:-$HOME/.claude}")
 case " $* " in
   *" --input-format "*)
     echo > "$RECORD_DIR/asked.$p"
-    [ -f "$CANNED/$p.json" ] || [ -f "$CANNED/$p.held" ] || exit 1
+    [ -f "$CANNED/$p.json" ] || [ -p "$CANNED/$p.held" ] || exit 1
     printf '%s\n' "$#" "$@" > "$RECORD_DIR/args-request.$p"
     cat > "$RECORD_DIR/stdin.$p"
     if [ -f "$CANNED/$p.wait" ]; then
       sleep "$(cat "$CANNED/$p.wait")" || exit 1
       echo > "$RECORD_DIR/slept.$p"
     fi
-    if [ -f "$CANNED/$p.held" ]; then
-      until [ -f "$CANNED/$p.json" ]; do sleep 0.05 || exit 1; done
+    answer="$CANNED/$p.json"
+    if [ -p "$CANNED/$p.held" ] && [ ! -f "$answer" ]; then
+      echo > "$RECORD_DIR/held.$p"
+      answer=
+      read -r answer < "$CANNED/$p.held" || exit 1
     fi
     printf '{"type":"system","subtype":"init","note":"SYSTEM-LINE-MARKER-1698","pad":"%s"}\n' "$(head -c 16384 /dev/zero | tr '\0' x)"
-    cat "$CANNED/$p.json"
+    cat "$answer"
     exit 0 ;;
 esac
 printf '%s\n' "$#" "$@" > "$RECORD_DIR/args.$p"
@@ -677,7 +682,7 @@ fn a_slow_profile_times_out_without_holding_up_the_others() {
     // Only `e` may race the 2 s deadline: `a` is answered from a passive
     // reading and starts no `claude`. The reading is dated now, as the product
     // judges its age by the real clock, and stays fresh for 600 s, the
-    // ceiling at which every wait of these tests gives up.
+    // ceiling at which `output_within` gives up on the command.
     fs::create_dir_all(f.state()).unwrap();
     fs::set_permissions(f.state(), fs::Permissions::from_mode(0o700)).unwrap();
     let observed = now();
@@ -700,11 +705,9 @@ fn a_slow_profile_times_out_without_holding_up_the_others() {
         "a",
         "e",
     ];
-    let out = f
-        .cmd(&args)
-        .env("AMPLIHACK_PROFILE_USAGE_PASSIVE_MAX_AGE_SECS", "600")
-        .output()
-        .unwrap();
+    let mut cmd = f.cmd(&args);
+    cmd.env("AMPLIHACK_PROFILE_USAGE_PASSIVE_MAX_AGE_SECS", "600");
+    let out = output_within("profile usage", &mut cmd);
     assert!(out.status.success(), "{}", text(&out.stderr));
     assert_no_secrets(&out);
     let rows: Vec<serde_json::Value> = serde_json::from_slice(&out.stdout).unwrap();
@@ -1242,23 +1245,38 @@ fn a_bad_method_warns_once_and_still_uses_the_request() {
 #[test]
 fn a_slow_request_inside_the_deadline_is_used() {
     let f = Fixture::new(false);
-    // The stand-in holds its answer until the test writes it, which the test
-    // does once the request has arrived. The deadline is the largest the
-    // product takes, so the host's speed cannot end the wait first.
-    fs::write(f.canned.join("a.held"), "").unwrap();
+    // The stand-in holds its answer until the test sends it, which the test
+    // does once the stand-in has found no answer and says that it is waiting.
+    // The deadline is the largest the product takes, so the host's speed
+    // cannot end that wait first.
+    let held = f.canned.join("a.held");
+    let made = Command::new("mkfifo").arg(&held).status().unwrap();
+    assert!(made.success(), "mkfifo: {made}");
+    // Open for reading too, so neither this open nor the send below can block,
+    // whatever became of the stand-in.
+    let mut release = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&held)
+        .unwrap();
     let mut cmd = f.cmd(&["profile", "usage", "--json", "--timeout-secs", "600", "a"]);
     let out = std::thread::scope(|scope| {
         let run = scope.spawn(move || output_within("profile usage", &mut cmd));
-        wait_until("the request to reach the stand-in", || {
-            f.recorded("asked.a").is_some() || run.is_finished()
+        wait_until("the stand-in to wait for its answer", || {
+            f.recorded("held.a").is_some() || run.is_finished()
         });
-        // In one step, so the stand-in never reads half an answer.
-        let staged = f.canned.join("a.staged");
-        fs::write(&staged, format!("{}\n", answer(42.0, 17.0, false))).unwrap();
-        fs::rename(staged, f.canned.join("a.json")).unwrap();
+        let ready = f.canned.join("a.json");
+        fs::write(&ready, format!("{}\n", answer(42.0, 17.0, false))).unwrap();
+        writeln!(release, "{}", ready.display()).unwrap();
         run.join().unwrap()
     });
     assert!(out.status.success(), "{}", text(&out.stderr));
+    assert_no_secrets(&out);
+    assert!(
+        f.recorded("held.a").is_some(),
+        "the stand-in never waited for its answer: {}",
+        text(&out.stderr)
+    );
     let rows: Vec<serde_json::Value> = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(rows[0]["state"], "ok");
     assert_eq!(session(&rows[0]), 42.0);
@@ -1271,6 +1289,7 @@ fn a_request_past_the_deadline_is_timeout_and_usage_never_runs() {
     f.answers("a", &answer(42.0, 17.0, false));
     fs::write(f.canned.join("a.wait"), "30").unwrap();
     let out = f.ok(&["profile", "usage", "--table", "--timeout-secs", "1", "a"]);
+    assert_no_secrets(&out);
     let stdout = text(&out.stdout);
     let row = table_rows(&stdout)[0];
     let cells: Vec<&str> = row.split_whitespace().collect();

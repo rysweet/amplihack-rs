@@ -1170,8 +1170,10 @@ the `/usage` text.
 they are. `/usage` shows the same stored figures, so amplihack treats both
 alike and adds no age check.
 
-Any other outcome of the usage request, apart from reaching the deadline,
-falls back to `/usage` in the time left:
+Under automatic probing, any other outcome of the usage request, apart from
+reaching the deadline, falls back to `/usage` in the time left. A request that
+may use the usage request alone, such as the one after a rate-limited direct
+read, returns unparsed and starts no `/usage`. The outcomes that fall back:
 
 | Usage request outcome | Why it falls back |
 |-----------------------|-------------------|
@@ -2483,8 +2485,10 @@ warning: rotate: read of <name> panicked; no result
 
 The reasons for `error` are fixed text, never the underlying I/O error. A
 failure to start, write to, read or wait for the usage request is not an
-`error`: it falls back to `/usage`. So the `claude` reasons below come from
-the `/usage` attempt.
+`error` of its own: under automatic probing it falls back to `/usage`, so the
+`claude` reasons below come from the `/usage` attempt. A request that may use
+the usage request alone returns unparsed and starts no `/usage`. Where it
+followed a failed direct read, the row then gives that read's failure.
 
 | Reason | When |
 |--------|------|

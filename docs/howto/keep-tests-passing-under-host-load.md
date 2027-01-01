@@ -68,10 +68,22 @@ A third exception uses a product setting,
 largest value the product takes: in `usage_command` and in
 `a_refresh_that_gets_no_answer_warns` of `profile_usage_direct`, and in
 `a_slow_request_inside_the_deadline_is_used` of `issue_1578_profile_usage`,
-whose stand-in holds its answer until the test has seen the request arrive. No
+whose stand-in holds its answer until the test has seen it waiting. No
 assertion there is about the 120 s default: the cases expect the stand-ins to
 answer or to close the connection, and a slow host must not end them first. A case there
 that expects a timeout gives its own `--timeout-secs`, which wins.
+
+The rule holds for waits and deadlines. The one exception to "no test reads a
+clock" is in `issue_1578_profile_usage`, whose cases date fixtures from the real
+clock: the reset times, the stored reading, the ledger's swap times, a login's
+expiry time, and the time that one case compares a recorded reading with. The
+command compares each of these with the real clock, and no test setting replaces
+it. In `a_slow_profile_times_out_without_holding_up_the_others` the stored
+reading has a margin of 600 s
+(`AMPLIHACK_PROFILE_USAGE_PASSIVE_MAX_AGE_SECS`, as the case sets it). The
+comparison of a reading's age (`fresh_reading`) is tested where the evaluation
+time is supplied, in `the_age_limit_is_inclusive_and_a_stale_reading_is_none`
+of `tests_usage_passive`.
 
 Wall-clock dependencies to look for:
 
@@ -877,7 +889,7 @@ No test sets these two, and none needs to:
 
 | Wait | Why it is fixed |
 |------|-----------------|
-| 2 s for a probe's pipes after its exit (`READ_GRACE`) | The probe's process group is killed first. A host too slow to drain the pipes has a failed read: a `/usage` row then says the output could not be read, and a usage request takes a complete answer from what was read, or times out, or falls back to `/usage`. No figure comes from cut-short `/usage` output. |
+| 2 s for a probe's pipes after its exit (`READ_GRACE`) | The probe's process group is killed first. A host too slow to drain the pipes has a failed read: a `/usage` row then says the output could not be read, and a usage request takes a complete answer from what was read, or times out, or, under automatic probing, falls back to `/usage`. A request that may use the usage request alone returns unparsed and starts no `/usage`. No figure comes from cut-short `/usage` output. |
 | 10 s for a renewal of an expired login (`LIVE_REFRESH_TIMEOUT`) | It bounds how long an unanswering token server holds a cycle and the login's lock. Unit tests of the refresh pass their own limit and clock. |
 
 The probe deadline (120 s) is not one of them: a test sets it with
