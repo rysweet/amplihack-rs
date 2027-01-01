@@ -66,7 +66,7 @@ A limit never ends a supervised step. These end a step that has met one:
 |--------|--------|
 | A stop signal | Returns at once, also during a wait. |
 | The session ends | Nothing is left to continue. |
-| `recipe.usage_limit_wait = false` or `AMPLIHACK_USAGE_LIMIT_WAIT=0` | The operator turned the wait off, so the limit result is passed up at once (`skipped reason=disabled`). This is intended ([below](#turning-the-wait-off)). |
+| `recipe.usage_limit_wait = false` or `AMPLIHACK_USAGE_LIMIT_WAIT=0` | The wait is off, so the limit result is passed up at once (`skipped reason=disabled`). This is intended ([below](#turning-the-wait-off)). |
 | `skipped reason=no_limit_message` | The output carried no message in a harness's limit shape, so it is not a limit. |
 | `failed reason=prompt_cut_short` | The step's prompt came on a pipe and could not be read to its end. This is a lost prompt, not a limit ending ([below](#a-prompt-that-could-not-be-read-to-its-end)). |
 
@@ -81,7 +81,20 @@ an operator who would rather relaunch by hand, asks for the limit result at
 once. The run still learns of the limit as a limit. The recipe runner classes
 the failure `usage_limit` and records the run as resumable, so the same
 command launched again resumes at the step. Nothing in amplihack writes the
-key or its variable; only an operator does.
+key or its variable.
+
+The pinned recipe runner (see `claude-plugin/recipe-runner.rev`) sets the
+variable itself for each turn of a step that a
+[stand-in](../recipes/README.md#stand-ins-for-a-step-agent_binary-and-stand_ins)
+can follow. There a limit ends the turn, not the run: the next entry takes the
+step. The last entry, and a step without stand-ins, keep the run's own
+setting, so the run fails on a limit only when no entry is left to take the
+step.
+
+The setting also governs `amplihack gemini`, which then
+[does not start Gemini again](./gemini-agent-binary.md#who-retries-a-stop)
+after a usage limit. It says so in a line of its own; `skipped
+reason=disabled` is written by the Claude step supervisor only.
 
 `CI=true` does not disable waits. Tools set it to suppress prompts, including
 the delegation layer for every delegated `claude -p`.
@@ -647,8 +660,8 @@ warning: AMPLIHACK_USAGE_LIMIT_MAX_WAIT_SECS is no longer read. A usage-limit wa
 
 The one setting is
 [recipe.usage_limit_wait](./user-config.md#recipeusage_limit_wait)
-(`AMPLIHACK_USAGE_LIMIT_WAIT`). `false` or `0` turns the wait off, and the
-limit is passed up at once as `skipped reason=disabled`
+(`AMPLIHACK_USAGE_LIMIT_WAIT`). `false` or `0` turns the wait off, and a
+Claude step's limit is passed up at once as `skipped reason=disabled`
 ([Turning the wait off](#turning-the-wait-off)).
 
 ## Codex limit messages
@@ -698,6 +711,10 @@ or `AMPLIHACK_OVERFLOW_HARNESSES` set, a step that would wait for capacity runs
 on another harness instead. It is off by default. With the list unset no
 overflow line, record or state file is written, and every step waits or fails
 as this page describes.
+
+A recipe step that names `agent_binary` or `stand_ins` does not overflow: the
+pinned recipe runner sets `AMPLIHACK_OVERFLOW_HARNESSES=off` for each of its
+turns, so that only the recipe decides who takes the step.
 
 ```toml
 [agent]

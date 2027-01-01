@@ -17631,7 +17631,8 @@ After an attempt hits a usage limit, in this order:
 4. the wait turned off by `recipe.usage_limit_wait = false` or
    `AMPLIHACK_USAGE_LIMIT_WAIT=0`: `skipped reason=disabled`, and the result
    is passed up. This is the one configured ending, and it is intended;
-   `CI` does not turn the wait off;
+   `CI` does not turn the wait off. The recipe runner sets the variable for a
+   turn that a stand-in can follow, and then the stand-in takes the step;
 5. the output carries no limit message in a harness's shape
    (`skipped reason=no_limit_message`), or the prompt is piped and could not
    be read to its end (`failed reason=prompt_cut_short`), so the step fails
@@ -17720,11 +17721,14 @@ unchanged. `AMPLIHACK_STEP_TIMEOUT` does not: a step timeout does not cut a
 wait or stop the retry after it (see
 [The step timeout does not cut a wait](./usage-limit-waits.md#the-step-timeout-does-not-cut-a-wait)).
 
-Only these end a step that met a limit: a stop signal, the end of the
-session, the wait turned off by the operator (`skipped reason=disabled`),
-`skipped reason=no_limit_message` and
+Only these end an attempt that met a limit with no wait and no rerun: a stop
+signal, the end of the session, the wait turned off (`skipped
+reason=disabled`), `skipped reason=no_limit_message` and
 `failed reason=prompt_cut_short` (a piped prompt that could not be read to its
-end, which fails the step whether or not it met a limit).
+end, which fails the step whether or not it met a limit). The wait is turned
+off by the operator, or by the recipe runner for a turn that a
+[stand-in](../recipes/README.md#stand-ins-for-a-step-agent_binary-and-stand_ins)
+can follow; such a turn fails and the stand-in takes the step.
 Every retry runs the step **from the start** with the same prompt, so anything
 a failed attempt already did (a commit, a push, a comment) may happen again.
 Write agent steps so that running one twice is harmless.

@@ -15,12 +15,15 @@
 //!
 //! `recipe.usage_limit_wait = false` (or `AMPLIHACK_USAGE_LIMIT_WAIT=0`) is
 //! then the one setting that lets a limit end a step, and it does so on
-//! purpose: the operator asked for the limit result to be passed up at once
-//! (`skipped reason=disabled`) rather than waited out. That is configuration,
-//! not a limit ending. The run still learns of the limit as a limit: the
-//! recipe runner classes the failure `usage_limit` and records the run
-//! resumable, so relaunching the same command resumes the step. Nothing in
-//! amplihack writes the key or the variable; only an operator does.
+//! purpose: the limit result is passed up at once (`skipped reason=disabled`)
+//! rather than waited out. That is configuration, not a limit ending. The run
+//! still learns of the limit as a limit: the recipe runner classes the failure
+//! `usage_limit` and records the run resumable, so relaunching the same
+//! command resumes the step. Nothing in amplihack writes the key or the
+//! variable. The operator does, and so does the pinned recipe runner, for a
+//! turn of a step that a stand-in can follow: there the limit ends the turn
+//! and the stand-in takes the step (issue #4218). `amplihack gemini` reads the
+//! same setting before it starts Gemini again.
 //!
 //! There is no setting for how long a wait lasts (issue #2911). A wait for a
 //! stated reset ends at that reset; a wait whose limit stated no usable

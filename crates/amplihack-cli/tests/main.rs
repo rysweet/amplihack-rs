@@ -853,3 +853,7 @@ mod issue_3860_above_ceiling;
 // stopped, never for a fixed time, so a loaded host cannot fail a turn run.
 #[path = "issue_3914_runner_probe.rs"]
 mod issue_3914_runner_probe;
+
+// Issue #4218: the step fields of the pinned recipe runner.
+#[path = "issue_4218_runner_step_fields.rs"]
+mod issue_4218_runner_step_fields;

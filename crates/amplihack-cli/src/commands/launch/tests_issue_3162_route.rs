@@ -147,7 +147,7 @@ fn copilot_without_prompt_text_is_never_reported_as_delivered() {
 }
 
 /// A prompt file as the runner writes it, and the arguments the pinned
-/// runner (7b3685f1 `cli_subprocess.rs`) starts a Copilot step with.
+/// runner (430a09ed `cli_subprocess.rs`) starts a Copilot step with.
 fn runner_copilot_step(dir: &std::path::Path, prompt: &str) -> (std::path::PathBuf, Vec<String>) {
     let file = dir.join("agent-system-prompt.md");
     std::fs::write(&file, prompt).unwrap();
