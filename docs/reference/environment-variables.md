@@ -1297,7 +1297,8 @@ and [Run amplihack codex with a Local Model](../howto/run-codex-with-a-local-mod
 **Values:** `true` or `1` (on) | `false` or `0` (off)
 **Default:** on, in CI as elsewhere (`CI` is not read)
 **Config key:** [`recipe.usage_limit_wait`](./user-config.md#recipeusage_limit_wait) in `config.toml`
-**Read by:** `amplihack claude -p` when it runs as a recipe agent step
+**Read by:** `amplihack claude -p` when it runs as a recipe agent step, and `amplihack gemini` before it
+[starts Gemini again](./gemini-agent-binary.md#who-retries-a-stop)
 
 Turns the usage-limit wait on or off: a recipe agent step that fails on a
 Claude usage limit waits for the reset, or for a login with capacity, and

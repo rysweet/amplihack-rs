@@ -16,12 +16,17 @@
 //! who sets `AMPLIHACK_RATELIMIT_MAX_RETRIES` gets the runner's behaviour for
 //! that count, and `0` stops every stop at once.
 //!
+//! With the usage-limit wait off (`AMPLIHACK_USAGE_LIMIT_WAIT=0`, which the
+//! runner sets for a turn that a stand-in can follow), a stop that is a usage
+//! limit ends the step at once, however soon its reset (issue #4218). A server
+//! capacity shortage states no limit and is still started again.
+//!
 //! Each launch is a whole one, as each of the runner's attempts was. A stop
 //! that is not started again fails the step with Gemini's exit code and, for
 //! a quota, the limit line.
 //!
 //! Stdin does not turn the relaunch off, and no timer decides what a step
-//! is given. The runner (recipe-runner-rs `7b3685f1`,
+//! is given. The runner (recipe-runner-rs `430a09ed`,
 //! `src/adapters/cli_subprocess.rs`) pipes stdin only to `claude`, `launch`
 //! and RustyClawd steps, so a `gemini` step inherits the stdin of whoever
 //! started `amplihack recipe run`: input the runner never meant for the step.
@@ -151,7 +156,9 @@ pub(crate) fn run_gemini_launch(
         let Some(Relaunchable { stop, limit_line }) = state.stopped.take() else {
             return result;
         };
-        if done < MAX_RELAUNCHES {
+        if limit_line.is_some() && !usage_limit_wait_is_on() {
+            eprintln!("amplihack: gemini: the usage-limit wait is off; not starting again");
+        } else if done < MAX_RELAUNCHES {
             done += 1;
             let now = chrono::Utc::now().timestamp();
             let wait = wait_before(done, stop.reset, now, base, cap);
@@ -172,6 +179,12 @@ pub(crate) fn run_gemini_launch(
         }
         return result;
     }
+}
+
+/// Whether a step of this folder waits at a usage limit.
+fn usage_limit_wait_is_on() -> bool {
+    let cwd = std::env::current_dir().unwrap_or_else(|_| "/".into());
+    crate::commands::profile::limit_wait::settings::resolve(&cwd).enabled
 }
 
 /// What every launch of a relaunched step gets on stdin, when amplihack's

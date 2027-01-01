@@ -238,6 +238,69 @@ steps:
 | `timeout`    | int or None | No       | Timeout in seconds for bash steps (default: None = no timeout)                 |
 | `env`        | dict        | No       | Names beginning with `AMPLIHACK_` mapped to string values, added to the environment of an agent step's child exactly as written. The pinned runner (see `claude-plugin/recipe-runner.rev`) passes it on for agent steps only and checks each entry when it reads the recipe: an entry cannot set `PATH`, `HOME`, a credential or a variable the runner sets itself. The launcher acts on the two Claude step settings and the `AMPLIHACK_CLAUDE_RUN_PROMPT` mark only when `AMPLIHACK_CLAUDE_STEP_SETTINGS=1`; see [Environment Variables](../reference/environment-variables.md#amplihack_claude_step_settings) |
 
+### Stand-ins for a step (`agent_binary` and `stand_ins`)
+
+An agent step can name the program that runs it, and the entries that take the
+step when a usage or rate limit turns it away:
+
+```yaml
+steps:
+  - id: review
+    prompt: Review the change.
+    agent_binary: claude
+    stand_ins:
+      - agent_binary: codex
+```
+
+Such a step is not moved by `agent.overflow_harnesses`. The runner reads the
+limit sentences of Claude Code and the usage limit sentence of Codex as usage
+limits; another program's limit is taken over only if the runner reads it as a
+rate limit. See the runner's
+[Program of a Step](https://github.com/rysweet/amplihack-recipe-runner/blob/main/docs/src/yaml-format.md#program-of-a-step-agent_binary)
+and
+[Stand-ins for a Step](https://github.com/rysweet/amplihack-recipe-runner/blob/main/docs/src/yaml-format.md#stand-ins-for-a-step-stand_ins).
+
+### Going back to an earlier step (`return_to`)
+
+A step can send the run back to an earlier step of the same recipe while a
+condition holds:
+
+```yaml
+recursion:
+  max_total_steps: 40
+
+steps:
+  - id: work
+    prompt: Do the work.
+  - id: check
+    type: bash
+    command: ./check.sh
+    output: verdict
+    return_to:
+      step: work
+      when: "verdict == 'again' and recipe_pass < 4"
+```
+
+The runner sets no bound of its own on the returns, so write one in `when` or
+in `recursion.max_total_steps`. See the runner's
+[Going Back to an Earlier Step](https://github.com/rysweet/amplihack-recipe-runner/blob/main/docs/src/yaml-format.md#going-back-to-an-earlier-step-return_to).
+
+### A command after a step (`after`)
+
+A step can run one shell command once it has ended, whether it succeeded,
+failed or timed out. The command never changes the step's result:
+
+```yaml
+steps:
+  - id: work
+    prompt: Do the work.
+    after: 'echo "$AMPLIHACK_STEP_OUTCOME by $AMPLIHACK_STEP_AGENT_BINARY" >> steps.log'
+```
+
+See the runner's
+[A Command After a Step](https://github.com/rysweet/amplihack-recipe-runner/blob/main/docs/src/yaml-format.md#a-command-after-a-step-after)
+for the variables the command is told.
+
 ### Recipe Step (`type: recipe`)
 
 A `recipe` step invokes another recipe as a sub-step, enabling composition of complex workflows from simpler building blocks.

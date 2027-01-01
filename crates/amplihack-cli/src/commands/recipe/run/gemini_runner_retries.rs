@@ -1,7 +1,8 @@
 //! Issue #3819: a Gemini run takes the recipe runner's rate-limit retry over.
 //!
-//! recipe-runner-rs retries a failed agent step whose output contains `429`,
-//! `rate limit`, `reset in` or `too many requests`, waiting 60s, then 120s,
+//! recipe-runner-rs retries a failed agent step whose output contains `rate
+//! limit`, `too many requests`, or `429` or `reset in` with their context (a
+//! status word before the `429`, as in `"code": 429`), waiting 60s, then 120s,
 //! and so on up to 600s, five times by default. Gemini CLI 0.74.0 reports
 //! every quota stop with `"code": 429` (see
 //! `launch/fixtures/gemini-json-output-0.74.0.ts.txt`), so the runner would

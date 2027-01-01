@@ -213,8 +213,9 @@ its own that the limit readers shared by every harness recognise:
 ### Who retries a stop
 
 The report names the HTTP status, `"code": 429` for every quota stop, and
-the recipe runner retries any failed agent step whose output holds `429` or
-`rate limit`, five times over about 25 minutes by default. It cannot tell a
+the recipe runner retries a failed agent step whose output holds `429` as a
+status (as in `"code": 429`) or `rate limit`, five times over about 25
+minutes by default. It cannot tell a
 quota that lifts in hours from a 429 that lifts in seconds. So a run whose
 agent binary is `gemini` sets `AMPLIHACK_RATELIMIT_MAX_RETRIES=0` for the
 runner, with `AMPLIHACK_RATELIMIT_RETRIES_TAKEN_OVER=1` beside it, and
@@ -228,6 +229,13 @@ stops that are short-lived:
 | a `RetryableQuotaError` that states no reset | starts Gemini again |
 | a spend stop, or a stated reset over five minutes | nothing: the step fails at once and the limit line decides what follows |
 | every other error | nothing |
+
+With the usage-limit wait off (`AMPLIHACK_USAGE_LIMIT_WAIT=0` or
+`recipe.usage_limit_wait = false`), a stop that is a usage limit (every quota
+stop that is not a capacity shortage) is not started again: the step fails at
+once with its limit line. The recipe runner sets the variable for a turn that a
+[stand-in](../recipes/README.md#stand-ins-for-a-step-agent_binary-and-stand_ins)
+can follow. A capacity shortage is still started again.
 
 The bounds are the runner's: at most five relaunches, waiting 60s, 120s,
 240s, 480s and 600s, or longer to reach a stated reset.

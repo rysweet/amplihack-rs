@@ -56,8 +56,8 @@ amplihack already probes the runner with `recipe-runner-rs --capabilities`
 before every run (see [Recipe runner validation](./recipe-runner-validation.md#capability-report)).
 The same report decides the context transport. No second probe is made.
 
-The pinned runner, `7b3685f1` in `claude-plugin/recipe-runner.rev`
-(recipe-runner-rs v0.8.3), reports `context_file_v1`, so every run on the
+The pinned runner, `430a09ed` in `claude-plugin/recipe-runner.rev`
+(recipe-runner-rs v0.8.7), reports `context_file_v1`, so every run on the
 pinned runner takes the file transport. A runner selected through
 `RECIPE_RUNNER_RS_PATH`, or an older installed runner the freshness check
 kept rather than replaced, may not report it; the `--set` path exists for

@@ -43,8 +43,11 @@ echo 'claude answer'
         );
         let codex = format!(
             r#"#!/bin/sh
-case "$1" in --version) echo 'codex-cli 0.166.0'; exit 0 ;; esac
-case " $* " in *" exec "*) ;; *) exit 1 ;; esac
+case "$1" in
+  --version) echo 'codex-cli 0.166.0'; exit 0 ;;
+  plugin) case "$2" in list) echo '{{"installed":[]}}' ;; *) echo '{{"ok":true}}' ;; esac; exit 0 ;;
+esac
+case " $* " in *" exec "*) ;; *) exit 0 ;; esac
 cat > /dev/null
 echo codex >> {launches}
 prev=
@@ -56,6 +59,9 @@ done
         );
         crate::support::exec_stub::write_executable(&tools.join("claude"), claude, 0o700);
         crate::support::exec_stub::write_executable(&tools.join("codex"), codex, 0o700);
+        // A Codex install is complete only with this helper beside it.
+        let helper = tools.join("codex-code-mode-host");
+        crate::support::exec_stub::write_executable(&helper, "#!/bin/sh\n", 0o700);
         Self { f, recipe }
     }
 
