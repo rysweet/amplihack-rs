@@ -98,6 +98,10 @@ pub struct LoginIdentities {
 
 #[cfg(unix)]
 impl LoginIdentities {
+    pub fn base(&self) -> &str {
+        &self.base
+    }
+
     pub fn configure(&self, command: &mut std::process::Command) {
         command
             .env("AMPLIHACK_PROFILE_USAGE_API_BASE", &self.base)

@@ -768,6 +768,44 @@ fn shared_default_fixture_trusts_the_moving_login_despite_stale_session_json() {
 }
 
 #[test]
+fn shared_default_fixture_stand_in_answers_a_late_request() {
+    let (f, _old_endpoint) = fixture();
+    let identities =
+        crate::support::profile_default::give_logins(&f.home, &f.root, "work", &["spare", "extra"]);
+    let addr = identities
+        .base()
+        .strip_prefix("http://")
+        .unwrap()
+        .to_string();
+    let connect = || {
+        let stream = TcpStream::connect(&addr).unwrap();
+        stream.set_read_timeout(Some(CEILING)).unwrap();
+        stream
+    };
+    let ask = |mut stream: TcpStream| {
+        let request = format!(
+            "GET /api/oauth/profile HTTP/1.1\r\nHost: {addr}\r\n\
+             Authorization: Bearer fake-default1753-work\r\n\r\n"
+        );
+        // A stand-in that gave this connection up fails the write or the
+        // read; the assertion names what came back.
+        let _ = stream.write_all(request.as_bytes());
+        let mut answer = Vec::new();
+        let _ = stream.read_to_end(&mut answer);
+        String::from_utf8_lossy(&answer).into_owned()
+    };
+    // The order of these three steps is the case: no sleep and no clock.
+    let late = connect();
+    let other = ask(connect());
+    assert!(
+        other.starts_with("HTTP/1.1 200 "),
+        "second client: {other:?}"
+    );
+    let first = ask(late);
+    assert!(first.starts_with("HTTP/1.1 200 "), "late client: {first:?}");
+}
+
+#[test]
 fn shared_default_fixture_conflicting_credential_moves_nothing() {
     shared_default_refusal("fake-default1753-spare");
 }
