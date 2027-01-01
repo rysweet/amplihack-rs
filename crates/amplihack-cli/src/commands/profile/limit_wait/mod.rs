@@ -874,8 +874,8 @@ impl Waiter {
         if let Some(sig) = signals.received() {
             return AfterLimit::Finish(Some(128 + sig));
         }
-        // The one configured ending: the operator turned the wait off, so the
-        // limit result is passed up. `CI` does not turn it off (`settings`).
+        // The one configured ending: the wait is off, so the limit result is
+        // passed up. `CI` does not turn it off (`settings`).
         if !settings.enabled {
             log(&Event::Skipped(Skip::Disabled));
             return AfterLimit::Finish(None);

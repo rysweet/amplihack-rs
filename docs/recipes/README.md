@@ -252,7 +252,10 @@ steps:
       - agent_binary: codex
 ```
 
-Such a step is not moved by `agent.overflow_harnesses`. The runner reads the
+Such a step is not moved by `agent.overflow_harnesses`. Each turn that another
+entry can follow runs with the
+[usage-limit wait](../reference/usage-limit-waits.md#turning-the-wait-off) off,
+so that a limit passes the step on at once. The runner reads the
 limit sentences of Claude Code and the usage limit sentence of Codex as usage
 limits; another program's limit is taken over only if the runner reads it as a
 rate limit. See the runner's

@@ -19,7 +19,8 @@
 //! With the usage-limit wait off (`AMPLIHACK_USAGE_LIMIT_WAIT=0`, which the
 //! runner sets for a turn that a stand-in can follow), a stop that is a usage
 //! limit ends the step at once, however soon its reset (issue #4218). A server
-//! capacity shortage states no limit and is still started again.
+//! capacity shortage that states no reset is no usage limit and is still
+//! started again; one that states a reset is a usage limit.
 //!
 //! Each launch is a whole one, as each of the runner's attempts was. A stop
 //! that is not started again fails the step with Gemini's exit code and, for

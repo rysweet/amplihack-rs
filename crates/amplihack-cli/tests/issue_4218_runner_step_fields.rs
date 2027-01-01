@@ -18,7 +18,8 @@ use std::process::Command;
 const LIMIT: &str = "You've hit your session limit · resets 8:30am (America/Los_Angeles)";
 
 /// A run of one recipe with a fake Claude Code and a fake Codex beside the
-/// fixture's own tools. Each records its launch in `launches`.
+/// fixture's own tools. Each records its launch in `launches`, and the usage
+/// wait and overflow settings it was given in `handed`.
 struct Run {
     f: Fixture,
     recipe: PathBuf,
@@ -30,12 +31,14 @@ impl Run {
         let recipe = f.root.join("step-fields.yaml");
         let tools = f.root.join("fixture-tools");
         let launches = quote(&f.root.join("launches"));
+        let handed = quote(&f.root.join("handed"));
         let claude = format!(
             r#"#!/bin/sh
 case "$1" in --version) echo '2.1.400 (Claude Code)'; exit 0 ;; esac
 case " $* " in *" -p "*) ;; *) exit 0 ;; esac
 cat > /dev/null
 echo claude >> {launches}
+echo "claude wait=$AMPLIHACK_USAGE_LIMIT_WAIT overflow=$AMPLIHACK_OVERFLOW_HARNESSES" >> {handed}
 if [ -f {limit} ]; then echo "{LIMIT}"; exit 1; fi
 echo 'claude answer'
 "#,
@@ -50,6 +53,7 @@ esac
 case " $* " in *" exec "*) ;; *) exit 0 ;; esac
 cat > /dev/null
 echo codex >> {launches}
+echo "codex wait=$AMPLIHACK_USAGE_LIMIT_WAIT overflow=$AMPLIHACK_OVERFLOW_HARNESSES" >> {handed}
 prev=
 for arg in "$@"; do
   [ "$prev" = --output-last-message ] && echo 'codex answer' > "$arg"
@@ -99,7 +103,11 @@ done
     }
 
     fn launches(&self) -> Vec<String> {
-        fs::read_to_string(self.f.root.join("launches"))
+        self.lines("launches")
+    }
+
+    fn lines(&self, file: &str) -> Vec<String> {
+        fs::read_to_string(self.f.root.join(file))
             .unwrap_or_default()
             .lines()
             .map(String::from)
@@ -126,10 +134,30 @@ fn a_stand_in_answers_for_a_program_at_its_usage_limit() {
         {"id": "work", "type": "agent", "prompt": "do it",
          "stand_ins": [{"agent_binary": "codex"}]}
     ]));
+    // The run itself has the wait on and an overflow list, so what each turn
+    // is handed is the runner's doing.
+    c.env("AMPLIHACK_USAGE_LIMIT_WAIT", "1")
+        .env("AMPLIHACK_OVERFLOW_HARNESSES", "codex");
     let record = run.record(&mut c, "work");
     assert_eq!(record["agent_binary"], "codex", "{record:#}");
-    assert_eq!(record["turns"][1]["reason"], "usage_limit", "{record:#}");
+    let turns: Vec<(Option<&str>, Option<&str>)> = record["turns"]
+        .as_array()
+        .expect("the turns of a step with stand-ins")
+        .iter()
+        .map(|turn| (turn["agent_binary"].as_str(), turn["reason"].as_str()))
+        .collect();
+    assert_eq!(
+        turns,
+        [(Some("claude"), None), (Some("codex"), Some("usage_limit"))],
+        "{record:#}"
+    );
     assert_eq!(run.launches(), ["claude", "codex"]);
+    // The first turn does not wait; the last keeps the run's wait. Neither
+    // may be moved by the launcher.
+    assert_eq!(
+        run.lines("handed"),
+        ["claude wait=0 overflow=off", "codex wait=1 overflow=off"]
+    );
 }
 
 /// amplihack keeps the recovery store for the runner it starts, so both must

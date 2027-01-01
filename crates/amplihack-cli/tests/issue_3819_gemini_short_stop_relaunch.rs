@@ -21,13 +21,16 @@ use std::process::Stdio;
 
 /// A fake Gemini CLI: records each launch and what it read on stdin, writes
 /// `$AMPLIHACK_3819_STOP` as its stop report on the first and answers on
-/// every later one.
+/// every later one, or exits 1 there with `$AMPLIHACK_3819_THEN_FAIL` set.
 const FAKE_GEMINI: &str = r#"#!/bin/sh
 case "$1" in --version) echo 0.74.0; exit 0 ;; esac
 rec="$AMPLIHACK_3819_REC"
 n="$$.$(date +%s%N)"
 printf '%s\n' "$@" > "$rec/argv.$n"
 cat > "$rec/stdin.$n"
+if [ -e "$rec/stopped" ] && [ -n "$AMPLIHACK_3819_THEN_FAIL" ]; then
+  exit 1
+fi
 if [ ! -e "$rec/stopped" ]; then
   : > "$rec/stopped"
   printf '%s\n' "$AMPLIHACK_3819_STOP" >&2
@@ -83,7 +86,10 @@ fn a_capacity_shortage_is_started_again_and_the_step_succeeds() {
 }
 
 /// A per-minute 429 whose message states a reset of seconds is waited out
-/// and started again, not ended as a usage limit.
+/// and started again, not ended as a usage limit. The second launch fails so
+/// that the step's output, which the runner keeps only for a failure, shows
+/// the wait that was asked for. With no backoff, only the stated reset can
+/// ask for one: 1.5s is 2s rounded up, or 1s once a second has turned.
 #[test]
 fn a_short_stated_reset_is_waited_out_and_started_again() {
     let stop = report(
@@ -91,13 +97,19 @@ fn a_short_stated_reset_is_waited_out_and_started_again() {
         "You exceeded your current quota, please check your plan and billing details. \
          Please retry in 1.5s.",
     );
-    let started = std::time::Instant::now();
-    let (launches, output, shown) = run_with(&stop, &[("AMPLIHACK_USAGE_LIMIT_WAIT", "1")]);
-    assert!(output.status.success(), "the run must succeed:\n{shown}");
+    let (launches, _output, shown) = run_with(
+        &stop,
+        &[
+            ("AMPLIHACK_USAGE_LIMIT_WAIT", "1"),
+            ("AMPLIHACK_3819_THEN_FAIL", "1"),
+        ],
+    );
     assert_eq!(launches, 2, "one stop, one relaunch:\n{shown}");
     assert!(
-        started.elapsed() >= std::time::Duration::from_secs(2),
-        "the stated reset is waited for, rounded up to whole seconds"
+        ["1s", "2s"]
+            .iter()
+            .any(|wait| shown.contains(&format!("starting Gemini again in {wait}"))),
+        "the stated reset is asked to be waited for:\n{shown}"
     );
 }
 
