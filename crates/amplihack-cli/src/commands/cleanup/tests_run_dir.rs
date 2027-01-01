@@ -1493,6 +1493,93 @@ mod build_output_at_run_end {
         finish_with_hook_targets(Outcome::Interrupted);
     }
 
+    // ---- issue #4217: a pause is not the end of the run -----------------
+
+    /// The recorded outcome decides, not the one handed in: a replaced
+    /// runtime folder turns a pause into a failure, which removes.
+    #[test]
+    fn a_pause_recorded_as_a_failure_removes_the_created_hook_target() {
+        let _lock = env_lock().lock().unwrap_or_else(|e| e.into_inner());
+        let _env = EnvGuard::unset([
+            FLAG,
+            "AMPLIHACK_RUN_ID",
+            "CARGO_TARGET_DIR",
+            "AMPLIHACK_BUILD_TARGET_ROOT",
+        ]);
+        let (base, ws, created, _reused) = run_with_hook_targets();
+        let run_dir = ws.run_dir().unwrap().to_path_buf();
+        let runtime = ws.runtime_dir().to_path_buf();
+        std::fs::rename(&runtime, base.path().join("moved")).unwrap();
+        std::fs::create_dir(&runtime).unwrap();
+
+        ws.finish_checked(Outcome::Paused, Vec::new(), None, false)
+            .expect_err("a replaced runtime folder fails the run");
+
+        assert_eq!(RunReport::read(&run_dir).unwrap().outcome, "failure");
+        assert!(!created.exists());
+    }
+
+    /// Pauses a run that holds all four kinds of build output, reads that
+    /// they are still there, resumes it under its run id and ends it with
+    /// `end`.
+    fn pause_then_end(end: Outcome) {
+        let _lock = env_lock().lock().unwrap_or_else(|e| e.into_inner());
+        let r = run();
+        let _env = EnvGuard::set([
+            ("CARGO_TARGET_DIR", r.claimed.to_str().unwrap()),
+            (FLAG, "1"),
+        ]);
+        let _unset = EnvGuard::unset(["AMPLIHACK_RUN_ID", "AMPLIHACK_BUILD_TARGET_ROOT"]);
+        let run_dir = r.ws.run_dir().unwrap().to_path_buf();
+        let run_id = run_dir.file_name().unwrap().to_str().unwrap().to_string();
+        let base = r._base.path().to_path_buf();
+        let work = WorkRoot {
+            path: base.join("work"),
+            explicit: true,
+        };
+        let tagged = cargo_target(&run_dir.join("build-goal/build.1/cargo-target"));
+        let targets = work.path.join("targets");
+        std::fs::create_dir_all(&targets).unwrap();
+        std::fs::set_permissions(&targets, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let hook = cargo_target(&targets.join(NAME_CREATED));
+        let mut owned = std::fs::read_to_string(run_dir.join("owned-paths")).unwrap();
+        owned.push_str(&format!(
+            "target\t{}\t\tcreated\t{}\n",
+            hook.display(),
+            base.join("checkout").display()
+        ));
+        std::fs::write(run_dir.join("owned-paths"), owned).unwrap();
+        let kept = [&r.claimed, &r.worktree_target, &tagged, &hook];
+
+        r.ws.finish_checked(Outcome::Paused, Vec::new(), None, true)
+            .expect("a pause ends the attempt without an error");
+        assert_eq!(RunReport::read(&run_dir).unwrap().outcome, "paused");
+        for folder in kept {
+            assert!(folder.join("debug/blob").is_file(), "{folder:?}");
+        }
+
+        let (scope, guard) = RunScope::reopen(work, &run_id, &base).unwrap();
+        RunWorkspace::Scoped {
+            scope: Box::new(scope),
+            guard,
+        }
+        .finish_checked(end, Vec::new(), None, false)
+        .expect("removing build output never fails the run");
+        for folder in kept {
+            assert!(!folder.exists(), "{end:?}: {folder:?}");
+        }
+    }
+
+    #[test]
+    fn a_paused_run_keeps_build_output_until_it_succeeds() {
+        pause_then_end(Outcome::Success);
+    }
+
+    #[test]
+    fn a_paused_run_keeps_build_output_until_it_fails() {
+        pause_then_end(Outcome::Failure);
+    }
+
     #[test]
     fn steps_never_see_the_flag_in_either_mode() {
         let base = tempfile::tempdir().unwrap();
