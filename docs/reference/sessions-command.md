@@ -387,12 +387,14 @@ The commands check DEST as follows:
 | Check | Made by | Error |
 |-------|---------|-------|
 | DEST is not the projects root, inside it, or a directory that contains it. | `archive`, with or without `--apply` | `destination <DEST> overlaps <root>; nothing changed` |
-| DEST is a directory owned by you and not writable by group or others. A DEST you named that is a symlink is checked at its target. | `archive --apply` and `restore` | `destination <DEST> is not private (must be your own directory, not writable by group or others)` |
+| DEST is a directory owned by you and not writable by group or others. A DEST you named that is a symlink is checked at its target. | `archive --apply`, when the projects root exists, and `restore` | `destination <DEST> is not private (must be your own directory, not writable by group or others)` |
 | `<DEST>/<project>/` is a real directory owned by you. | `archive --apply`, for each project it archives a session of | The session fails with `archive directory not private`. |
 
-DEST may be a symbolic link to a directory elsewhere. `archive --apply`
-creates a missing DEST with mode `0700`; `restore` never creates it. Archives
-are not encrypted; their privacy rests on these modes.
+DEST may be a symbolic link to a directory elsewhere. When the projects root
+exists, `archive --apply` creates a missing DEST with mode `0700`. Without a
+projects root it reports zero sessions and neither creates nor checks DEST.
+`restore` never creates DEST. Archives are not encrypted; their privacy rests
+on these modes.
 
 Only DEST itself is checked, not its parent directories. Do not put DEST in
 a world-writable directory that lacks the sticky bit, where another user
@@ -612,7 +614,7 @@ Every message below goes to stderr. The tests check these strings exactly.
 | `refused <DEST>/<archive>: not a readable archive` | `restore`: the file is not a gzip tar, or is truncated or corrupt. Nothing written. |
 | `cannot write <path> (<kind>)` | `restore`: a directory or file could not be created or written. A file restore created but could not finish is removed; files already complete are kept. |
 | `refused <DEST>/<archive>: more data than the manifest records` | `restore`: extraction stopped. The file being written is removed; files already complete are kept. |
-| `refused <path>: symlink` | `restore`: the target project directory is a symlink. Nothing written. |
+| `refused <path>: symlink` | `restore`: `<path>` is a symlink. It is either the archive file, `<DEST>/<archive>`, or the target project directory, `~/.claude/projects/<project>`. Nothing written. |
 | `conflict: <path> already exists; kept` | `restore` did not overwrite `<path>`. |
 
 The summary lines `archived …`, `would archive …` and `restored N files to
