@@ -658,6 +658,9 @@ fn attempts(
     // ends overflow for this step, which then goes on as it would have
     // without it and tries no other harness.
     let mut overflow_spent = false;
+    // A signal ended an attempt's client. The turn did work, so the step does
+    // not end as turned away, whatever a later attempt meets.
+    let mut stopped = false;
     let ctx = Ctx {
         exe: &exe,
         rerun_dir: &rerun_dir,
@@ -728,7 +731,7 @@ fn attempts(
             Program::Step {
                 args: &args,
                 env,
-                moved: overflow_spent,
+                silent: overflow_spent || stopped,
             },
             &rerun_dir,
             &mut stdin,
@@ -745,6 +748,7 @@ fn attempts(
             }
             Err(e) => return Err(e),
         };
+        stopped |= attempt.stopped_by_signal();
         // Issues #1700, #3997: a key error on an API-key profile is handed
         // to the next rotate cycle as a one-time event.
         note_key_error(
@@ -758,8 +762,7 @@ fn attempts(
         // whether a 429 is a limit worth waiting for or the transient fault
         // it is everywhere else.
         let resumed_on_a_signal = waiter.resumed_on_a_signal();
-        let output = attempt.output();
-        output.end_stderr_line();
+        let mut output = attempt.output();
         // The wait's clock, read once. The message's reset is read against it
         // below, and so is every judgement this block makes about that reset,
         // so the two cannot disagree about where the clock stands.
@@ -784,6 +787,9 @@ fn attempts(
                 && output.login_rejected()
                 && signals.received().is_none()
                 && !stdin.prompt_cut_short();
+            if rejected {
+                output.end_stderr_line();
+            }
             if rejected
                 && let Some(step) = overflow.as_deref_mut()
                 && let Some(target) = step.target()
@@ -814,15 +820,18 @@ fn attempts(
             // rejected login, or a 429 on a recipe step that may not wait.
             // Never for a step the launcher has already moved to another
             // harness, that was told to stop or given part of its prompt,
-            // whose client a signal stopped, or whose work failed.
+            // where a signal stopped a client, or whose work failed.
             stdin.settle();
+            if stdin.prompt_cut_short() {
+                output.end_stderr_line();
+            }
             // A rejected login is itself an environmental failure, so only a
             // 429 gives way to that verdict.
             let class = output.failure_class();
             let turned_away = if overflow_spent
                 || signals.received().is_some()
                 || stdin.prompt_cut_short()
-                || attempt.stopped_by_signal()
+                || stopped
                 || class == Some(FailureClass::Work)
             {
                 None
@@ -839,12 +848,14 @@ fn attempts(
             };
             let code = turned_away
                 .map(|why| {
+                    output.end_stderr_line();
                     turned_away::report(&why);
                     turned_away::TURNED_AWAY_EXIT
                 })
-                // A step the launcher moved whose program is now gone fails
-                // as any failed launch does.
-                .or_else(|| (overflow_spent && attempt.turned_away()).then_some(1));
+                // A later attempt of a step that does not end as turned away,
+                // whose own launcher refused it, fails as any failed launch
+                // does.
+                .or_else(|| ((overflow_spent || stopped) && attempt.turned_away()).then_some(1));
             return finish(attempt, code, &mut stdin);
         }
         // Issue #2816: the copier knows at once when the prompt could not be
@@ -858,6 +869,7 @@ fn attempts(
         // every byte the copier read is kept.
         if !cut_short && stdin.prompt_cut_short() {
             cut_short = true;
+            output.end_stderr_line();
             waiter.block(NoWait::PromptCutShort, PROMPT_CUT_SHORT);
         }
         // Issue #2334: the limit is reported to the
@@ -892,6 +904,8 @@ fn attempts(
             model_login = None;
             model_written = false;
         }
+        // From here the supervisor writes lines of its own.
+        output.end_stderr_line();
         // Issue #2857: a usage limit decides the wait, as it always has. The
         // 429 arm above ran only when there is no limit message at all, so a
         // retry that printed both is planned by the message here and the 429
@@ -1150,11 +1164,7 @@ fn attempts(
                     let code = limited
                         .as_ref()
                         .and_then(|lim| lim.block)
-                        .filter(|_| {
-                            !overflow_spent
-                                && !stdin.prompt_cut_short()
-                                && !attempt.stopped_by_signal()
-                        })
+                        .filter(|_| !overflow_spent && !stopped && !stdin.prompt_cut_short())
                         .map(|(kind, reset)| {
                             turned_away::report(&turned_away::Reason::UsageLimit { kind, reset });
                             turned_away::TURNED_AWAY_EXIT

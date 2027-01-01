@@ -1085,6 +1085,8 @@ fn run_launch_core(
         };
         // Issues #3641 and #3643: the last change to the child's environment.
         step_settings.apply(&mut cmd);
+        // What a supervisor said to this launcher is not the client's.
+        turned_away::scrub(&mut cmd);
 
         // Spawn child in its own process group.
         //

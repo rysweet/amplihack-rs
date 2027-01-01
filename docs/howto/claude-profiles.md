@@ -2374,7 +2374,10 @@ step. The step timeout does not cut a wait. See
 
 A `429` counts only when it is the harness's own error line, on standard error
 or as the last line of the output. The same words inside the model's answer do
-not start a wait, and everywhere else a `429` is a short-lived fault that the
+not start a wait. With the wait off, a recipe step that fails on a `429` report
+ends with
+[exit status `83`](../reference/usage-limit-waits.md#a-launch-that-was-turned-away).
+Everywhere else a `429` is a short-lived fault that the
 [recipe runner](../reference/transient-failure-retry.md) retries. The
 [reference](../reference/profile-command.md#a-limit-after-a-wait) has the exact
 phrases and the plan for each kind of limit.

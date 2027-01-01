@@ -88,15 +88,21 @@ key or its variable; only an operator does.
 the delegation layer for every delegated `claude -p`.
 
 A recipe `-p` step is supervised with the wait off too, so that amplihack can
-read the limit. No wait is added. [Auto-switch](#other-logins) still reruns a
-step with an inherited profile under another login; without such a rerun the
-step runs once. As for every supervised step, its standard output is held until
-the step ends, and a piped prompt is copied.
+read the limit. No wait is added. A step with an inherited profile and
+auto-switch on can still run again: [auto-switch](#other-logins) reruns it under
+another login, and [harness overflow](#harness-overflow), where its list is set,
+runs it on another harness after a rejected login, or starts it there when an
+earlier step of the run left Claude. Without either the step runs once. As for
+every supervised step, its standard output is held until the step ends, and a
+piped prompt is copied.
 
 ### A launch that was turned away
 
-`amplihack <program>` exits `83` when a launch was turned away: the turn did no
-work that a second attempt would repeat. It writes one line on standard error
+`amplihack <program>` exits `83` when a launch was turned away. The status is
+given only where the supervisor, with a wait, another login or another program
+at hand, would itself have run the step again; it may be stricter than that,
+never looser. A usage limit can be met in the middle of a turn, so a step turned
+away by one may have done work. The launch writes one line on standard error
 with the reason:
 
 ```
@@ -127,14 +133,26 @@ A turn that ran and failed for another cause keeps its own exit status and
 writes no such line. So does a step told to stop by a signal (`128` plus the
 signal), a step whose prompt was cut short, output with a limit word but no
 limit message, and a step that
-[harness overflow](#harness-overflow) has already run on another harness. A
-client stopped by a signal, or exiting above `128`, keeps that status, and so
-does a failure that the recipe runner's classifier reads as one of the work,
-whatever refusal stands beside it. A 429 beside a failure of the environment,
-such as `permission denied`, keeps the status too. With the wait on, a
-usage limit is waited for and a 429 is passed up with the client's own status,
-except on the retry that a signalled wait earned, where a 429 starts a
-[capacity wait](./profile-command.md#capacity-wait).
+[harness overflow](#harness-overflow) has already run on another harness.
+
+A step in which a signal ended any attempt's client (a status above `128`)
+never ends with `83` and writes no reason line, whatever a later attempt on
+another login meets; where that attempt is the step's last, its status is kept.
+A failure that the recipe runner's classifier reads as one
+of the work keeps its status against a rejected sign-in or a 429 beside it; a
+usage limit is met in the middle of a turn, and stays a usage limit. A 429
+beside a failure of the environment, such as `permission denied`, keeps the
+status too.
+
+A client that exits `83` by itself keeps that status and no line is written.
+The launcher that the supervisor starts for an attempt confirms its own refusal
+in a file that the supervisor names, which its client is not told of.
+
+With the wait on, a usage limit is waited for, and a 429 is passed up with the
+client's own status. The one exception is the retry that a signalled wait
+earned: there a 429 starts a
+[capacity wait](./profile-command.md#capacity-wait) when another login could
+take over, and is passed up with the client's status when none could.
 
 ### A step that is not supervised
 
@@ -337,9 +355,12 @@ can hold it.
 A login-change wait is never ended by a capacity reading, because a reading
 reports session and weekly windows and never organisation credit.
 
-A bare `429` rate-limit envelope is not a limit. With another login that
-could take over it becomes a capacity wait with `reset=none`; without one the
-step writes no wait line and hands the `429` back to the recipe runner.
+A bare `429` rate-limit envelope is not a limit. On the retry that a signalled
+wait earned, with another login that could take over, it becomes a capacity wait
+with `reset=none`; without one the step writes no wait line and hands the `429`
+back to the recipe runner. Everywhere else it starts no wait, and a recipe step
+with the wait off that fails on it is
+[turned away](#a-launch-that-was-turned-away).
 
 No wait is planned with a deadline of now. A reset already behind the clock
 becomes a capacity wait with no deadline, so the retry does not meet the same
@@ -792,7 +813,10 @@ A reset wait within five hours does not overflow; the step waits for that
 reset. When the login changed to one with room while the step was failing,
 the step retries on its own harness first, as it does without overflow. With
 the wait turned off (`recipe.usage_limit_wait = false`) a step that meets a
-limit ends as it does without overflow, because there is no wait to replace.
+limit does not overflow, because there is no wait to replace. With the wait off
+the list is still read for a step with an inherited profile and auto-switch on:
+such a step overflows on a rejected login, and starts on the overflow harness
+when an earlier step of the run left Claude.
 
 For one usage limit a step is moved at most once. A move to another login of
 the same program comes first, then harness overflow, then the wait, or exit

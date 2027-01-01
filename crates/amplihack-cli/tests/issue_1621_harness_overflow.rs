@@ -27,7 +27,8 @@ use std::process::Command;
 /// `codex final <n>` to the `--output-last-message` file, prints a
 /// transcript line on stdout and exits 0. With `$CODEX_FINAL` set it exits 0
 /// without writing the final message: `skip` leaves the file as it found it,
-/// `remove` deletes it and `symlink` puts a symlink in its place.
+/// `remove` deletes it and `symlink` puts a symlink in its place. With
+/// `$CODEX_EXIT` set it fails with that status after reading its task.
 const STUB_CODEX: &str = r#"#!/bin/sh
 case "$1" in
   --version) echo 'codex-cli 0.166.0'; exit 0 ;;
@@ -49,6 +50,10 @@ for a in "$@"; do
   prev=$a
 done
 cat > "$RECORD_DIR/codex.stdin.$n"
+if [ -n "$CODEX_EXIT" ]; then
+  echo 'error: the task failed' >&2
+  exit "$CODEX_EXIT"
+fi
 if [ -n "$CODEX_LIMIT_MESSAGE" ]; then
   printf '%s\n' "$CODEX_LIMIT_MESSAGE" >&2
   exit 1
@@ -630,10 +635,54 @@ fn an_overflow_launch_turned_away_is_not_reported_for_the_step() {
     assert!(out.status.success(), "{}", describe(&out));
     assert_eq!(r.fx.count("2"), 1, "{}", describe(&out));
     assert!(!stderr(&out).contains(LINE), "{}", describe(&out));
+    // Step 2 did try the overflow harness before it went to the primary.
+    assert!(has(
+        &r.log_lines(),
+        &[
+            ("event", "overflow_ended"),
+            ("harness", "codex"),
+            ("reason", "program_unavailable")
+        ]
+    ));
 }
 
-/// The same eligible step and target: with overflow off the limit is turned
-/// away, and with it on the step moves.
+/// A client that exits 83 by itself started and may have worked: it is not a
+/// launcher's refusal. The status is kept, no reason line is written and the
+/// step is not run again.
+#[test]
+fn a_client_that_exits_83_itself_is_not_a_refusal() {
+    const LINE: &str = "amplihack.launch.turned_away ";
+    let stderr = |out: &std::process::Output| String::from_utf8_lossy(&out.stderr).into_owned();
+
+    // On the saved path the overflow client's result is the step's.
+    let r = Run::new();
+    r.fx.write_config("[agent]\noverflow_harnesses = [\"codex\"]\n");
+    let out = r.fx.run(&mut r.step("1"));
+    assert!(out.status.success(), "{}", describe(&out));
+    let mut c = r.step("2");
+    c.env("LIMIT_CALLS", "0").env("CODEX_EXIT", "83");
+    let out = r.fx.run(&mut c);
+    assert_eq!(out.status.code(), Some(83), "{}", describe(&out));
+    assert_eq!(r.codex_count(), 2, "{}", describe(&out));
+    assert_eq!(r.fx.count("2"), 0, "{}", describe(&out));
+    assert!(!stderr(&out).contains(LINE), "{}", describe(&out));
+
+    // The primary's own 83, after an overflow attempt that was spent.
+    let r = Run::new();
+    let mut c = r.step("1");
+    c.env("LIMIT_MESSAGE", NOT_LOGGED_IN)
+        .env("LIMIT_EXIT", "83")
+        .env("AMPLIHACK_OVERFLOW_HARNESSES", "codex")
+        .env("CODEX_LIMIT_MESSAGE", CODEX_CREDITS);
+    let out = r.fx.run(&mut c);
+    assert_eq!(r.codex_count(), 1, "{}", describe(&out));
+    assert_eq!(out.status.code(), Some(83), "{}", describe(&out));
+    assert!(!stderr(&out).contains(LINE), "{}", describe(&out));
+}
+
+/// An eligible step and target. With overflow off a limit with the wait off
+/// is turned away, and so is a rejected sign-in, which with the configured
+/// list would have moved the step.
 #[test]
 fn overflow_off_turns_a_limit_away_from_an_eligible_target() {
     let r = Run::new();
@@ -647,6 +696,21 @@ fn overflow_off_turns_a_limit_away_from_an_eligible_target() {
     assert!(
         String::from_utf8_lossy(&out.stderr)
             .contains("amplihack.launch.turned_away reason=usage_limit kind=spend"),
+        "{}",
+        describe(&out)
+    );
+
+    let r = Run::new();
+    r.fx.write_config("[agent]\noverflow_harnesses = [\"codex\"]\n");
+    let mut c = r.step("1");
+    c.env("LIMIT_MESSAGE", NOT_LOGGED_IN)
+        .env("AMPLIHACK_OVERFLOW_HARNESSES", "off");
+    let out = r.fx.run(&mut c);
+    assert_eq!(out.status.code(), Some(83), "{}", describe(&out));
+    assert_eq!(r.codex_count(), 0, "{}", describe(&out));
+    assert!(
+        String::from_utf8_lossy(&out.stderr)
+            .contains("amplihack.launch.turned_away reason=sign_in_rejected"),
         "{}",
         describe(&out)
     );

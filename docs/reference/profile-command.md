@@ -17421,8 +17421,12 @@ A launch is supervised for the wait when all of these hold:
 6. the mode is not `--docker` or `--auto`. With an inherited profile those
    modes are refused earlier, so this matters only without one.
 
-With the wait off a supervised step waits for nothing, and it runs once unless
-[auto-switch](#usage-limit-reruns) reruns it under another profile. A step
+With the wait off a supervised step waits for nothing. A step with an inherited
+profile and auto-switch on can still run again:
+[auto-switch](#usage-limit-reruns) reruns it under another profile, and
+[harness overflow](./usage-limit-waits.md#harness-overflow), where its list is
+set, runs it on another harness after a rejected login, or starts it there when
+an earlier step of the run left Claude. Without either it runs once. A step
 with an inherited profile and auto-switch on is supervised whether or not
 check 4 holds.
 
@@ -17764,7 +17768,10 @@ with one of them. Surrounding whitespace is trimmed first, as it is for a
 usage-limit message, and case is ignored. A phrase that ends in a digit must
 not be followed by another, so `API Error: 4290` is not a 429 report. The same
 words mid-line, or in an earlier line of model output, do not count; they are
-the model's own prose. This reading applies only at this position.
+the model's own prose. This reading applies only at this position. It is used
+on the retry that a signalled wait earned, and on a recipe step with the wait
+off, which a 429 report ends as
+[turned away](./usage-limit-waits.md#a-launch-that-was-turned-away).
 Everywhere else a 429 is still the short-lived transport fault the
 [failure classifier](./transient-failure-retry.md#classification) calls it,
 and here too it starts a wait and nothing else: no profile is recorded as

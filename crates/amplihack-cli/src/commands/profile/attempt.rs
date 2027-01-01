@@ -31,6 +31,8 @@ const TAIL: usize = 64 * 1024;
 pub(crate) struct Attempt {
     code: i32,
     signalled: bool,
+    /// The attempt's own launcher confirmed that it turned the launch away.
+    refused: bool,
     stderr_head: Vec<u8>,
     stderr_tail: Vec<u8>,
     stdout: fs::File,
@@ -73,9 +75,10 @@ impl Attempt {
         !self.signalled && self.code == 0
     }
 
-    /// Whether the attempt's own launcher ended it as turned away.
+    /// Whether the attempt's own launcher ended it as turned away. A client
+    /// that exits with that status by itself does not count.
     pub(crate) fn turned_away(&self) -> bool {
-        !self.signalled && self.code == turned_away::TURNED_AWAY_EXIT
+        self.refused && !self.signalled && self.code == turned_away::TURNED_AWAY_EXIT
     }
 
     /// The first and the last 64 KiB of the attempt's stderr.
@@ -221,9 +224,9 @@ pub(crate) enum Program<'a> {
     Step {
         args: &'a [std::ffi::OsString],
         env: Option<(&'a ProfileName, &'a Path)>,
-        /// The launcher has already moved the step to another harness, so
-        /// this attempt writes no turned-away line.
-        moved: bool,
+        /// The step does not end as turned away, so this attempt writes no
+        /// turned-away line.
+        silent: bool,
     },
     /// The step on an overflow harness (issue #1621): its own command line
     /// and a prefix to its prompt, under that harness's agent-binary
@@ -275,7 +278,10 @@ pub(crate) fn run_attempt_with_recovery(
         .mode(0o600)
         .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC);
     let stdout = opts.open(&stdout_path)?;
+    let record = rerun_dir.join(format!("{}-{n}.refused", std::process::id()));
+    let _ = fs::remove_file(&record);
     let mut cmd = Command::new(exe);
+    turned_away::name_record(&mut cmd, &record);
     if let Some(client) = recovery {
         cmd.env(
             recipe_runner_rs::recovery::ipc::ATTACHMENT_ENV,
@@ -294,9 +300,9 @@ pub(crate) fn run_attempt_with_recovery(
             .stdout(stdout.try_clone()?)
             .stderr(Stdio::piped());
         match program {
-            Program::Step { args, env, moved } => {
+            Program::Step { args, env, silent } => {
                 cmd.args(args);
-                if moved {
+                if silent {
                     turned_away::silence(&mut cmd);
                 }
                 if let Some((profile, dir)) = env {
@@ -373,9 +379,11 @@ pub(crate) fn run_attempt_with_recovery(
         (None, Some(sig)) => (128 + sig, true),
         (None, None) => (1, true),
     };
+    let refused = fs::remove_file(&record).is_ok();
     Ok(Attempt {
         code,
         signalled,
+        refused,
         stderr_head,
         stderr_tail,
         stdout,
@@ -485,9 +493,12 @@ impl Output {
 
     /// Ends the client's last stderr line if it is unterminated, so a line
     /// the supervisor writes next starts a line of its own (issue #4219).
-    pub(crate) fn end_stderr_line(&self) {
+    /// Called only where the supervisor writes one: with nothing to write,
+    /// the client's bytes are passed on as they are.
+    pub(crate) fn end_stderr_line(&mut self) {
         if self.stderr.last().is_some_and(|b| *b != b'\n') {
             eprintln!();
+            self.stderr.push(b'\n');
         }
     }
 

@@ -1,7 +1,8 @@
 //! A launch that was turned away: its exit status and its one reason line.
 //!
-//! The status means that the turn did no work that a second attempt would
-//! repeat. The line is built only from fixed words and one parsed instant: no
+//! The status is given only where the supervisor, with a wait, another login
+//! or another program at hand, would itself have run the step again; it may be
+//! stricter than that, never looser. The line is built only from fixed words and one parsed instant: no
 //! account, profile, path or program name, and no text of the client. See
 //! docs/reference/usage-limit-waits.md.
 
@@ -26,6 +27,56 @@ pub(crate) enum Reason {
     RateLimit,
     SignInRejected,
     ProgramUnavailable,
+}
+
+/// Names, on a launch the supervisor starts, the file in which that launcher
+/// confirms a refusal. A client may exit [`TURNED_AWAY_EXIT`] by itself, so
+/// the status alone shows nothing. The value is the supervisor's pid, a colon
+/// and the file's path; [`scrub`] keeps it from the client.
+#[cfg(unix)]
+const RECORD_ENV: &str = "AMPLIHACK_TURNED_AWAY_RECORD";
+
+/// Names `record` as the confirmation file of the launch `cmd` starts.
+#[cfg(unix)]
+pub(crate) fn name_record(cmd: &mut std::process::Command, record: &std::path::Path) {
+    let mut value = std::ffi::OsString::from(format!("{}:", std::process::id()));
+    value.push(record);
+    cmd.env(RECORD_ENV, value);
+}
+
+/// Removes the supervisor's settings for this launcher from the client's
+/// environment, so a launch nested in the client reports as any other.
+pub(crate) fn scrub(cmd: &mut std::process::Command) {
+    #[cfg(unix)]
+    cmd.env_remove(RECORD_ENV).env_remove(SILENT_ENV);
+    #[cfg(not(unix))]
+    let _ = cmd;
+}
+
+/// Writes `line` to the confirmation file the supervisor named, if it named
+/// one to this process.
+#[cfg(unix)]
+fn confirm(line: &str) {
+    use std::io::Write;
+    use std::os::unix::ffi::OsStrExt;
+    use std::os::unix::fs::OpenOptionsExt;
+    let Some(value) = std::env::var_os(RECORD_ENV) else {
+        return;
+    };
+    let by = format!("{}:", std::os::unix::process::parent_id());
+    let Some(path) = value.as_bytes().strip_prefix(by.as_bytes()) else {
+        return;
+    };
+    let written = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(std::ffi::OsStr::from_bytes(path))
+        .and_then(|mut file| file.write_all(line.as_bytes()));
+    if written.is_err() {
+        eprintln!("amplihack: could not confirm this refusal to the step's supervisor");
+    }
 }
 
 /// The reason line for `reason`.
@@ -70,10 +121,14 @@ fn silenced() -> bool {
     false
 }
 
-/// Writes the reason line to stderr.
+/// Writes the reason line to stderr, unless this launch was silenced, and
+/// confirms the refusal to a supervisor that started it.
 pub(crate) fn report(reason: &Reason) {
+    let line = line(reason);
+    #[cfg(unix)]
+    confirm(&line);
     if !silenced() {
-        eprintln!("{}", line(reason));
+        eprintln!("{line}");
     }
 }
 

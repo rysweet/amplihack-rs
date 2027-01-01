@@ -11,6 +11,7 @@ use crate::issue_1618_fixture::{
     Fixture, LIMIT_TEXT, SPEND_TEXT, WEEKLY_TEXT, claude_stdout, describe, executable, text,
     wait_lines,
 };
+use crate::issue_1618_wait_profiles::{switch_on, with_profiles};
 use std::process::Output;
 
 const PREFIX: &str = "amplihack.launch.turned_away ";
@@ -257,6 +258,56 @@ fn a_client_killed_by_a_signal_keeps_its_signal_status() {
     }
 }
 
+/// What the supervisor says to the launcher it starts is not the client's, so
+/// a launch nested in the client reports as any other.
+#[test]
+fn the_client_is_told_nothing_of_the_supervisors_settings() {
+    let f = Fixture::new();
+    let stub = f.root.join("settings");
+    executable(
+        &stub,
+        "#!/bin/sh\ncase \"$1\" in --version) echo '2.1.319 (Claude Code)'; exit 0 ;; esac\n\
+         env | grep '^AMPLIHACK_TURNED_AWAY' > \"$RECORD_DIR/settings\"\n\
+         : > \"$RECORD_DIR/started\"\n",
+    );
+    let mut c = f.step();
+    c.env("AMPLIHACK_CLAUDE_BINARY_PATH", &stub);
+    let out = f.run(&mut c);
+    assert!(out.status.success(), "{}", describe(&out));
+    assert!(f.records.join("started").exists(), "{}", describe(&out));
+    let told = std::fs::read_to_string(f.records.join("settings")).unwrap();
+    assert_eq!(told, "", "{}", describe(&out));
+}
+
+/// A step with an earlier attempt that a signal ended has done work, whatever
+/// the login it moved to met: with the wait off it keeps that attempt's
+/// status and writes no reason line.
+#[test]
+fn a_limit_after_a_signalled_attempt_keeps_the_client_status() {
+    let f = with_profiles();
+    switch_on(&f);
+    let stub = f.root.join("signalled-once");
+    executable(
+        &stub,
+        "#!/bin/sh\ncase \"$1\" in --version) echo '2.1.319 (Claude Code)'; exit 0 ;; esac\n\
+         n=$(( $(cat \"$RECORD_DIR/stub.count\" 2>/dev/null || echo 0) + 1 ))\n\
+         echo \"$n\" > \"$RECORD_DIR/stub.count\"\n\
+         printf '%s\\n' \"$LIMIT_MESSAGE\" >&2\n\
+         [ \"$n\" = 1 ] && kill -TERM $$\nexit 1\n",
+    );
+    let mut c = f.step();
+    c.env("AMPLIHACK_USAGE_LIMIT_WAIT", "0")
+        .env("AMPLIHACK_CLAUDE_BINARY_PATH", &stub)
+        .env("LIMIT_MESSAGE", LIMIT_TEXT)
+        .env("CLAUDE_CONFIG_DIR", f.profiles.join("X"))
+        .env("AMPLIHACK_CLAUDE_PROFILE", "X");
+    let out = f.run(&mut c);
+    let calls = std::fs::read_to_string(f.records.join("stub.count")).unwrap();
+    assert_eq!(calls.trim(), "2", "{}", describe(&out));
+    assert_eq!(out.status.code(), Some(1), "{}", describe(&out));
+    assert!(reasons(&out).is_empty(), "{}", describe(&out));
+}
+
 /// The reason line starts a line of its own after a client message with no
 /// final newline.
 #[test]
@@ -284,6 +335,26 @@ fn the_reason_line_follows_an_unterminated_message_on_its_own_line() {
         assert_eq!(out.status.code(), Some(STATUS), "{}", describe(&out));
         assert_eq!(reasons(&out), vec![reason], "{}", describe(&out));
     }
+
+    // With nothing for the launcher to write, the client's bytes are passed
+    // on as they are.
+    let f = Fixture::new();
+    let stub = f.root.join("unterminated");
+    executable(
+        &stub,
+        "#!/bin/sh\ncase \"$1\" in --version) echo '2.1.319 (Claude Code)'; exit 0 ;; esac\n\
+         printf '%s' \"$LIMIT_MESSAGE\" >&2\nexit 7\n",
+    );
+    let mut c = f.step();
+    c.env("AMPLIHACK_CLAUDE_BINARY_PATH", &stub)
+        .env("LIMIT_MESSAGE", "error: the tests failed");
+    let out = f.run(&mut c);
+    assert_eq!(out.status.code(), Some(7), "{}", describe(&out));
+    assert!(
+        text(&out.stderr).ends_with("error: the tests failed"),
+        "{}",
+        describe(&out)
+    );
 }
 
 /// A gateway launch looks for its target before it starts anything.
