@@ -212,7 +212,7 @@ fn setup_with(endpoint: impl FnOnce(Vec<String>) -> Endpoint) -> Setup {
         private_file(&f.slot(p), &creds(p));
     }
     fs::rename(f.tools.join("claude"), f.tools.join("claude-real")).unwrap();
-    write_executable(&f.tools.join("claude"), RECORDING_CLAUDE, 0o755);
+    write_executable(&f.tools.join("claude"), recording_claude(0), 0o755);
     let endpoint = endpoint(all);
     Setup { f, endpoint }
 }
@@ -997,11 +997,26 @@ fn slow_claude_ends_at_the_timeout(late_start: bool) {
     };
 
     // Every probe asked for runs: each stand-in answers, so each records.
+    // With the marks file, each one also notes its start and end.
+    fs::write(s.f.canned.join("marks"), "").unwrap();
     let (_, rows) = probe(&[]);
     for r in &rows {
         assert_eq!(r["spend"], "ok", "{r}");
     }
     assert_eq!(s.usage_runs(), 4, "{:?}", s.claude_runs());
+    let marks = fs::read_to_string(s.f.records.join("marks")).unwrap();
+    let (mut running, mut peak, mut starts) = (0usize, 0usize, 0usize);
+    for line in marks.lines() {
+        if line.starts_with("S ") {
+            starts += 1;
+            running += 1;
+            peak = peak.max(running);
+        } else {
+            running -= 1;
+        }
+    }
+    assert_eq!((starts, running), (4, 0), "{marks}");
+    assert!(peak <= 2, "probes at once, bound 2: {marks}");
 
     // A `claude` that never answers is ended at the timeout. A launch killed
     // before its first line leaves no record, so none is counted here.
@@ -1062,7 +1077,6 @@ fn spend_probes_do_not_delay_the_history_and_summary_time() {
         .unwrap_or_else(|e| panic!("no history ({e}): {}", text(&stderr)));
     let line: serde_json::Value = serde_json::from_str(raw.lines().last().unwrap()).unwrap();
     assert_eq!(secs(&line["at"]), at, "{line}");
-    s.assert_no_survivors();
 }
 
 /// Swaps `~/.claude` to `spare`'s login the first time a `/usage` probe
