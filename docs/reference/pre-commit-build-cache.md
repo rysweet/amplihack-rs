@@ -214,8 +214,9 @@ target	/home/you/.amplihack/work/targets/amplihack-precommit-target-5e6f7a8b9c0d
 ```
 
 The origin tells cleanup who made the target. A `created` target is removed
-when the run ends, whatever its outcome, unless another active run records
-it or a live process uses it. A `reused` target belongs to a checkout
+when the run ends, whether it succeeded, failed or was interrupted, unless
+another active run records it or a live process uses it. A pause does not end
+the run and keeps it. A `reused` target belongs to a checkout
 someone else built in, often the main checkout, and is not removed at the
 end of this run. See
 [When a target is removed](../howto/clean-up-after-recipe-runs.md#when-a-target-is-removed).
@@ -567,7 +568,8 @@ against deleting `$HOME`, the cache root, the checkout or the current cache
 through a second link, and `CDPATH`. The ownership checks need a second user
 account and are not exercised in CI.
 `tests/issue_1440_precommit_cache_location.sh` covers the location and the
-directory sweep. The `ci.yml` workflow runs both tests on every pull request.
+directory sweep. The `ci.yml` workflow runs both tests when the changed files
+ask for shell checks (see [Work by changed files](ci-pipeline.md#work-by-changed-files)).
 `crates/amplihack-cli/tests/issue_1808_run_cleanup/scripts.rs` covers the
 target name inside and outside a run, the `created` and `reused` records,
 the duplicate-record check, and paths that try to inject shell or `printf`

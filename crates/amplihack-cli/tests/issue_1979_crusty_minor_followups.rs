@@ -2534,7 +2534,7 @@ fn skill_copies_are_identical() {
 }
 
 #[test]
-fn zero_concerns_wording_is_gone() {
+fn docs_zero_concerns_wording_is_gone() {
     for f in [
         "amplifier-bundle/recipes/autodrive-crusty-loop.yaml",
         "amplifier-bundle/recipes/autodrive-crusty-round.yaml",

@@ -314,7 +314,9 @@ pause record, the command:
    `procs/` record, or an unfinished `run.json` whose process still has its
    recorded start ticks. A lock that cannot be probed, or a `/proc` that
    cannot tell, counts as alive. Cleanup keeps everything a run owns while
-   its `await.json` exists, whatever its `run.json` says.
+   its `await.json` exists, whatever its `run.json` says. One removal goes by
+   `run.json` instead: an attempt that ends with an outcome other than `paused`
+   removes the run's build output, also when the record exists.
 4. Checks the event once. Not yet: prints that the run is still paused, exits
    86, leaves the record as it is and starts nothing.
 5. Happened: starts the recorded

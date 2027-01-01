@@ -561,6 +561,7 @@ fn interrupted_resume_keeps_the_baseline(binary_name: &OsStr) {
                 .map(|step| step.step_id.clone())
                 .collect(),
             context: first.context,
+            written_by: Default::default(),
         };
         let (resumed, calls) = run(&f, spec, Mutation::None, Some(&checkpoint));
         assert!(resumed.success, "{resumed:?}");

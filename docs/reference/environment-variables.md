@@ -1297,7 +1297,8 @@ and [Run amplihack codex with a Local Model](../howto/run-codex-with-a-local-mod
 **Values:** `true` or `1` (on) | `false` or `0` (off)
 **Default:** on, in CI as elsewhere (`CI` is not read)
 **Config key:** [`recipe.usage_limit_wait`](./user-config.md#recipeusage_limit_wait) in `config.toml`
-**Read by:** `amplihack claude -p` when it runs as a recipe agent step
+**Read by:** `amplihack claude -p` when it runs as a recipe agent step, and `amplihack gemini` before it
+[starts Gemini again](./gemini-agent-binary.md#who-retries-a-stop)
 
 Turns the usage-limit wait on or off: a recipe agent step that fails on a
 Claude usage limit waits for the reset, or for a login with capacity, and
@@ -1307,9 +1308,14 @@ still ends at that reset. An unreadable reset starts a capacity wait with no
 deadline, and an organisation spend limit with no reset starts a
 [login-change wait](./profile-command.md#login-change-wait) with no deadline;
 each ends when a login has room or the login changes. `false` or `0` turns the
-wait off, and a limit is then passed up at once as `skipped reason=disabled`,
-with exit status `83` and one
-[reason line](./usage-limit-waits.md#a-launch-that-was-turned-away).
+wait off, and a Claude step's limit is then passed up at once as
+`skipped reason=disabled`, with exit status `83` and one
+[reason line](./usage-limit-waits.md#a-launch-that-was-turned-away);
+`amplihack gemini` does not start Gemini again after a usage limit, and says so
+in a line of its own. The recipe runner sets `0` for a turn of a step that a
+[stand-in](../recipes/README.md#stand-ins-for-a-step-agent_binary-and-stand_ins)
+can follow, over the run's value; there the limit ends the turn and the
+stand-in takes the step.
 It is the only usage-limit wait setting: no variable sets how long a wait
 lasts ([AMPLIHACK_USAGE_LIMIT_MAX_WAIT_SECS](#amplihack_usage_limit_max_wait_secs)
 is not read). Overrides the config files; empty means unset; an invalid
@@ -1331,7 +1337,9 @@ cannot run it: the step met a usage limit and no login of its harness has
 room, or its harness rejected the login. The step runs again from the start
 on the first listed harness that has an overflow adapter, is installed and is
 logged in. Codex is the one harness with an adapter. `off` or `none` turns
-overflow off for one command, even when `agent.overflow_harnesses` is set.
+overflow off for one command, even when `agent.overflow_harnesses` is set. The
+recipe runner sets `off` for each turn of a step that names `agent_binary` or
+`stand_ins`, over the run's value.
 Overrides the config files; empty means unset; an invalid value prints one
 warning and is ignored. See
 [Harness overflow](./usage-limit-waits.md#harness-overflow).

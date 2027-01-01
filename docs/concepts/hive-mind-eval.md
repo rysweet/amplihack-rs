@@ -1,18 +1,8 @@
 # Hive Mind — Evaluation
 
-This page describes the **in-process evaluation harness** that ships in
-`amplihack-hive` today. It is the contract that any future cloud-backed
-runner must preserve.
-
-> **Rust port note**
-> Upstream `amplihack` runs the long-horizon eval as
-> `amplihack eval long-horizon-memory` against an Azure-deployed
-> hive (Container Apps + Service Bus / Event Hubs). The Rust port at
-> [`amplihack-hive::hive_eval`](../reference/hive-api.md) keeps the same
-> event-loop contract but executes against an in-process [`LocalEventBus`].
-> Cloud transport and packaged eval reports are upstream responsibilities
-> until the Rust port wires those backends — see
-> [Getting Started → Status](../tutorials/hive-mind-getting-started.md#status).
+The [evaluation harness](../reference/hive-api.md) in `amplihack-hive`
+runs in process. The `run_hive_feed` and `run_hive_eval` handlers each create
+a `LocalEventBus`, so a feed call does not populate a later evaluation.
 
 ## What Lives In This Repo
 
@@ -22,8 +12,8 @@ runner must preserve.
 - The companion learning feed:
   [`amplihack_hive::feed::run_feed`](../reference/hive-api.md)
 - CLI argument structs and runner functions in
-  `crates/amplihack-cli/src/commands/hive_haymaker.rs` (not yet routed as
-  `amplihack` subcommands)
+  `crates/amplihack-cli/src/commands/hive_haymaker.rs`, for library callers:
+  no `amplihack` subcommand runs them
 
 ## What Does **Not** Live In This Repo
 
@@ -115,15 +105,10 @@ let result = run_eval_with_responder(&mut bus, &cfg, |q| {
 assert_eq!(result.total_queries, 1);
 ```
 
-## CLI Surface (Planned — Not Yet Wired)
+## Argument Structs
 
-`hive_haymaker.rs` defines `HiveFeedArgs` and `HiveEvalArgs`. Today these
-are exercised via unit tests and direct library calls, **not** via
-`amplihack hive feed` or `amplihack hive eval` — those subcommands are not
-registered in `cli_subcommands.rs` yet. A tracking issue should land before
-the docs claim a CLI invocation form.
-
-The argument shape that *will* be exposed once wired:
+`hive_haymaker.rs` defines `HiveFeedArgs` and `HiveEvalArgs` for library
+callers. There is no `amplihack hive` command. Their fields are:
 
 | Struct          | Field            | Default       | Notes                                            |
 | --------------- | ---------------- | ------------- | ------------------------------------------------ |
@@ -143,7 +128,7 @@ There are no `--mode`, `--question-set`, `--agents`, `--seeds`,
 `--memory-type`, `--sdk`, `--answer-mode`, `--parallel-workers`, `--load-db`,
 or `--skip-learning` flags in this port today. Those concepts live upstream.
 
-## Cloud Transport (Planned — Stubbed Today)
+## Service Bus connection strings
 
 Both runners check `sb_conn_str`; if non-empty the runner logs:
 
@@ -151,9 +136,7 @@ Both runners check `sb_conn_str`; if non-empty the runner logs:
 Service Bus transport is not yet implemented in Rust; using local event bus
 ```
 
-…and continues against a fresh `LocalEventBus`. There is no silent
-fall-through to noop and no Event Hubs path. The cloud transport story will
-land alongside the wired CLI subcommand.
+The handler continues against a fresh `LocalEventBus`.
 
 ## Related Docs
 

@@ -343,7 +343,7 @@ These checkers have sophisticated logic built-in:
 **Symptoms:**
 
 - Warning in logs: "Considerations YAML not found"
-- Falls back to Phase 1 (5 checkers)
+- Only the default checks run
 
 **Solutions:**
 
@@ -356,7 +356,7 @@ These checkers have sophisticated logic built-in:
 **Symptoms:**
 
 - Error in logs: "Invalid YAML structure"
-- Falls back to Phase 1
+- Only the default checks run
 
 **Solutions:**
 
@@ -644,9 +644,3 @@ cp .claude/tools/amplihack/considerations.yaml considerations.yaml.backup
 # Restore from source
 # (Re-copy from original file or reinstall)
 ```
-
----
-
-**Version:** Phase 2 (v2.0)
-**Last Updated:** 2025
-**Author:** Power-Steering Mode Team

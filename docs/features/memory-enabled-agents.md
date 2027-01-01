@@ -1,14 +1,8 @@
-# Memory-Enabled Goal-Seeking Agents (Superseded)
+# Memory-enabled goal-seeking agents
 
-This older feature page has been superseded by the current memory docs.
+Use `amplihack new` to generate an agent. The generated scaffold needs a configured memory backend to persist knowledge.
 
-It previously mixed together:
-
-- a `goal-agent generate` command surface that is no longer the supported entrypoint
-- SQLite-first storage assumptions
-- older automatic learning claims that do not match the current generated package scaffold
-
-## Use These Docs Instead
+## Related documentation
 
 - Agent Memory Quickstart
 - [Memory-enabled agents architecture](../concepts/agent-memory-architecture.md)

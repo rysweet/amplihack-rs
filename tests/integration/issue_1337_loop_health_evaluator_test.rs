@@ -431,7 +431,7 @@ fn verdict_source_table_in_the_docs_matches_what_step_03_emits() {
 /// their documented order. Behaviour is exercised by section 6f of the bundle
 /// shell test; this pins the wiring and the doc row to the same contract.
 #[test]
-fn missing_or_unparseable_evidence_is_a_terminal_refusal() {
+fn docs_missing_or_unparseable_evidence_is_a_terminal_refusal() {
     let recipe = recipe_yaml();
     let resolve = field(step(&recipe, "step-03-resolve-loop-verdict"), "command");
     assert!(

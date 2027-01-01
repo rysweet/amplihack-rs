@@ -2,7 +2,6 @@
 title: Native Codex installation ownership
 description: Understand native package ownership, rollback, stale journals and recovery barriers.
 type: explanation
-updated: 2026-11-10
 ---
 
 # Native Codex installation ownership

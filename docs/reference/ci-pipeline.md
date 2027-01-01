@@ -37,6 +37,49 @@ independently, so correctness does not depend on the order. See
 [CI Wall-Clock Parallelization](ci-wallclock-parallelization.md) for the timing
 rationale and the tag-conditional release-optimization profile.
 
+## Work by changed files
+
+Each required job runs `.github/scripts/changed-files.sh` after checkout.
+The script combines the work required by every changed path. A move counts
+at both the old and new paths. Only an explicit `false` skips work, so all
+seven checks can report even when no build or install is needed.
+
+| Event | What the script compares with the checkout |
+| --- | --- |
+| Pull request | The first parent of the merge result, which is the base as merged |
+| Merge queue | The base commit supplied by the merge group |
+| Push to `main` | The commit of the most recent successful push, scheduled or manual CI run on `main` |
+| Automatic release | The common ancestor of the checkout and the highest numeric `vM.N.P` tag, excluding the [version stamp](#release-tags-point-at-a-stamp-commit) |
+
+A cancelled run leaves the comparison at the last success. The next push
+therefore covers changes from cancelled or omitted runs. If a run failed
+since that success, every job runs in full. This includes a scheduled run
+that started earlier and failed later. CI also runs in full on Mondays and
+Thursdays, on manual dispatch and on tag pushes. If the history, base or
+diff is unavailable, the script requests all work.
+
+| Changed files | Work they request |
+| --- | --- |
+| Pages under `docs/` except `docs/claude/`, root Markdown, crate and binary readmes, `changelog.d/`, `mkdocs.yml`, `LICENSE` | Document checks in Lint & Format and Test |
+| Program sources, Cargo files, build settings and toolchain | Builds, install, Rust checks, full tests and release |
+| Bundle, skills, package assets, `.claude-plugin/` and installed commands under `docs/claude/` | Install, shell checks, full tests and release. The status line also runs in the macOS build job. |
+| Rust tests | Rust checks and full tests, plus builds for tests compiled on macOS |
+| Golden fixtures (`tests/golden/`, apart from Rust files) | Full tests |
+| Scripts and shell tests | Shell checks and full tests, plus the build or install that names the script. Unlisted helpers request both. `scripts/check-proofs.sh`, `.github/scripts/sccache-*` and `.github/scripts/test-sccache-bin.sh` add the Rust checks. |
+| `ci.yml`, local actions or the selector itself | All CI checks |
+| Other files under `.github/`, `agents/`, `examples/`, `observability/`, `prompts/`, `.pm/`, `.gitignore`, `.pre-commit-config.yaml`, `.amplihack-artifact-allowlist`, `tsconfig.json`, `rustfmt.toml` | Shell checks and full tests. `rustfmt.toml` adds the Rust checks. |
+| `claude-plugin/` or an unclassified path | All work, including release |
+
+To see why a job left out steps, open the log of its step **Select work by
+changed files**. It names the base commit and the number of changed files, or
+the reason for full work.
+
+For a new Rust test that reads a document, include `doc` in its function,
+module or test binary name. Keep shell tests that read documents
+unconditional in Lint & Format. The [document selection](#test-execution)
+still compiles the workspace, so a deleted page referenced by `include_str!`
+also fails the job.
+
 ## Toolchain pinning
 
 The workspace pins its Rust toolchain in `rust-toolchain.toml` at the repository
@@ -208,6 +251,14 @@ Either path therefore names the CI run that admitted the release.
 
 #### What this guarantees
 
+- **Unchanged installations skip automatic release.** After checking for an
+  existing tag and confirming the tip of `main`, Auto Release compares the
+  program and installation files with the last release. If none changed,
+  the job summary names the tag and the job emits no version. The builds,
+  publication and cache pruning then skip. A manual release still requires
+  successful CI and bypasses this file selection. The npm package includes
+  the root `README.md`, but changing that page alone makes no release and
+  the package takes the updated page with the next release.
 - **Red CI publishes nothing.** When CI on a commit fails, is cancelled or times
   out, `version-bump` is skipped, `build` and `release` never start, and no tag
   or release is created. The version number is not consumed either, so the same
@@ -351,11 +402,10 @@ that workflow detaches Auto Release silently: no run is created and nothing
 reports an error — releases simply stop. Change `name:` in `ci.yml` and
 `workflows:` in `release.yml` in the same commit.
 
-`ci.yml` has no `paths` or `paths-ignore` filter, and the admission rule depends
-on that: `conclusion == 'success'` is read as the full job set having passed.
-Adding a path filter to `ci.yml` would make a success conclusion compatible with
-a commit on which nothing ran, weakening admission without any edit to
-`release.yml`.
+`ci.yml` has no `paths` or `paths-ignore` filter. Such a filter would leave
+required checks pending. A successful push run means every job passed the
+work [selected by changed files](#work-by-changed-files) since a commit whose
+CI passed, or passed a full run.
 
 Two further properties follow from the trigger itself rather than from any job:
 
@@ -533,6 +583,14 @@ test:
     CARGO_PROFILE_TEST_DEBUG: "0"
   steps:
     - uses: actions/checkout@v4
+      with:
+        fetch-depth: 2
+    - id: changed
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        MERGE_GROUP_BASE: ${{ github.event.merge_group.base_sha }}
+      run: bash .github/scripts/changed-files.sh | tee -a "$GITHUB_OUTPUT"
     - uses: jlumbroso/free-disk-space@<sha>   # see "Disk management"
     - uses: dtolnay/rust-toolchain@1.97.0
     - uses: taiki-e/install-action@<sha>      # tool: nextest (SHA-pinned)
@@ -541,8 +599,12 @@ test:
         cache-targets: false
         save-if: ${{ github.ref == 'refs/heads/main' }}
     # Install pinned recipe runner here (see the dependency contract below).
-    - run: cargo nextest run --workspace --locked
+    - run: cargo nextest run --workspace --locked --no-fail-fast
+      if: steps.changed.outputs.test != 'false'
+    - run: cargo nextest run --workspace --locked --no-fail-fast -E 'test(doc) + binary(/doc/)'
+      if: steps.changed.outputs.test == 'false'
     - run: cargo test --workspace --doc --locked
+      if: steps.changed.outputs.test != 'false'
 ```
 
 - **`CARGO_PROFILE_TEST_DEBUG: "0"`** drops debug info from the many test
@@ -559,7 +621,9 @@ test:
   Tests that use the shared `pinned_runner` helper accept this executable
   because its receipt names the pin, so they do not build the runner again
   (see [Run Tests Against the Pinned Recipe Runner](../howto/run-tests-against-the-pinned-recipe-runner.md)).
-- **`cargo test --workspace --doc --locked`** runs after nextest because nextest
+- **Document changes alone** select `test(doc) + binary(/doc/)` in nextest.
+  Full runs also repeat the Git-sensitive tests in a simulated hook environment.
+- **`cargo test --workspace --doc --locked`** runs after full nextest runs because nextest
   does not execute doctests — the explicit step preserves that coverage.
 - **`cache-targets: false`** — the workspace links large native artifacts (Kuzu,
   cxx); restoring `target/` can exhaust runner disk before tests start, so

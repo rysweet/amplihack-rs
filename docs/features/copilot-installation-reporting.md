@@ -4,35 +4,7 @@ Clear and accurate installation status reporting for GitHub Copilot CLI.
 
 ## Overview
 
-The `amplihack copilot` command now correctly reports installation success or failure with accurate messaging and appropriate exit codes. No more confusing false negatives when installation completes successfully.
-
-## What Changed
-
-**Before (Buggy Behavior)**:
-
-```bash
-$ amplihack copilot
-Installing Copilot CLI...
-Failed to install Copilot CLI  # FALSE NEGATIVE - installation worked!
-[Exit code 1]
-```
-
-**After (Fixed)**:
-
-```bash
-$ amplihack copilot
-Installing Copilot CLI...
-Successfully installed Copilot CLI  # Accurate status
-[Copilot CLI launches normally]
-[Exit code 0]
-```
-
-## Benefits
-
-1. **Clear feedback**: Users know immediately if installation succeeded or failed
-2. **Correct exit codes**: CI/CD scripts can rely on exit codes (0 = success, 1 = failure)
-3. **No confusion**: No more "failed" messages when installation worked
-4. **Reliable automation**: Scripts can detect actual failures vs. false negatives
+`amplihack copilot` can install the `copilot` executable through npm. An npm error and a failure to launch an installed executable have different causes.
 
 ## Use Cases
 
@@ -41,13 +13,10 @@ Successfully installed Copilot CLI  # Accurate status
 First-time users installing Copilot CLI:
 
 ```bash
-$ which github-copilot-cli
-# (no output - not installed)
-
+$ command -v copilot
+# No output when the executable is missing.
 $ amplihack copilot
-Installing Copilot CLI...
-Successfully installed Copilot CLI
-Welcome to GitHub Copilot CLI...
+📦 Installing copilot via npm package @github/copilot...
 ```
 
 ### CI/CD Integration
@@ -57,7 +26,7 @@ Automated environments can trust the exit code:
 ```bash
 # Install and launch Copilot CLI
 amplihack copilot || {
-    echo "Installation failed"
+    echo "Installation or launch failed"
     exit 1
 }
 ```
@@ -69,108 +38,18 @@ Clear messaging helps diagnose real installation failures:
 ```bash
 # If npm install fails (network issue, permissions, etc)
 $ amplihack copilot
-Installing Copilot CLI...
-Failed to install Copilot CLI
-[Exit code 1]
-
-# User can check npm logs for actual error
-$ npm install -g github-copilot-cli
-npm ERR! network request failed...
+npm install failed for package '@github/copilot' (exit code: 1).
+Try running manually:
+  npm install -g --prefix /example/prefix --omit=optional --ignore-scripts @github/copilot
 ```
 
 ## Technical Details
 
 ### Installation Verification
 
-The fix simplifies installation verification:
+The bootstrap puts its bin directory on `PATH` and removes stale npm temporary directories before installing `@github/copilot`. It checks the npm result. The separate native package install can warn without failing the base installation because Copilot may have a JavaScript fallback.
 
-1. **Check if already installed**: `shutil.which("copilot")`
-2. **Install if needed**: `npm install -g @github/copilot`
-3. **Trust npm exit code**: 0 = success, non-zero = failure
-4. **Report status accurately**: Based on installation result
-
-### Why the Bug Happened
-
-The original code performed redundant verification:
-
-```rust
-# Install Copilot CLI
-success = install_copilot()  # npm returns success
-
-# Redundant check (race condition)
-if not shutil.which("copilot"):
-    # PATH hasn't propagated yet - FALSE NEGATIVE!
-    print("Failed to install...")
-```
-
-The redundant check failed due to PATH propagation timing - the binary was installed but not yet visible in the current process's PATH.
-
-### The Fix
-
-Trust the installer's return value instead of re-checking:
-
-```rust
-# Install Copilot CLI
-success = install_copilot()  # Validates via npm exit code
-
-# Trust the result
-if not success:
-    print("Failed to install Copilot CLI")
-    sys.exit(1)
-
-print("Successfully installed Copilot CLI")
-```
-
-## Current runtime note
-
-The current supported binary is `copilot`, not `github-copilot-cli`. The older
-name remains in this document only as historical context for the original bug.
-
-## Migration
-
-**No migration required.** The fix is backward compatible:
-
-- Existing installations continue working (no reinstall needed)
-- Fresh installations now report correctly
-- Scripts relying on exit codes now get accurate signals
-
-## Testing
-
-### Manual Testing
-
-Test on a fresh system:
-
-```bash
-# Ensure Copilot CLI not installed
-npm uninstall -g github-copilot-cli
-
-# Test installation
-amplihack copilot
-
-# Verify success message and CLI launch
-# Exit code should be 0
-echo $?
-```
-
-### Automated Testing
-
-Unit tests verify correct behavior:
-
-```rust
-def test_launch_copilot_installs_when_missing():
-    """Installation triggers when CLI not found."""
-    with patch('shutil.which', return_value=None), \
-         patch('amplihack.launcher.install_copilot', return_value=True):
-        launch_copilot()  # Should succeed
-
-def test_launch_copilot_reports_install_failure():
-    """Failure reported when installation fails."""
-    with patch('shutil.which', return_value=None), \
-         patch('amplihack.launcher.install_copilot', return_value=False):
-        with pytest.raises(SystemExit) as exc:
-            launch_copilot()
-        assert exc.value.code == 1  # Should exit with error
-```
+Use `command -v copilot` in the shell that starts the CLI. A successful npm exit alone cannot tell you which executable that shell will select.
 
 ## Troubleshooting
 
@@ -179,7 +58,7 @@ If you see installation failures:
 1. **Check npm**: Ensure npm is installed and accessible
 2. **Check permissions**: Global npm installs require write access
 3. **Check network**: npm needs to download packages
-4. **Check logs**: Run `npm install -g github-copilot-cli` directly
+4. **Check logs**: Use the prefix and package in the [npm installation error](npm-install-error-messages.md).
 
 See Copilot Installation Troubleshooting for detailed solutions.
 
@@ -187,14 +66,3 @@ See Copilot Installation Troubleshooting for detailed solutions.
 
 - Copilot CLI Integration - Complete Copilot support
 - Interactive Installation - Full setup wizard
-
-## Version History
-
-- **v0.3.2**: Fixed false negative installation reporting
-- **v0.3.1**: Initial Copilot CLI integration
-
----
-
-**Feature Added**: v0.3.1 (January 2025)
-**Bug Fixed**: v0.3.2 (February 2025)
-**Status**: Production-ready

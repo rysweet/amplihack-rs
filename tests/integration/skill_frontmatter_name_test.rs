@@ -251,7 +251,7 @@ fn tc_skill_03_migrate_activation_keywords_have_no_colons() {
 /// TC-SKILL-04: SKILL_CATALOG.md must reference `amplihack-migrate` (not
 /// `amplihack:migrate`).
 #[test]
-fn tc_skill_04_catalog_references_amplihack_hyphen_migrate() {
+fn docs_tc_skill_04_catalog_references_amplihack_hyphen_migrate() {
     let catalog_path = workspace_root().join("docs/skills/SKILL_CATALOG.md");
     if !catalog_path.exists() {
         eprintln!(
@@ -462,7 +462,7 @@ fn tc_skill_09_skill_names_match_directory_names() {
 /// TC-SKILL-10: `azure-devops-cli` is supporting documentation, not a
 /// standalone loadable skill.
 #[test]
-fn tc_skill_10_azure_devops_cli_is_not_registered_as_a_skill() {
+fn docs_tc_skill_10_azure_devops_cli_is_not_registered_as_a_skill() {
     let root = workspace_root();
     let files = [
         root.join("amplifier-bundle/bundle.md"),

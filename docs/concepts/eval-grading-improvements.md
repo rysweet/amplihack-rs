@@ -1,66 +1,23 @@
 # Eval Grading Improvements
 
-**Type**: Explanation (Understanding-Oriented)
+## Correct-first grading
 
-How grader false negatives were fixed and advanced retrieval strategies
-implemented to improve evaluation accuracy.
+For each deterministic dimension, `deterministic_grade` in
+`crates/amplihack-agent-eval/src/long_horizon.rs` checks the answer
+against the rubric using case-insensitive substring matches.
 
-## The Problem: Grader False Negatives
+1. Start with the fraction of required keywords present, or 0.5 if the
+   rubric has no required keywords.
+2. Add 0.25 for each matching acceptable paraphrase, up to a score of 1.
+3. A matching incorrect pattern sets the score to zero unless the answer
+   contains every keyword in a nonempty required set or at least one
+   acceptable paraphrase.
 
-Consider this example:
-
-- **Question**: "What is the current project budget?"
-- **Expected**: "$1.4M"
-- **Agent answer**: "The budget increased from $1.2M to $1.4M"
-
-The agent's answer is correct ($1.4M is present), but a naive grader penalizes it
-because the historical value $1.2M matches an "incorrect pattern." This is a
-**false negative** — correct answers scored as wrong.
-
-### Root Cause
-
-The grader checked for incorrect patterns WITHOUT first verifying that the
-correct answer was present:
-
-```rust
-# BUGGY: penalizes even when correct answer IS present
-if any(pattern in answer.lower() for pattern in incorrect_patterns):
-    score = 0.0
-```
-
-## The Fix: Correct-First Grading
-
-Only apply incorrect pattern penalties when the correct keywords are NOT present:
-
-```rust
-def _deterministic_grade(answer: str, rubric: GradingRubric) -> float:
-    answer_lower = answer.lower()
-
-    # Check if correct keywords are present FIRST
-    has_correct = any(
-        keyword.lower() in answer_lower
-        for keyword in rubric.correct_keywords
-    )
-
-    # Only penalize incorrect patterns if correct answer is MISSING
-    if not has_correct:
-        for pattern in rubric.incorrect_patterns:
-            if pattern.lower() in answer_lower:
-                return 0.0
-
-    # Grade based on keyword match ratio
-    matches = sum(
-        1 for keyword in rubric.correct_keywords
-        if keyword.lower() in answer_lower
-    )
-    return matches / len(rubric.correct_keywords)
-```
-
-### Key Insight
-
-An answer containing both historical and current values should score based on
-whether the **current** (correct) value is present — not penalized for also
-mentioning the historical value.
+Suppose the question asks for the current budget, the only required
+keyword is `$1.4M` and `$1.2M` is an incorrect pattern. “The budget
+increased from $1.2M to $1.4M” earns full credit because it gives the
+current value. Mentioning the old value explains the change. An answer
+giving only the old value scores zero.
 
 ## Entity-Linked Retrieval
 

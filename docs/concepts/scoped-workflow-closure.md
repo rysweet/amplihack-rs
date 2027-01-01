@@ -7,10 +7,8 @@ unrelated pull request or stale process as current work.
 
 ## The Problem
 
-Workflow closure used to infer ownership from broad signals: recent pull
-requests, PR author, grep hits in titles or bodies, and PID-only process
-records. Those signals are convenient, but they are not authoritative. They can
-point at the wrong work when:
+Recent pull requests, authorship, text matches in titles or bodies and
+process IDs alone can point at unrelated work. This can happen when
 
 - the same user has multiple open PRs
 - a newer unrelated PR appears while an older workflow is closing
@@ -78,7 +76,7 @@ the `pr_publish_result` step output) and the issue from
 `RECIPE_VAR_issue_number`. A bare `PR_NUMBER`, `PR_URL` or `ISSUE_NUMBER`
 inherited from the launching shell is ignored, so it cannot name another
 workflow's PR (see
-[Step outputs ignore inherited bare variables](../reference/auto-drive-to-merge.md#step-outputs-ignore-inherited-bare-variables)).
+[Inputs of the terminal-state helper](../reference/workflow-terminal-state.md#inputs)).
 
 Persisted PR identity has priority: a known `pr_number` or `pr_url` is
 authoritative and validated directly. Otherwise the helper resolves the primary
@@ -95,10 +93,7 @@ same head into another base, so a branch that already has one is not given a
 second PR into the default branch (see
 [An open pull request on another base](../reference/workflow-delivery-inputs.md#an-open-pull-request-on-another-base)).
 
-This is why the workflow reliably adopts its own PR even when the branch bakes in
-a local tracking issue (`feat/issue-1014-...`) while the PR body references a
-different upstream issue (`#4610`), or when the remote head advances past the
-locally captured SHA. The unique `(head, base, same-repo)` PR is matched;
+A branch can contain a local tracking number while its PR body names a different upstream issue. The remote head can also advance past the locally captured SHA. The unique `(head, base, same-repo)` PR is matched;
 the stale discriminators are ignored rather than treated as hard rejections.
 
 Cross-repository and fork PRs are rejected by default. A workflow that starts in
@@ -167,8 +162,8 @@ The design centralizes identity decisions:
 - one Rust validator for process ownership
 - one persisted scope model shared by multitask launcher and orchestrator
 
-Recipes and monitors no longer duplicate partial matching rules. They ask the
-scope validator whether a candidate is current work and respect the result.
+Recipes and monitors use the scope validator to decide whether a candidate
+belongs to the current workflow.
 
 ## Related
 

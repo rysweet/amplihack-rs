@@ -366,8 +366,7 @@ mkdir -p "$RUNTIME/bin" "$RUNTIME/empty" "$RUNTIME/home"
 if [[ -n "${AMPLIHACK_BIN:-}" ]]; then
     TOOL="$AMPLIHACK_BIN"
 else
-    # Built with the caller's RUSTC_WRAPPER: the lint job sets up sccache before
-    # its first cargo call, so this build is cached there.
+    # Install Smoke Test supplies AMPLIHACK_BIN. Local builds keep the caller's RUSTC_WRAPPER.
     (cd "$REPO_ROOT" && cargo build --locked -p amplihack --bin amplihack)
     TOOL="${CARGO_TARGET_DIR:-$REPO_ROOT/target}/debug/amplihack"
 fi

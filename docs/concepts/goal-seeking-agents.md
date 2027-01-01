@@ -48,10 +48,9 @@ intent detection, retrieval strategy selection, and answer synthesis.
 
 ### Related Contributor Docs
 
-<!-- TODO: link when ported -->
-- Understanding the LearningAgent module architecture
-- LearningAgent module reference
-- How to maintain and extend the refactored LearningAgent
+- [Design](learning-agent-module-architecture.md)
+- [Reference](../reference/learning-agent-module-reference.md)
+- [Maintenance](../howto/maintain-learning-agent-modules.md)
 
 ---
 

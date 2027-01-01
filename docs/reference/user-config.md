@@ -286,7 +286,9 @@ start on the first listed harness that has an overflow adapter, is installed
 and is logged in. Codex is the one harness with an adapter; `claude` and
 `copilot` are accepted names and are skipped as `no_adapter`.
 [Harness overflow](./usage-limit-waits.md#harness-overflow) describes when a
-step overflows, how later steps return and what is recorded.
+step overflows, how later steps return and what is recorded. A recipe step that
+names `agent_binary` or `stand_ins` does not overflow: the recipe runner sets
+`AMPLIHACK_OVERFLOW_HARNESSES=off` for it.
 
 `config set` takes a comma-separated list, matched without regard to case and
 stored in lowercase as a TOML array. `off` or `none` sets the empty list. An
@@ -480,7 +482,14 @@ Set the option to `false` to let a limit end a step,
 and that is intended: the limit result is passed up at once
 (`skipped reason=disabled`) and the run is recorded as resumable with the
 cause `usage_limit`. The environment variable also accepts `1` and `0`. Such
-a step [exits `83` with a reason line](./usage-limit-waits.md#a-launch-that-was-turned-away).
+a Claude step
+[exits `83` with a reason line](./usage-limit-waits.md#a-launch-that-was-turned-away).
+The recipe runner sets the variable to `0` for a turn that a
+[stand-in](../recipes/README.md#stand-ins-for-a-step-agent_binary-and-stand_ins)
+can follow, and the stand-in then takes the step. The option also decides
+whether `amplihack gemini`
+[starts Gemini again](./gemini-agent-binary.md#who-retries-a-stop) after a
+usage limit.
 
 No key sets how long a wait lasts. A wait for a stated reset ends at the
 reset plus 120 seconds, however far away, or sooner on room or a login change;

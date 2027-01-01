@@ -237,7 +237,7 @@ mod python_hook_refs {
 // TC-SWEEP-604: No broken ~/.amplihack/ absolute paths in README.md
 // ═════════════════════════════════════════════════════════════════════════════
 
-mod readme_path_refs {
+mod docs_readme_path_refs {
     use super::*;
 
     /// TC-SWEEP-604-01: The root README.md should not contain markdown links

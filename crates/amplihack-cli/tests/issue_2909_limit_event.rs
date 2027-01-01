@@ -347,6 +347,23 @@ fn an_event_cycle_reads_the_live_login_and_the_chosen_target_only() {
     }
 }
 
+/// Issue #4142: a read that outlasts its cycle shows the login's last
+/// reading with its age in seconds. A busy host makes such a line, so the
+/// grammar is checked on the recorded lines and not left to the load.
+#[test]
+fn the_log_grammar_accepts_a_read_still_running_with_its_last_reading() {
+    for line in [
+        "2026-12-25T10:07:19Z cycle live=work work:unknown, still running, \
+         last s=10%,w=10%,cached=1s extra:s=50%,w=50% \
+         spare:unknown, not read by the cycle's deadline",
+        "2026-12-25T11:29:04Z cycle live=work work:unknown, still running, \
+         last s=10%,w=10%,cached=5s extra:unknown, still running, \
+         last s=50%,w=50%,cached=5s spare:unknown, not read by the cycle's deadline",
+    ] {
+        assert_log_grammar(line, true);
+    }
+}
+
 /// Issue #2909, item 3, the other side, as issue #3728 changes it: a cycle
 /// woken by `--interval` takes no kept reading of a login it reaches, and
 /// reads the live login and the candidates in name order up to the first

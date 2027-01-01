@@ -131,6 +131,19 @@ fn expired_login_with_no_refresh_token_in_the_claim_scan_claims_nothing() {
     assert_eq!(ep.refreshes.load(Ordering::Relaxed), 0, "nothing to send");
 }
 
+/// Issue #4223: the stand-in serves every connection by itself, so one that
+/// sends nothing keeps no other request of the command from its answer.
+#[cfg(target_os = "linux")]
+#[test]
+fn swap_goes_ahead_while_another_connection_to_the_endpoint_sends_nothing() {
+    let (f, ep, _proc) = expired_spare_in("spare", false);
+    ep.refresh_allowed.store(true, Ordering::Relaxed);
+    let _silent = ep.silent_connection();
+    let out = run(&f, &ep, &["profile", "switch", "extra"]);
+    assert_switched_to_extra(&f, &out);
+    assert_eq!(ep.refreshes.load(Ordering::Relaxed), 0, "nothing to send");
+}
+
 /// A folder the lease view bars from refresh is never refreshed by the claim
 /// scan: `work` hosts `spare`'s login, as in `issue_1753_expired_live`, and a
 /// session in `work` keeps the lease in force. The expired, unrecorded login

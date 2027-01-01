@@ -232,5 +232,5 @@ PSC_CHECKER_TIMEOUT=40 amplihack claude
 ## Related Documentation
 
 - [API Reference](power-steering-checker-api.md) — Full package API
-- [Architecture Refactor Guide](../features/power-steering/architecture-refactor.md) — Module split and constant placement
+- The native stop hook reads configuration in `power_steering/state.rs`.
 - [Troubleshooting](../features/power-steering/troubleshooting.md) — Common configuration issues

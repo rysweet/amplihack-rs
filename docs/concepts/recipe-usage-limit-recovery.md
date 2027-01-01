@@ -2,7 +2,6 @@
 title: Recovery after a recipe usage limit
 description: How relaunched recipe trees reuse verified work after a usage-limit stop.
 doc_type: explanation
-last_updated: 2026-11-11
 ---
 
 # Recovery after a recipe usage limit

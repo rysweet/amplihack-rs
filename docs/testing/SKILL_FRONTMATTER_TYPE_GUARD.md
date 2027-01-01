@@ -90,7 +90,9 @@ Run the guard on its own:
 cargo test -p amplihack --test integration skill_frontmatter_type:: -- --nocapture
 ```
 
-Run it as part of the full suite (CI runs this on every PR):
+Run it as part of the full suite. CI runs the full suite unless only documents
+changed, and then runs the tests that read documents (see
+[Work by changed files](../reference/ci-pipeline.md#work-by-changed-files)):
 
 ```bash
 cargo test -p amplihack

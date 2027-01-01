@@ -332,10 +332,8 @@ FIFO="$WORK/held.fifo"
 if mkfifo -- "$FIFO" 2>/dev/null && exec 9<>"$FIFO"; then
   # The ceiling is a hang detector and nothing else: no check below reads the
   # clock, and the step needs one WAIT_SECS plus a moment's work. It is
-  # deliberately far above anything load can cause, as
-  # docs/bugfixes/bugfix-937-recipe-runner-timeout-test-flake.md settled on for
-  # the same problem; without it a step that hung would hang the scenario with
-  # nothing naming the case that hung.
+  # generous to avoid flakes under load. Without it a hung step would
+  # hang the scenario without naming the case.
   # `env -i` resolves `timeout` with the scenario's own PATH, so the ceiling
   # is inside the isolated environment rather than outside it.
   SKIP_STDIN=1 scenario_env timeout "$CEILING" "$BIN" claude --subprocess-safe -- -p step \

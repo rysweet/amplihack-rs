@@ -1,7 +1,6 @@
 ---
 title: Stale smart-orchestrator installed assets
-description: Root cause and durable fix for stale orch_helper.py smart-orchestrator regressions.
-last_updated: 2026-07-10
+description: Detect and repair stale smart-orchestrator assets.
 review_schedule: as-needed
 owner: amplihack-maintainers
 doc_type: bugfix
@@ -11,9 +10,7 @@ doc_type: bugfix
 
 ## Root cause
 
-The `orch_helper.py` regression came from stale installed assets shadowing fresh
-assets. The current `amplihack-rs` source bundle is clean, but an installed
-top-level bundle can remain stale at:
+An installed bundle can shadow compatible assets. Check the recipe at
 
 ```text
 ~/.amplihack/amplifier-bundle/recipes/smart-orchestrator.yaml
@@ -21,12 +18,9 @@ top-level bundle can remain stale at:
 
 The stale v1.5.1 recipe references legacy markers such as `orch_helper.py`,
 `importlib`, `parse-decomposition`, and
-`resolve-bundle-asset helper-path`. Before the fix, startup self-heal skipped
-asset refresh whenever `.installed-version` matched the binary, and recipe
-resolution could select `AMPLIHACK_HOME/amplifier-bundle/recipes` before a
-fresh compatible `.claude/recipes` fallback.
+`resolve-bundle-asset helper-path`. A matching version stamp alone does not prove compatibility.
 
-## Fix
+## Compatibility checks
 
 Current builds centralize smart-orchestrator compatibility checks and apply
 them in three places:

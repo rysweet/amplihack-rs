@@ -234,11 +234,11 @@ Understand the philosophy and architecture behind amplihack.
 
 - [Project Overview](claude/context/PROJECT.md) - System architecture
 - [Development Patterns](claude/context/PATTERNS.md) - Proven implementation patterns
-- [Unified Staging Architecture](concepts/unified-staging-architecture.md) - How .claude/ staging works across all commands
+- [Unified Staging Architecture](concepts/unified-staging-architecture.md) - How the installer stages framework files
 - [Framework Injection Architecture](concepts/framework-injection-architecture.md) - How AMPLIHACK.md injection works
-- [Unified Distributed Cognitive Memory](concepts/unified-distributed-cognitive-memory.md) - Planned architecture for deterministic cluster-wide memory retrieval
+- [Unified Distributed Cognitive Memory](concepts/unified-distributed-cognitive-memory.md) - How agents combine local facts with hive search results
 - [Goal-Seeking Agents](GOAL_SEEKING_AGENTS.md) - Overview of generated agents and the shared LearningAgent engine
-- [LearningAgent Module Architecture](concepts/learning-agent-module-architecture.md) - How the refactored LearningAgent is split into focused modules
+- [LearningAgent Module Architecture](concepts/learning-agent-module-architecture.md) - How the agent tracks learning and evaluation
 - [LearningAgent Refactor Tutorial](tutorials/learning-agent-refactor-tutorial.md) - Walk through learning, retrieval, and temporal answering in the split module design
 - [Maintain the Refactored LearningAgent](howto/maintain-learning-agent-modules.md) - Contributor workflow for changing ingestion, retrieval, temporal logic, and synthesis
 - [LearningAgent Module Reference](reference/learning-agent-module-reference.md) - Public API, configuration knobs, ownership map, and validation commands
@@ -347,7 +347,7 @@ Code-enforced workflow execution engine with declarative YAML recipes.
 - [Recipe Command Reference](reference/recipe-command.md) - Launch flags, detached execution, and recovery decisions
 
 - [Recipe Runner Overview](recipes/README.md) - Architecture, YAML format, and creating custom recipes
-- [UltraThink Recipe Runner Integration](recipes/RECIPE_RUNNER_ULTRATHINK_INTEGRATION.md) - How ultrathink uses Recipe Runner for code-enforced workflow execution
+- The CLI delegates recipe execution to `recipe-runner-rs`.
 - [Recipe CLI Commands How-To](howto/recipe-cli-commands.md) - Task-oriented guide for using recipe commands
 - [Dev-Orchestrator Routing Contract](reference/dev-orchestrator-routing.md) - Target rules for Development and hybrid workstream routing
 - [Verify Dev-Orchestrator Routing](howto/verify-dev-orchestrator-routing.md) - Check deterministic Development-to-default-workflow routing from the CLI
@@ -777,8 +777,7 @@ Intelligent guidance system that prevents common mistakes:
 - [Configuration Guide](features/power-steering/configuration.md) - Complete configuration reference
 - [Customization Guide](features/power-steering/customization-guide.md) - Customize considerations
 - [Troubleshooting](features/power-steering/troubleshooting.md) - Fix common issues
-- [Migration Guide v0.9.1](features/power-steering/migration-v0.9.1.md) - Upgrade guide
-- [Changelog v0.9.1](features/power-steering/changelog-v0.9.1.md) - Infinite loop fix release notes
+- Power steering counts stops per session. Repeated blocks have no limit.
 
 **Compaction Handling**
 

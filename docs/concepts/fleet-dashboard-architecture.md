@@ -339,12 +339,6 @@ use to ~4 MiB for a full 64-entry cache.
 > writes).  Do not assume their absence means the behaviour is unimplemented —
 > the logic may be inlined at the call site.
 
-### No `v0.4.x` version tag
-
-Version numbers jump from `v0.3.x` directly to `v0.5.0` to avoid a collision
-with tags on the main amploxy branch that used `v0.4.x` during the parallel
-development period.  This is documented in `CHANGELOG.md`.
-
 ---
 
 **See also**

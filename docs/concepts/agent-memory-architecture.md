@@ -48,19 +48,9 @@ What is shared, and where, depends on the layer:
 Note: there is **no** automatic cross-repo memory sharing. If you need it,
 use `amplihack memory export` then `amplihack memory import`.
 
-## Today vs. Planned
+## Accessing memory
 
-| Capability                                | Today        | Planned                                    |
-|-------------------------------------------|--------------|--------------------------------------------|
-| `amplihack memory tree/export/import/clean` | ✅ shipped | unchanged                                   |
-| `Memory::remember` / `Memory::recall` library facade | ✅ shipped | unchanged                          |
-| Hook-based prompt-context injection       | ✅ shipped   | unchanged                                   |
-| `amplihack memory recall <q>` CLI          | ❌ not present | proposed but not yet specified            |
-| `amplihack memory list` / `delete` CLI     | ❌ not present | use `memory tree` / `memory clean` instead |
-| `recall_memory` tool exposed to agents     | ❌ not present | being scoped                                |
-
-For the actual command flags, run `amplihack memory --help` or read
-`crates/amplihack-cli/src/cli_subcommands.rs`.
+Use `amplihack memory tree` to inspect stored memories and `amplihack memory clean` for cleanup. The library exposes `Memory::remember` and `Memory::recall`.
 
 ## See also
 

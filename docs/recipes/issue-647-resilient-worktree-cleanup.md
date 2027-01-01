@@ -1,34 +1,19 @@
-# Resilient Worktree Cleanup in Default Workflow (Issue #647)
+# Resilient Worktree Cleanup in Default Workflow
 
-Late-stage workflow steps (19c, 20b, 21) no longer hard-fail when the worktree
-directory has been cleaned up before the finalize phase completes.
+If the worktree disappears, steps 19c and 21 can run elsewhere.
+Step 20b skips the cleanup commit and push.
 
 ---
 
 ## Problem
 
-Steps 19c (zero-BS verification), 20b (push-cleanup), and 21 (pr-ready) each
-`cd` into `WORKTREE_SETUP_WORKTREE_PATH` using a `${VAR:?}` guard. When the
-worktree directory no longer exists — because the agent, a prior step, or an
-external process already removed it — the `cd` fails and aborts the recipe with
-exit code 1.
-
-This is a false failure. By the time these steps run, the actual work (coding,
-testing, committing, pushing, PR creation) is complete. The remaining steps
-perform read-only verification and cleanup that can function from the repository
-root.
-
-```
-# Typical error before this fix:
-bash: line 3: cd: /tmp/worktrees/feat-auth-1234: No such file or directory
-# Recipe aborts — PR already open, branch already pushed
-```
+A worktree can disappear after publication. Read-only checks can still use the repository root, but staging there risks committing unrelated work.
 
 ## Solution: Resilient `cd` Fallback Chain
 
 Steps 19c and 21 use a three-tier directory resolution instead of a hard-fail
 `cd`. Step 20b, which commits, skips instead; see
-[Steps that commit never fall back](#steps-that-commit-never-fall-back-issue-1528).
+[Steps that commit never fall back](#steps-that-commit-never-fall-back).
 
 ```
 WORKTREE_SETUP_WORKTREE_PATH  (preferred — run in the worktree)
@@ -54,18 +39,18 @@ WARNING: WORKTREE_SETUP_WORKTREE_PATH=/tmp/worktrees/feat-auth-1234 not found, f
 | 16 (review) | workflow-pr-review | **Hard-fail** | Needs worktree files to review |
 | 18c (enforce-verdict) | workflow-pr-review | **Hard-fail** | Verifies work artifacts in worktree |
 | **19c (zero-BS)** | workflow-pr-review | **Resilient** | Read-only checks; can use repo root |
-| checkpoint-after-implementation | workflow-tdd | **Hard-fail** | Stages and commits; only at the top of the linked task worktree (issue #1528) |
-| checkpoint-after-review-feedback | workflow-refactor-review | **Hard-fail** | Stages and commits; only at the top of the linked task worktree (issue #1528) |
-| 15 (commit-push) | workflow-publish | **Hard-fail** | Stages, commits and pushes; only at the top of the linked task worktree (issue #1528) |
-| **20a (artifact-guard)** | workflow-finalize | **Skips** | Runs the runtime preflight; never in `REPO_PATH` (issue #1528) |
-| **20b (push-cleanup)** | workflow-finalize | **Skips** | Stages, commits and pushes; never in `REPO_PATH` (issue #1528) |
+| checkpoint-after-implementation | workflow-tdd | **Hard-fail** | Stages and commits; only at the top of the linked task worktree |
+| checkpoint-after-review-feedback | workflow-refactor-review | **Hard-fail** | Stages and commits; only at the top of the linked task worktree |
+| 15 (commit-push) | workflow-publish | **Hard-fail** | Stages, commits and pushes; only at the top of the linked task worktree |
+| **20a (artifact-guard)** | workflow-finalize | **Skips** | Runs the runtime preflight; never in `REPO_PATH` |
+| **20b (push-cleanup)** | workflow-finalize | **Skips** | Stages, commits and pushes; never in `REPO_PATH` |
 | **21 (pr-ready)** | workflow-finalize | **Resilient** | Final status check; reads git remote |
 
 Early-stage steps (15, 16, 18c) retain their `${WORKTREE_SETUP_WORKTREE_PATH:?}`
 hard-fail guards. These steps genuinely require the worktree to be present — the
 files under review live there.
 
-### Steps that commit never fall back (issue #1528)
+### Steps that commit never fall back
 
 `REPO_PATH` is the checkout the run was launched from, often a repository's
 main checkout. A step that stages or commits there can stage the run worktrees
@@ -81,7 +66,7 @@ WARNING: step-20b worktree path gone; skipping cleanup commit/push — never com
 WARNING: step-20b worktree path is not a linked worktree; skipping cleanup commit/push — never commits in REPO_PATH (#1528)
 ```
 
-The recipe still completes, as #647 requires. See
+The recipe continues. See
 [Workflow Runtime Artifacts: lifecycle integration](../reference/workflow-runtime-artifacts.md#lifecycle-integration).
 
 The phase-1 commit sites apply the same check but stop the recipe instead of
@@ -102,7 +87,7 @@ ERROR: checkpoint-after-review-feedback: <dir> is not the top of a linked task w
 ERROR: step-15-commit-push: <dir> is not the top of a linked task worktree; refusing to stage or commit; never commits in REPO_PATH (#1528)
 ```
 
-`workflow-worktree` always produces a linked worktree (issue #858), so a
+`workflow-worktree` always produces a linked worktree, so a
 correctly propagated worktree path passes the check. Step 15 additionally keeps
 its refusal to commit on `main` or `master`.
 
@@ -111,38 +96,12 @@ its refusal to commit on `main` or `master`.
 Each step sets the local `WORKTREE_SETUP_WORKTREE_PATH` from
 [`worktree_setup_path.sh`](../../amplifier-bundle/tools/worktree_setup_path.sh),
 which reads only `RECIPE_VAR_worktree_setup` and checks the path, so an
-inherited `WORKTREE_SETUP_WORKTREE_PATH` is never used (issue #1561). Step 21
+inherited `WORKTREE_SETUP_WORKTREE_PATH` is never used. Step 21
 in `workflow-finalize.yaml`:
 
 ```bash
 if WORKTREE_SETUP_WORKTREE_PATH="$(bash "${WT_TOOL:?worktree_setup_path.sh not found}" step-21-pr-ready)"; then cd "$WORKTREE_SETUP_WORKTREE_PATH"; elif [ -d "${REPO_PATH:-}" ]; then echo "WARNING: step-21 worktree path gone, falling back to REPO_PATH=$REPO_PATH" >&2; cd "$REPO_PATH"; else echo "WARNING: step-21 worktree path gone and REPO_PATH unset, using cwd=$(pwd)" >&2; fi
 ```
-
-The forms below show the original #647 shape of the same fallback.
-
-**Compact form** (used in `workflow-pr-review.yaml` which is at 399/400 LOC brick limit):
-
-```bash
-if [ -d "${WORKTREE_SETUP_WORKTREE_PATH:-}" ]; then cd "$WORKTREE_SETUP_WORKTREE_PATH"; elif [ -d "${REPO_PATH:-}" ]; then echo "WARNING: WORKTREE_SETUP_WORKTREE_PATH=${WORKTREE_SETUP_WORKTREE_PATH:-unset} not found, falling back to REPO_PATH" >&2; cd "$REPO_PATH"; else echo "WARNING: WORKTREE_SETUP_WORKTREE_PATH=${WORKTREE_SETUP_WORKTREE_PATH:-unset} not found, falling back to cwd ($(pwd))" >&2; fi
-```
-
-**Multi-line form** (for recipes with line headroom):
-
-```bash
-if [ -d "${WORKTREE_SETUP_WORKTREE_PATH:-}" ]; then
-  cd "$WORKTREE_SETUP_WORKTREE_PATH"
-elif [ -d "${REPO_PATH:-}" ]; then
-  echo "WARNING: WORKTREE_SETUP_WORKTREE_PATH=${WORKTREE_SETUP_WORKTREE_PATH:-unset} not found, falling back to REPO_PATH" >&2
-  cd "$REPO_PATH"
-else
-  echo "WARNING: WORKTREE_SETUP_WORKTREE_PATH=${WORKTREE_SETUP_WORKTREE_PATH:-unset} not found, falling back to cwd ($(pwd))" >&2
-fi
-```
-
-Both forms are semantically identical. The compact form is required because
-`workflow-pr-review.yaml` is at 399 of its 400-line brick limit. Neither form
-belongs in a step that stages or commits; see
-[Steps that commit never fall back](#steps-that-commit-never-fall-back-issue-1528).
 
 ## Configuration
 
@@ -182,10 +141,8 @@ split:
 
 ### Shell Tests
 
-| Test file | What changed |
-|-----------|-------------|
-| `tests/issue_412_fail_loud_other_recipes.sh` | `:?` count assertions updated: finalize `2→0`, pr-review `2→1` |
-| `tests/issue_414_fail_loud_phase_bricks.sh` | Section B counts, Section C loop membership, Section F resilience assertions updated |
+The shell checks verify which steps require a worktree and which can
+continue when it is missing.
 
 ### Running the Tests
 
@@ -205,4 +162,4 @@ bash tests/issue_414_fail_loud_phase_bricks.sh
 - [Recipe Resilience](../concepts/recipe-resilience.md) — Branch sanitization, worktree bases, and late-stage resilience
 - [worktree_setup Propagation](../reference/worktree-setup-propagation.md) — How `WORKTREE_SETUP_WORKTREE_PATH` flows through recipes
 - [Troubleshoot Worktree](../howto/troubleshoot-worktree.md) — Includes entry for recipe abort after early cleanup
-- [P1 Workflow Reliability Fixes](./P1_WORKFLOW_RELIABILITY_FIXES.md) — Prior reliability improvements
+- A missing worktree can skip cleanup without bypassing validation.

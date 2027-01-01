@@ -1,17 +1,8 @@
-# Bug Fix #899 — merge-validations treats an unparseable validator as an abstention
-
-> **Issue:** [#899](https://github.com/rysweet/amplihack-rs/issues/899)
-
----
+# How merge-validations handles unparseable output
 
 ## Summary
 
-The `quality-audit-cycle` recipe's `merge-validations` step no longer aborts the
-whole audit when a single validator produces unparseable output. An unparseable
-validator is recorded as an **abstention** (zero votes), its raw output is
-preserved to a per-cycle artifact, a targeted `WARNING` is emitted, and the merge
-**continues** — applying the configured confirmation threshold against the
-validators that *did* parse.
+In `quality-audit-cycle`, `merge-validations` counts an unparseable response as zero votes. It preserves the raw output in a per-cycle artifact, emits a targeted `WARNING` and applies the configured confirmation threshold to the validators that parsed.
 
 The audit only fails closed when **no** validator parsed *and* at least one was
 unparseable. When at least one validator parses, the cycle completes normally and
@@ -93,7 +84,7 @@ the bar for confirmation.
 
 ## Examples
 
-### Two parsed + one unparseable at threshold 2 (the #899 scenario)
+### Two parsed + one unparseable at threshold 2
 
 ```bash
 amplihack recipe run quality-audit-cycle \
@@ -189,22 +180,3 @@ The existing merge-validations regression tests remain green:
 `issue_820_merge_validations_mixed_output`,
 `issue_833_merge_validations_json_tolerance`, and
 `issue_646_quality_audit_cycle_bugs`.
-
-## Traceability
-
-The `merge-validations` step in
-`amplifier-bundle/recipes/quality-audit-cycle.yaml` carries an explicit `#899`
-marker comment at the fail-closed guard tying the
-`parsed_count == 0 && unparseable_count >= 1` gate to this issue, and clarifying
-that any parsed survivor continues the merge with the unparseable validator
-contributing zero votes. The implementation step adds this `#899` marker
-alongside the existing D4 guard comment.
-
-## Scope
-
-This fix is **regression-hardening and traceability** only. The voting math,
-verdict extraction, validator classification, the `jq` merge, threshold defaults,
-and validator prompts are unchanged — the abstention semantics were already
-correct in current source. The stale-installed-asset shadow that produced the
-original #899 report is addressed separately by the install/update bundle
-compatibility work (#888) and is out of scope here.

@@ -62,6 +62,14 @@ the identity knobs at 600 s in `Fixture::base`, and
 `AMPLIHACK_TEST_AGENT_CHILD_TIMEOUT_SECS` at 600 s in `issue_1760_fixture`.
 They are exceptions, described in [Knobs](#knobs). Do not copy them.
 
+A third exception uses a product variable:
+`AMPLIHACK_PROFILE_USAGE_TIMEOUT_SECS` at 600 s, the largest value the
+product takes, in `usage_command` and in
+`a_refresh_that_gets_no_answer_warns` of `profile_usage_direct`. No assertion
+there is about the 120 s default: the cases expect the stand-ins to answer or
+to close the connection, and a slow host must not end them first. A case there
+that expects a timeout gives its own `--timeout-secs`, which wins.
+
 Wall-clock dependencies to look for:
 
 | Dependency | Example |
@@ -817,6 +825,7 @@ seconds knobs read their value with `crate::debug_knob::secs`:
 
 The fixtures set both identity knobs and `AMPLIHACK_TEST_AGENT_CHILD_TIMEOUT_SECS`
 to 600 s. These exceptions to [the rule](#the-rule) lengthen a product window.
+`profile_usage_direct` has one more, with a product variable, described there.
 Use an event wait for new tests.
 
 The hand-fix lock bound in `handfix_plan.rs` keeps passing the
@@ -1182,6 +1191,7 @@ review the behavior and synchronization of each changed test directly.
 - Do not mark a test `#[ignore]`, pass `--skip`, or exclude it in the
   pre-push hook.
 - Do not raise a timeout, sleep, delay or retry count to make a test pass.
+  The existing exceptions are listed under [The rule](#the-rule).
 - Do not add retries, lower parallelism or split the test run in the hook.
 - Do not delete a test or weaken an assertion. Removing an `elapsed` check is
   allowed only when another check proves the behaviour.

@@ -2,7 +2,6 @@
 title: Recipe runner architecture
 description: Execution, supervision, and durable recovery ownership across Amplihack and the Rust runner.
 doc_type: explanation
-last_updated: 2026-11-18
 ---
 
 # Recipe Runner Architecture

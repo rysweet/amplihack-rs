@@ -47,7 +47,7 @@ fn ctx(e: &Env, exchange_supported: bool) -> Ctx {
 }
 
 #[test]
-fn every_credit_link_line_is_in_the_reference_word_for_word() {
+fn docs_every_credit_link_line_is_in_the_reference_word_for_word() {
     let p = "<name>";
     let lines = [
         linked(p),

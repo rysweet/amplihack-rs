@@ -167,6 +167,6 @@ for step-by-step instructions.
 
 ## Related
 
-- [Eval Grading Improvements](../concepts/eval-grading-improvements.md) — fixing grader false negatives
+- [Eval Grading Improvements](../concepts/eval-grading-improvements.md) — correct-first grading
 - [Eval Retrieval Reference](../reference/eval-retrieval-reference.md) — retrieval method specifications
 - [Evaluation Framework](../concepts/eval-framework.md) — high-level framework overview

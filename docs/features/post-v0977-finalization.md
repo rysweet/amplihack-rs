@@ -1,7 +1,6 @@
 ---
 title: Existing Branch Finalization Runbook
 description: Resume, validate, publish, and merge an already-implemented improvement branch without rewriting completed work.
-last_updated: 2026-06-05
 review_schedule: as-needed
 doc_type: howto
 ---
@@ -13,10 +12,6 @@ doc_type: howto
 Use this runbook when a scoped improvement is already implemented on one or
 more branches and the remaining work is to preserve it, validate it, publish one
 pull request, and merge only after repository policy allows it.
-
-The post-v0.9.77 issue-658 branch is the concrete example in this document. Do
-not treat the issue number as a reusable feature name; it is an input to this
-runbook.
 
 ## Contents
 
@@ -48,7 +43,7 @@ implementation or after preserving the current branch's uncommitted and
 committed work. A plain `git switch` changes branches; it does not move commits.
 
 ```bash
-DELIVERABLE_BRANCH="feat/issue-658-continue-implementing-the-remaining-post-v0977-amp"
+DELIVERABLE_BRANCH="feat/recipe-validation"
 git log --oneline "$DELIVERABLE_BRANCH"..HEAD
 git switch "$DELIVERABLE_BRANCH"
 ```
@@ -68,7 +63,7 @@ Commit and push only the focused branch:
 ```bash
 git add <scoped-files>
 git commit \
-  -m "Finalize post-v0.9.77 improvements" \
+  -m "Finalize recipe validation" \
   -m "Co-authored-by: Copilot <223556219+Copilot@users.noreply.github.com>"
 git push origin "$DELIVERABLE_BRANCH"
 ```
@@ -80,7 +75,7 @@ base branch. Wait for GitHub Actions and branch protection before merging.
 
 | Input | Example |
 | --- | --- |
-| Deliverable branch | `feat/issue-658-continue-implementing-the-remaining-post-v0977-amp` |
+| Deliverable branch | `feat/recipe-validation` |
 | Base branch | Repository default branch from `gh repo view --json defaultBranchRef` |
 | Current worktree | Any worktree that contains the already-completed implementation |
 | Validation scope | Existing tests and checks for surfaces touched by the branch |
@@ -220,8 +215,8 @@ BASE_BRANCH="$(gh repo view --json defaultBranchRef -q .defaultBranchRef.name)"
 gh pr create \
   --base "$BASE_BRANCH" \
   --head "$DELIVERABLE_BRANCH" \
-  --title "Finalize post-v0.9.77 improvements" \
-  --body "Finalizes the scoped post-v0.9.77 improvements with focused and CI-equivalent validation."
+  --title "Finalize recipe validation changes" \
+  --body "Finalizes the scoped recipe validation changes with focused and CI-equivalent validation."
 ```
 
 If a PR already exists for the branch, update that PR instead of opening a
@@ -234,8 +229,8 @@ PR_NUMBER="$(gh pr list \
   -q '.[0].number')"
 
 gh pr edit "$PR_NUMBER" \
-  --title "Finalize post-v0.9.77 improvements" \
-  --body "Finalizes the scoped post-v0.9.77 improvements with focused and CI-equivalent validation."
+  --title "Finalize recipe validation changes" \
+  --body "Finalizes the scoped recipe validation changes with focused and CI-equivalent validation."
 ```
 
 The PR body should document the scoped improvements and validation commands. Do
@@ -289,11 +284,11 @@ clean up manually after verifying the branch name.
 
 ## Examples
 
-### Finalize the issue-658 branch
+### Finalize the validation branch
 
 ```bash
 export NODE_OPTIONS=--max-old-space-size=32768
-DELIVERABLE_BRANCH="feat/issue-658-continue-implementing-the-remaining-post-v0977-amp"
+DELIVERABLE_BRANCH="feat/recipe-validation"
 
 git --no-pager status --short --branch
 git switch "$DELIVERABLE_BRANCH"
@@ -305,7 +300,7 @@ npm test
 
 git add <scoped-files>
 git commit \
-  -m "Finalize post-v0.9.77 improvements" \
+  -m "Finalize recipe validation" \
   -m "Co-authored-by: Copilot <223556219+Copilot@users.noreply.github.com>"
 git push origin "$DELIVERABLE_BRANCH"
 ```

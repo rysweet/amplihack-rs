@@ -318,11 +318,6 @@ that goes depends on the host:
 - `tracing` records, as JSON, at the level `RUST_LOG` allows (errors only
   when it is not set).
 
-An earlier version of this page, ported from the Python hook, named
-`.claude/runtime/logs/pre_tool_use.log` and warnings such as
-`WARNING: Failed to check git branch (not in repo?)`. The Rust hook writes
-neither.
-
 To see what the check decides for a command, run the hook by hand with the
 directory the session is in as `cwd`:
 
@@ -402,7 +397,7 @@ The `--no-verify` check refuses a line that holds `--no-verify` when either:
 - the reading this page describes finds a git command with one of those
   subcommands and `--no-verify` among its own words, also after git's global
   options and wrappers, inside `bash -c` and `eval`, and inside a function
-  defined on the line (#3535).
+  defined on the line.
 
 So `git -C <dir> commit --no-verify` and
 `timeout 5 git --git-dir=<dir> push --no-verify` are refused, where the text
@@ -431,14 +426,7 @@ still refused, including a remote command given to `ssh`.
 - `crates/amplihack-hooks/src/pre_tool_use/mod.rs` runs the checks in order
   and holds the `--no-verify` check.
 
-The reading is larger than a text match. The module documentation of
-`commit_target.rs`, under "Scope", ties each part of it to a requirement of
-issue #3535, or to a commit the text test refused that the reading would
-otherwise allow, and gives the limits that bound its cost.
-
-This page was first ported from the Python hook (#462), whose files
-(`.claude/tools/amplihack/hooks/pre_tool_use.py`) and log file do not exist in
-amplihack-rs. The sections above describe the Rust hook.
+The Scope section in `commit_target.rs` explains which shell constructs the check can resolve and how it bounds the cost of parsing.
 
 ## Developer reference
 
@@ -463,7 +451,7 @@ Bash tool call
 
 ### Response shape
 
-A refused commit gets the shared PreToolUse deny (#1773): `block` and
+A refused commit gets the shared PreToolUse deny: `block` and
 `message`, `decision: "block"` and `reason`, a top-level
 `permissionDecision: "deny"` and `hookSpecificOutput.permissionDecision:
 "deny"`, each carrying the message below. Claude Code, Copilot and Codex all
@@ -555,16 +543,6 @@ repositories, one on `main` and one on a feature branch, and
 | EC2 | git not on `PATH` | allowed |
 | EC3 | Detached HEAD | allowed |
 
-## Changelog
-
-- Issue #3535 (December 2026): the check reads the repository each commit
-  runs in from the command line, judges only `git commit` commands rather than
-  any text containing the words, leaves commits inside `ssh` to the remote
-  machine, and gives the directory whose branch it read in its message. The
-  `--no-verify` check also uses this reading, so `git -C <dir> commit
-  --no-verify` is refused.
-- First release: commits are denied when the session's own directory is on
-  `main` or `master`.
 
 ## Related documentation
 

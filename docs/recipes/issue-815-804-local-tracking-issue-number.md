@@ -1,13 +1,10 @@
-# Local Tracking Issue-Number Extraction (Issues #815, #804)
+# Local Tracking Issue-Number Extraction
 
-`default-workflow` no longer hard-fails — and no longer silently drops the
-tracking reference — when the workflow falls back to **local tracking** and
-produces a hash-based reference such as `local-5d904cff4398` instead of a
-numeric GitHub issue or Azure DevOps work-item id.
+When `default-workflow` uses local tracking, it preserves the complete local reference. A local identifier such as `local-5d904cff4398` must never be mistaken for a provider's numeric issue or work-item ID.
 
 ---
 
-## Problem
+## Local metadata
 
 When issue creation is unavailable (no GitHub/AzDO access, permissions, offline
 runs), `workflow-prep` `step-03-create-issue` falls back to local tracking and
@@ -20,26 +17,11 @@ tracking_issue=local-5d904cff4398
 issue_creation=local-tracking
 ```
 
-`step-03b-extract-issue-number` then tried to extract a **numeric** issue
-number from this output. Because the local reference is non-numeric, the step
-aborted the whole workflow *after* classification, analysis, and ambiguity
-resolution had already completed:
-
-```text
-ERROR: step-03b failed to extract issue number from issue_creation output.
-    tracking_system=local
-    tracking_reference=local-5d904cff4398
-    issue_creation=local-tracking
-```
-
-This was deterministic for local-tracking mode and defeated the purpose of the
-enforced default workflow.
-
-## Solution
+## Using the reference
 
 ### 1. `step-03b-extract-issue-number` propagates the local reference
 
-The step now branches on local-tracking metadata and **propagates the
+The step branches on local-tracking metadata and **propagates the
 well-formed local reference verbatim** (`local-<hash>`, `local-issue-<n>`,
 legacy `local-tracking:<n>`) as the `issue_number` output, instead of dropping
 it to an empty string. It still:
@@ -51,9 +33,6 @@ it to an empty string. It still:
 - **fails closed** (with credential sanitization) for genuinely unparseable
   output and for malformed local metadata that carries markers but no usable
   reference.
-
-This satisfies issue #815's preferred fix: *"emit the local tracking id as a
-valid tracking identifier without numeric parsing."*
 
 ### 2. Terminal-state PR scoping ignores non-numeric ids
 
@@ -67,7 +46,7 @@ filter out the legitimate current-work PR. Coercing the non-numeric value to
 empty keeps the tie-breaker inputs clean and avoids passing a value the matcher
 does not interpret as a GitHub issue / AzDO work-item id.
 
-### 3. Step-16 publishes a local reference as "no linked issue" (#1976)
+### 3. Step-16 publishes a local reference as "no linked issue"
 
 `workflow_publish_pr.sh`, the step-16 PR creation tool, classifies
 `issue_number` once before it builds the PR:

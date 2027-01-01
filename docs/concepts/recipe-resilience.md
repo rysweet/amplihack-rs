@@ -20,48 +20,15 @@ fatal: 'fix login bug\nwith oauth' is not a valid branch name
 
 ### Solution: Sanitization Pipeline
 
-The task description passes through a sanitization pipeline:
+When the caller supplies no branch, setup derives a slug from `TASK_DESCRIPTION`. It removes path-like words, converts separators to hyphens and keeps whole words up to 24 characters. A word over 20 characters is skipped. For example, `Fix login bug` becomes `fix-login-bug`.
 
-```
-newlines -> spaces
--> strip whitespace
--> lowercase
--> replace invalid chars with hyphens
--> collapse consecutive hyphens
--> truncate to 60 characters
--> strip trailing hyphens/dots
--> validate with git check-ref-format --branch
--> fallback if invalid
-```
-
-### Examples
-
-| Input                                        | Branch Slug                                 |
-| -------------------------------------------- | ------------------------------------------- |
-| `Fix login bug`                              | `fix-login-bug`                             |
-| `Fix authentication bug\nThis affects oauth` | `fix-authentication-bug-this-affects-oauth`  |
-| `Add User Authentication`                    | `add-user-authentication`                   |
-| `fix: auth/login (oauth2)`                   | `fix-auth-login-oauth2`                     |
-| 120 'a' characters                           | truncated to 60 chars                       |
-| `!@#$%^&*()`                                 | fallback: `{prefix}/issue-{n}-task`         |
-
-### Fallback
-
-If the sanitized slug is empty or fails `git check-ref-format`, the branch
-name falls back to `{prefix}/issue-{issue_number}-task`.
-
-### Security
-
-The `task_description` is always passed via a named environment variable
-(`$TASK_DESC`), never interpolated into the shell command string, preventing
-shell injection.
+An empty slug falls back to `cksum` of the task. If `git check-ref-format --branch` rejects the assembled ref, setup uses `feat/task-unnamed-<unix-timestamp>`. See [branch name generation](../features/branch-name-generation.md) for precedence and examples.
 
 ## Default Workflow Reliability
 
 ### Worktree Base Resolution
 
-`workflow-worktree` no longer assumes `origin/main`. It resolves the remote base
-ref in this order:
+`workflow-worktree` resolves the remote base ref in this order:
 
 1. `origin/HEAD`
 2. `origin/master`
@@ -205,13 +172,13 @@ genuinely require worktree files keep their hard-fail `${VAR:?}` guards.
 |------|-------|----------|
 | 15, 16, 18c | review | Hard-fail (`:?` guard) |
 | 19c | verification | Resilient (fallback chain) |
-| 20a, 20b | finalize | Skip with a `WARNING`; never run in `REPO_PATH`, because they stage or commit (issue #1528) |
+| 20a, 20b | finalize | Skip with a `WARNING`; never run in `REPO_PATH`, because they stage or commit |
 | 21 | finalize | Resilient (fallback chain) |
 
 No `|| true`, `set +e`, or `>/dev/null` suppression is used. The fallback is
 explicit `if [ -d ]` conditional logic with `set -euo pipefail` preserved.
 
-See [Issue #647 — Resilient Worktree Cleanup](../recipes/issue-647-resilient-worktree-cleanup.md)
+See [Resilient Worktree Cleanup](../recipes/issue-647-resilient-worktree-cleanup.md)
 for the full specification and test coverage.
 
 ## Configuration
@@ -226,4 +193,4 @@ always active.
 - [Auto Mode](../concepts/auto-mode.md) — autonomous agentic loop documentation
 - [Recipe Execution Flow](../concepts/recipe-execution-flow.md) — how recipes execute
 - [Run a Recipe](../howto/run-a-recipe.md) — step-by-step recipe usage
-- [Issue #647 — Resilient Worktree Cleanup](../recipes/issue-647-resilient-worktree-cleanup.md) — full detail on late-stage fallback
+- [Resilient Worktree Cleanup](../recipes/issue-647-resilient-worktree-cleanup.md) — full detail on late-stage fallback

@@ -86,7 +86,7 @@ fn default_workflow_skill_docs_name_the_direct_recipe_interface() {
 }
 
 #[test]
-fn workflow_to_skills_migration_mentions_recipes_in_the_new_architecture() {
+fn docs_workflow_to_skills_migration_mentions_recipes_in_the_new_architecture() {
     let content = read_rel("docs/WORKFLOW_TO_SKILLS_MIGRATION.md");
 
     assert!(
@@ -101,7 +101,7 @@ fn workflow_to_skills_migration_mentions_recipes_in_the_new_architecture() {
 }
 
 #[test]
-fn workflow_to_skills_migration_contextualizes_python3_c_audit_hits() {
+fn docs_workflow_to_skills_migration_contextualizes_python3_c_audit_hits() {
     let content = read_rel("docs/WORKFLOW_TO_SKILLS_MIGRATION.md");
 
     assert!(

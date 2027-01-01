@@ -928,18 +928,23 @@ impl RunWorkspace {
                 scope.report.steps = steps;
                 scope.report.log_path = log_path;
                 let report = scope.write_report();
-                // Issue #2886: a run removes the build output it made for
-                // itself, whatever its outcome and whether or not the sweep
-                // below runs. It reports what it did and never fails the run,
-                // so it is not part of the result below.
-                super::build_output::end_of_run(
-                    &super::build_output::RunEnd {
-                        run_dir: scope.run_dir.clone(),
-                        cwd: scope.cwd.clone(),
-                        work_root: scope.work_root.path.clone(),
-                    },
-                    &super::build_output::Launch::from_env(),
-                );
+                // Issue #2886: a run that ended removes the build output it
+                // made for itself, whether or not the sweep below runs. It
+                // reports what it did and never fails the run, so it is not
+                // part of the result below. A pause is no end: `recipe
+                // resume` builds again in the same folders (issue #4217). The
+                // recorded outcome decides, so a pause that was turned into a
+                // failure above removes them.
+                if scope.report.outcome != Outcome::Paused.as_str() {
+                    super::build_output::end_of_run(
+                        &super::build_output::RunEnd {
+                            run_dir: scope.run_dir.clone(),
+                            cwd: scope.cwd.clone(),
+                            work_root: scope.work_root.path.clone(),
+                        },
+                        &super::build_output::Launch::from_env(),
+                    );
+                }
                 // Issue #2676: it also runs when the report cannot be written.
                 if sweep && runtime.is_ok() {
                     super::sweep::end_of_run(&scope.work_root);

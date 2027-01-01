@@ -4,7 +4,7 @@
 
 ## Executive Summary
 
-This document catalogs patterns for agent type memory sharing in multi-agent systems using graph databases. Research shows that temporal knowledge graphs with hybrid architectures (vector + key-value + graph) are becoming the standard for 2024-2025 multi-agent systems, with sophisticated mechanisms for shared memory, conflict resolution, and quality control.
+Agents can share memory through a temporal knowledge graph that combines vector, key-value and graph storage. Quality scores and conflict resolution help readers select a useful memory.
 
 **Key Finding**: Agents of the same type (e.g., all architect agents) should share memory through a temporally-aware knowledge graph with explicit quality scoring, conflict resolution mechanisms, and deprecation strategies.
 
@@ -1317,9 +1317,9 @@ class MemoryLifecycle:
 
 ## 8. Implementation Recommendations for Amplihack
 
-### 8.1 Phased Rollout Strategy
+### 8.1 Implementation stages
 
-#### Phase 1: Foundation (Weeks 1-2)
+#### Foundation
 
 **Objectives**:
 
@@ -1382,7 +1382,7 @@ class GraphMemoryStore:
         return [Memory.from_dict(m) for m in filtered]
 ```
 
-#### Phase 2: Quality Control (Weeks 3-4)
+#### Quality control
 
 **Objectives**:
 
@@ -1442,7 +1442,7 @@ class QualityManager:
         await self.update_memory(memory)
 ```
 
-#### Phase 3: Conflict Resolution (Weeks 5-6)
+#### Conflict resolution
 
 **Objectives**:
 
@@ -1457,7 +1457,7 @@ class QualityManager:
 3. Multi-agent debate mechanism stub
 4. Temporal supersession tracking
 
-#### Phase 4: Context & Scoping (Weeks 7-8)
+#### Context and scoping
 
 **Objectives**:
 
@@ -1472,7 +1472,7 @@ class QualityManager:
 3. Universal vs project-specific separation
 4. Context-aware retrieval
 
-#### Phase 5: Optimization & Production (Weeks 9-10)
+#### Optimization and production
 
 **Objectives**:
 
@@ -1863,7 +1863,7 @@ Archive (not delete):
 - [Agent Memory Architecture](agent-memory-architecture.md) - amplihack-rs memory system overview
 - [Memory Backend Architecture](memory-backend-architecture.md) - Backend design details
 - [Memory Backend Migration](memory-backend-migration.md) - Migration guide for memory backends
-- [Memory-OODA Integration](memory-ooda-integration.md) - OODA loop design with memory
+- In an observe–orient–decide–act loop, recall relevant memories before deciding and record outcomes after acting.
 - [Goal-Seeking Agents](goal-seeking-agents.md) - Goal-seeking agent patterns
 - [Philosophy](philosophy.md) - Core design principles
 - [Patterns](patterns.md) - Existing pattern catalog
@@ -2145,10 +2145,3 @@ LIMIT 20
   }
 }
 ```
-
----
-
-**Document Version**: 1.0
-**Last Updated**: 2025-11-02
-**Author**: Claude (Patterns Agent)
-**Review Status**: Draft for Amplihack Team Review

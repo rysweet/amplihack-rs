@@ -2458,13 +2458,17 @@ out and the step retried, so the loop gets an ordinary verdict.
 
 ### When it does not wait
 
-A usage limit always starts a wait. The run ends with no wait only when:
+A usage limit always starts a wait. A step ends with no wait only when:
 
-- the wait is turned off by the operator (`recipe.usage_limit_wait = false`,
-  or `AMPLIHACK_USAGE_LIMIT_WAIT=0`). This ending is intended: it is how a job
+- the wait is off (`recipe.usage_limit_wait = false`, or
+  `AMPLIHACK_USAGE_LIMIT_WAIT=0`). This ending is intended: it is how a job
   with a timeout of its own asks for the limit result at once. The run is
   still recorded as resumable with the cause `usage_limit`. `CI` is not such
-  a setting and does not turn the wait off;
+  a setting and does not turn the wait off. The recipe runner also sets the
+  variable for a turn that a
+  [stand-in](../recipes/README.md#stand-ins-for-a-step-agent_binary-and-stand_ins)
+  can follow; there the limit ends the turn, and the stand-in takes the step
+  instead of the run ending;
 - the output carries no limit message in the harness's own shape, so it is
   not a limit;
 - the prompt came on a pipe and could not be read to its end, so the attempt
@@ -2696,10 +2700,11 @@ For one run or one shell, the variable outranks the file:
 export AMPLIHACK_USAGE_LIMIT_WAIT=0
 ```
 
-With the wait off, a limit ends the step at once with
+With the wait off, a limit ends a Claude step at once with
 `skipped reason=disabled` and
 [exit status `83`](../reference/usage-limit-waits.md#a-launch-that-was-turned-away),
-and the run is recorded as resumable with the cause `usage_limit`.
+and the run is recorded as resumable with the cause `usage_limit`. A step with a
+stand-in left passes to it instead.
 
 There is no setting for how long a wait lasts. A wait for a stated reset ends
 at the reset plus two minutes, however far away; a weekly limit is waited for
