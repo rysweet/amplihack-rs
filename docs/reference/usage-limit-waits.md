@@ -143,8 +143,12 @@ program name and no text of the client.
 it. Claude Code 2.1.354 words its 429 as
 `API Error: Request rejected (429) · …`, or, with a subscription,
 `API Error: Server is temporarily limiting requests (not your usage limit) · …`.
-Neither is a 429 report: a step that fails with either keeps the client's own
-status and writes no reason line.
+Neither is a 429 report: a step that fails with the first keeps the client's
+own status and writes no reason line. The second holds the words `usage limit`,
+so it is read as a usage limit with no kind: with one login the step also keeps
+the client's status and writes no reason line, but with auto-switch on and
+another login that can take the step, a limit is recorded against the account
+and the step runs again under that login.
 
 `usage_limit`, `rate_limit` and `sign_in_rejected` are read from the output of
 a failed attempt where a limit is read: a line of standard error, or the last
@@ -163,9 +167,11 @@ A failure that the recipe runner's classifier reads as one
 of the work keeps its status against a rejected sign-in, a 429 or a
 usage-limit message beside it. A failure of the environment, such as
 `permission denied`, keeps it against a 429 or a usage-limit message, and not
-against a rejected sign-in. The classifier reads such output as no usage limit,
-so the step is not waited for and is not run again under another login: it ends
-with the client's own status, and writes no reason line.
+against a rejected sign-in. On a step on Claude, the classifier reads such
+output as no usage limit, so the step is not waited for and is not run again
+under another login: it ends with the client's own status, and writes no reason
+line. The one exception is the retry that a signalled wait earned: there a 429
+report beside the failure is still waited for.
 
 A client that exits `83` by itself keeps that status and no line is written.
 The launcher that the supervisor starts for an attempt confirms its own refusal

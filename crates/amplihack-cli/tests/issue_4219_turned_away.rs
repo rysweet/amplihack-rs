@@ -8,8 +8,8 @@
 #![cfg(unix)]
 
 use crate::issue_1618_fixture::{
-    Fixture, LIMIT_TEXT, SPEND_TEXT, WEEKLY_TEXT, claude_stdout, describe, executable, text,
-    wait_lines,
+    Fixture, LIMIT_TEXT, SPEND_TEXT, WEEKLY_TEXT, claude_stdout, describe, executable,
+    private_file, text, wait_lines,
 };
 use crate::issue_1618_wait_profiles::{switch_on, with_profiles};
 use std::process::Output;
@@ -382,6 +382,27 @@ fn the_reason_line_follows_an_unterminated_message_on_its_own_line() {
     assert_eq!(out.status.code(), Some(7), "{}", describe(&out));
     assert!(
         text(&out.stderr).contains("error: the tests failed\namplihack.recipe.agent_harness "),
+        "{}",
+        describe(&out)
+    );
+
+    // A step on an API-key login, whose key error the launcher hands on with
+    // a line of its own.
+    let f = Fixture::new();
+    private_file(&f.home.join(".claude/.credentials.json"), "{}");
+    let stub = f.root.join("unterminated");
+    executable(
+        &stub,
+        "#!/bin/sh\ncase \"$1\" in --version) echo '2.1.319 (Claude Code)'; exit 0 ;; esac\n\
+         printf '%s' \"$LIMIT_MESSAGE\" >&2\nexit 7\n",
+    );
+    let mut c = f.step();
+    c.env("AMPLIHACK_CLAUDE_BINARY_PATH", &stub)
+        .env("LIMIT_MESSAGE", RATE_429);
+    let out = f.run(&mut c);
+    assert_eq!(out.status.code(), Some(7), "{}", describe(&out));
+    assert!(
+        text(&out.stderr).contains(&format!("{RATE_429}\namplihack: ")),
         "{}",
         describe(&out)
     );

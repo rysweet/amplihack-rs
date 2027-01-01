@@ -626,6 +626,8 @@ pub(crate) fn note_key_error(
     let now = fsx::now();
     let until = retry_after.and_then(|s| now.checked_add(s));
     let note = super::rotate::step_block::note_key_limit;
+    // It writes a line on every path.
+    end_client_line();
     note(store.root(), named.as_ref(), now, until, reason);
 }
 
@@ -656,6 +658,7 @@ pub fn limit_reset(
 fn key_error_text(attempt: &Attempt) -> String {
     key_error_source(&attempt.stderr_tail, || {
         tail(&attempt.stdout).unwrap_or_else(|e| {
+            end_client_line();
             eprintln!(
                 "amplihack: could not read this step's buffered output: {}",
                 e.kind()
