@@ -15,6 +15,7 @@ use super::limit_wait::scratch::RerunStdin;
 use super::name::ProfileName;
 use crate::commands::recipe::run::limit_patterns::{self, LimitKind, LimitModel};
 use crate::commands::recipe::run::{FailureClass, classify_failure_text};
+use crate::commands::turned_away;
 use anyhow::{Context, Result};
 use std::fs;
 use std::io::{Read, Seek, SeekFrom, Write};
@@ -70,6 +71,11 @@ impl Attempt {
     /// Whether the attempt exited 0 on its own.
     pub(crate) fn succeeded(&self) -> bool {
         !self.signalled && self.code == 0
+    }
+
+    /// Whether the attempt's own launcher ended it as turned away.
+    pub(crate) fn turned_away(&self) -> bool {
+        !self.signalled && self.code == turned_away::TURNED_AWAY_EXIT
     }
 
     /// The first and the last 64 KiB of the attempt's stderr.
@@ -215,6 +221,9 @@ pub(crate) enum Program<'a> {
     Step {
         args: &'a [std::ffi::OsString],
         env: Option<(&'a ProfileName, &'a Path)>,
+        /// The launcher has already moved the step to another harness, so
+        /// this attempt writes no turned-away line.
+        moved: bool,
     },
     /// The step on an overflow harness (issue #1621): its own command line
     /// and a prefix to its prompt, under that harness's agent-binary
@@ -285,8 +294,11 @@ pub(crate) fn run_attempt_with_recovery(
             .stdout(stdout.try_clone()?)
             .stderr(Stdio::piped());
         match program {
-            Program::Step { args, env } => {
+            Program::Step { args, env, moved } => {
                 cmd.args(args);
+                if moved {
+                    turned_away::silence(&mut cmd);
+                }
                 if let Some((profile, dir)) = env {
                     cmd.env(PROFILE_ENV, profile.as_str())
                         .env("CLAUDE_CONFIG_DIR", dir);
@@ -294,6 +306,7 @@ pub(crate) fn run_attempt_with_recovery(
             }
             Program::Overflow(launch) => {
                 use amplihack_utils::agent_binary::{BINARY_ENV, SOURCE_ENV, session_tag};
+                turned_away::silence(&mut cmd);
                 let harness = launch.harness.as_str();
                 cmd.args(&launch.args)
                     .env(BINARY_ENV, harness)
@@ -415,6 +428,12 @@ pub(crate) struct Output {
 }
 
 impl Attempt {
+    /// Whether a signal ended this attempt or its client. A launcher whose
+    /// client died by a signal exits with `128` plus the signal.
+    pub(crate) fn stopped_by_signal(&self) -> bool {
+        self.signalled || self.code > 128
+    }
+
     /// This attempt's output for the limit readings, read through its own
     /// file handle rather than by reopening its path.
     pub(crate) fn output(&self) -> Output {
@@ -454,6 +473,22 @@ impl Output {
     /// that succeeded or was signalled never does.
     pub(crate) fn rate_limited(&self) -> bool {
         self.failed && limit_patterns::rate_limit(&self.stderr, &self.stdout)
+    }
+
+    /// The runner's classifier on a failed attempt's output; `None` for an
+    /// attempt that succeeded or was signalled. A work verdict stands whatever
+    /// refusal is printed beside it (issue #4219).
+    pub(crate) fn failure_class(&self) -> Option<FailureClass> {
+        self.failed
+            .then(|| classify_failure_text(&joined(&self.stderr, &self.stdout)).0)
+    }
+
+    /// Ends the client's last stderr line if it is unterminated, so a line
+    /// the supervisor writes next starts a line of its own (issue #4219).
+    pub(crate) fn end_stderr_line(&self) {
+        if self.stderr.last().is_some_and(|b| *b != b'\n') {
+            eprintln!();
+        }
     }
 
     /// Whether this output is the harness's own report that it rejected the

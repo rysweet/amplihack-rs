@@ -40,6 +40,7 @@ use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::rotate;
 use crate::commands::profile::store::ProfileStore;
 use crate::commands::profile::usage_cmd;
+use crate::commands::recipe::run::FailureClass;
 use crate::commands::recipe::run::limit_patterns::Harness;
 use crate::commands::turned_away;
 use anyhow::{Context, Result};
@@ -724,7 +725,11 @@ fn attempts(
         waiter.note_attempt_login(profile.as_ref());
         let attempt = match run_attempt_with_recovery(
             &exe,
-            Program::Step { args: &args, env },
+            Program::Step {
+                args: &args,
+                env,
+                moved: overflow_spent,
+            },
             &rerun_dir,
             &mut stdin,
             n,
@@ -754,6 +759,7 @@ fn attempts(
         // it is everywhere else.
         let resumed_on_a_signal = waiter.resumed_on_a_signal();
         let output = attempt.output();
+        output.end_stderr_line();
         // The wait's clock, read once. The message's reset is read against it
         // below, and so is every judgement this block makes about that reset,
         // so the two cannot disagree about where the clock stands.
@@ -807,22 +813,38 @@ fn attempts(
             // A launch that was turned away says so by its status: a
             // rejected login, or a 429 on a recipe step that may not wait.
             // Never for a step the launcher has already moved to another
-            // harness, or that was told to stop or given part of its prompt.
+            // harness, that was told to stop or given part of its prompt,
+            // whose client a signal stopped, or whose work failed.
             stdin.settle();
-            let turned_away =
-                if overflow_spent || signals.received().is_some() || stdin.prompt_cut_short() {
-                    None
-                } else if output.login_rejected() {
-                    Some(turned_away::Reason::SignInRejected)
-                } else if waiter.applies() && !waiter.enabled() && output.rate_limited() {
-                    Some(turned_away::Reason::RateLimit)
-                } else {
-                    None
-                };
-            let code = turned_away.map(|why| {
-                turned_away::report(&why);
-                turned_away::TURNED_AWAY_EXIT
-            });
+            // A rejected login is itself an environmental failure, so only a
+            // 429 gives way to that verdict.
+            let class = output.failure_class();
+            let turned_away = if overflow_spent
+                || signals.received().is_some()
+                || stdin.prompt_cut_short()
+                || attempt.stopped_by_signal()
+                || class == Some(FailureClass::Work)
+            {
+                None
+            } else if output.login_rejected() {
+                Some(turned_away::Reason::SignInRejected)
+            } else if waiter.applies()
+                && !waiter.enabled()
+                && output.rate_limited()
+                && class != Some(FailureClass::Environmental)
+            {
+                Some(turned_away::Reason::RateLimit)
+            } else {
+                None
+            };
+            let code = turned_away
+                .map(|why| {
+                    turned_away::report(&why);
+                    turned_away::TURNED_AWAY_EXIT
+                })
+                // A step the launcher moved whose program is now gone fails
+                // as any failed launch does.
+                .or_else(|| (overflow_spent && attempt.turned_away()).then_some(1));
             return finish(attempt, code, &mut stdin);
         }
         // Issue #2816: the copier knows at once when the prompt could not be
@@ -1128,7 +1150,11 @@ fn attempts(
                     let code = limited
                         .as_ref()
                         .and_then(|lim| lim.block)
-                        .filter(|_| !overflow_spent && !stdin.prompt_cut_short())
+                        .filter(|_| {
+                            !overflow_spent
+                                && !stdin.prompt_cut_short()
+                                && !attempt.stopped_by_signal()
+                        })
                         .map(|(kind, reset)| {
                             turned_away::report(&turned_away::Reason::UsageLimit { kind, reset });
                             turned_away::TURNED_AWAY_EXIT

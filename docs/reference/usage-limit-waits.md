@@ -1,7 +1,7 @@
 # Usage-limit waits and limit records
 
-A supervised recipe agent step that meets a usage, spend or credit limit does
-not end because of it. It records the limit for the login it ran under, waits,
+With the wait on, a supervised recipe agent step that meets a usage, spend or
+credit limit does not end because of it. It records the limit for the login it ran under, waits,
 and runs the step again. Nothing ends that chain: not the number of limits,
 not the time spent waiting, and not the step timeout.
 
@@ -60,7 +60,8 @@ task-oriented guidance is in the
 
 ## What ends a step and what does not
 
-A limit never ends a supervised step. These end a step that has met one:
+With the wait on, a limit never ends a supervised step. These end a step that
+has met one:
 
 | Ending | Reason |
 |--------|--------|
@@ -87,9 +88,10 @@ key or its variable; only an operator does.
 the delegation layer for every delegated `claude -p`.
 
 A recipe `-p` step is supervised with the wait off too, so that amplihack can
-read the limit. It runs once, with nothing added to wait or retry. As for
-every supervised step, its standard output is held until the step ends, and a
-piped prompt is copied.
+read the limit. No wait is added. [Auto-switch](#other-logins) still reruns a
+step with an inherited profile under another login; without such a rerun the
+step runs once. As for every supervised step, its standard output is held until
+the step ends, and a piped prompt is copied.
 
 ### A launch that was turned away
 
@@ -125,14 +127,20 @@ A turn that ran and failed for another cause keeps its own exit status and
 writes no such line. So does a step told to stop by a signal (`128` plus the
 signal), a step whose prompt was cut short, output with a limit word but no
 limit message, and a step that
-[harness overflow](#harness-overflow) has already run on another harness. With
-the wait on, a usage limit is waited for and a 429 is passed up with the
-client's own status.
+[harness overflow](#harness-overflow) has already run on another harness. A
+client stopped by a signal, or exiting above `128`, keeps that status, and so
+does a failure that the recipe runner's classifier reads as one of the work,
+whatever refusal stands beside it. A 429 beside a failure of the environment,
+such as `permission denied`, keeps the status too. With the wait on, a
+usage limit is waited for and a 429 is passed up with the client's own status,
+except on the retry that a signalled wait earned, where a 429 starts a
+[capacity wait](./profile-command.md#capacity-wait).
 
 ### A step that is not supervised
 
-When the supervisor cannot start (Docker or auto mode, no profile store, no
-private scratch directory, no stop-signal handler, or a first attempt that
+When the supervisor cannot start (Docker or auto mode, a step with an
+inherited profile whose profile root cannot be used, no private scratch
+directory, no stop-signal handler, or a first attempt that
 never spawned), the step writes `skipped reason=not_supervised` and runs once
 as a plain launch, which waits for nothing and reports no limit: a limit there
 ends with the client's own status, not `83`, and `skipped
@@ -792,7 +800,10 @@ status `83` with the wait off. A step for which overflow has started an attempt
 never ends with `83`: it ends with that attempt's result, or, when that attempt
 met a limit or a rejected sign-in of its own, as this page describes under
 [A limit on the overflow harness](#a-limit-on-the-overflow-harness). A caller
-that names its own stand-ins sets `AMPLIHACK_OVERFLOW_HARNESSES=off`.
+that names its own stand-ins sets `AMPLIHACK_OVERFLOW_HARNESSES=off`. An
+overflow attempt that finds no program it can run writes no
+`amplihack.launch.turned_away` line, and the step goes on as after a limit on
+that harness (`overflow_ended reason=program_unavailable`).
 
 The overflow attempt is a new run of the whole step: the same prompt, the
 same tier and the same working directory, on the other harness. A step never
@@ -876,7 +887,8 @@ the supervisor removes the state, writes `overflow_ended`, and the step goes
 on as it would have without overflow: after a limit it starts the Claude wait
 with its usual lines; after a rejected login it fails as it would have. It
 tries no second harness. A step that started on the overflow harness runs on
-Claude next.
+Claude next. An overflow attempt that finds no program it can run ends the same
+way, with `reason=program_unavailable`.
 
 ### What is recorded
 

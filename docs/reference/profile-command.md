@@ -17354,12 +17354,12 @@ interval: it ends the wait and never starts a resume.
 
 ## Usage-limit wait
 
-> A limit never ends a step: every limit starts a wait that retries. The [usage-limit waits reference](./usage-limit-waits.md) owns the
+> With the wait on, a limit never ends a step: every limit starts a wait that retries. The [usage-limit waits reference](./usage-limit-waits.md) owns the
 > tables for limit kinds, the limit record and the `waiting_for_capacity`
 > line.
 
 When a recipe agent step fails on a usage limit and no auto-switch rerun is
-left, the step's supervisor waits and then runs the step once more. It is on
+left, and the wait is on, the step's supervisor waits and then runs the step once more. It is on
 by default and does not need auto-switch or profiles. Task-oriented guidance
 is in the [how-to](../howto/claude-profiles.md#waiting-for-a-usage-limit-reset).
 
@@ -17421,7 +17421,8 @@ A launch is supervised for the wait when all of these hold:
 6. the mode is not `--docker` or `--auto`. With an inherited profile those
    modes are refused earlier, so this matters only without one.
 
-With the wait off a supervised step runs once; it waits for nothing. A step
+With the wait off a supervised step waits for nothing, and it runs once unless
+[auto-switch](#usage-limit-reruns) reruns it under another profile. A step
 with an inherited profile and auto-switch on is supervised whether or not
 check 4 holds.
 

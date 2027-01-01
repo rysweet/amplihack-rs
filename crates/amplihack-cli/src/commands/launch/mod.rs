@@ -1568,12 +1568,17 @@ fn preflight_proxy_binary(
         amplihack_utils::litellm_proxy::CliTarget::RustyClawd => ("RustyClawd", "rustyclawd"),
     };
     let rejection_report = resolution.rejection_report(tool, package);
-    let resolved = resolution.target.ok_or_else(|| {
-        anyhow::anyhow!(
-            "{display_name} capability could not be verified before external LiteLLM launch:\n{}",
-            rejection_report
-        )
-    })?;
+    // No runnable target at all: the turn never began. A target that is
+    // there and fails the checks below is an ordinary refusal.
+    let Some(resolved) = resolution.target else {
+        return Err(turned_away::launch_error(
+            turned_away::Reason::ProgramUnavailable,
+            anyhow::anyhow!(
+                "{display_name} capability could not be verified before external LiteLLM launch:\n{}",
+                rejection_report
+            ),
+        ));
+    };
     let binary = BinaryInfo {
         name: tool.to_string(),
         path: resolved.path,
@@ -1594,12 +1599,15 @@ fn revalidate_proxy_binary(
 ) -> Result<()> {
     let resolution = amplihack_utils::launch_target::resolve_uncached(tool, override_origin);
     let rejection_report = resolution.rejection_report(tool, tool);
-    let resolved = resolution.target.ok_or_else(|| {
-        anyhow::anyhow!(
-            "routed executable changed after preflight and no longer passes verification:\n{}",
-            rejection_report
-        )
-    })?;
+    let Some(resolved) = resolution.target else {
+        return Err(turned_away::launch_error(
+            turned_away::Reason::ProgramUnavailable,
+            anyhow::anyhow!(
+                "routed executable changed after preflight and no longer passes verification:\n{}",
+                rejection_report
+            ),
+        ));
+    };
     let actual = BinaryInfo {
         name: tool.to_string(),
         path: resolved.path,

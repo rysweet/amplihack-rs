@@ -8,7 +8,8 @@
 #![cfg(unix)]
 
 use crate::issue_1618_fixture::{
-    Fixture, LIMIT_TEXT, SPEND_TEXT, WEEKLY_TEXT, claude_stdout, describe, text, wait_lines,
+    Fixture, LIMIT_TEXT, SPEND_TEXT, WEEKLY_TEXT, claude_stdout, describe, executable, text,
+    wait_lines,
 };
 use std::process::Output;
 
@@ -210,34 +211,119 @@ fn a_turn_that_ran_and_failed_keeps_its_own_status() {
     }
 }
 
+/// A marker in the answer with no harness's limit sentence where one is read
+/// is not a limit.
 #[test]
 fn an_answer_that_mentions_a_usage_limit_is_not_turned_away() {
     let f = Fixture::new();
     let mut c = f.step();
     c.env("AMPLIHACK_USAGE_LIMIT_WAIT", "0")
-        .env(
-            "STDOUT_TEXT",
-            "I documented the usage limit.\nThen the tests failed.",
-        )
-        .env("LIMIT_MESSAGE", "error: the tests failed")
+        .env("STDOUT_TEXT", format!("{LIMIT_TEXT}\nThen I stopped."))
+        .env("LIMIT_MESSAGE", "error: the request was refused")
         .env("LIMIT_EXIT", "7");
     let out = f.run(&mut c);
     assert_own_status(&f, &out, 7);
 }
 
-/// The runner launches a step with stand-ins with the launcher's own
-/// overflow off.
+/// A failure of the work is the verdict, whatever refusal stands beside it.
 #[test]
-fn with_overflow_off_a_limit_is_turned_away() {
+fn a_work_failure_beside_a_refusal_keeps_its_own_status() {
+    for (line, wait) in [(RATE_429, "0"), (NOT_LOGGED_IN, "0"), (NOT_LOGGED_IN, "1")] {
+        let f = Fixture::new();
+        let message = format!("{line}\ntest result: FAILED. 3 passed; 1 failed");
+        let out = step(&f, &message, wait, "7");
+        assert_own_status(&f, &out, 7);
+    }
+}
+
+/// A client stopped by a signal was stopped, not turned away.
+#[test]
+fn a_client_killed_by_a_signal_keeps_its_signal_status() {
+    for line in [LIMIT_TEXT, RATE_429, NOT_LOGGED_IN] {
+        let f = Fixture::new();
+        let stub = f.root.join("signalled");
+        executable(
+            &stub,
+            "#!/bin/sh\ncase \"$1\" in --version) echo '2.1.319 (Claude Code)'; exit 0 ;; esac\n\
+             printf '%s\\n' \"$LIMIT_MESSAGE\" >&2\nkill -TERM $$\n",
+        );
+        let mut c = f.step();
+        c.env("AMPLIHACK_USAGE_LIMIT_WAIT", "0")
+            .env("AMPLIHACK_CLAUDE_BINARY_PATH", &stub)
+            .env("LIMIT_MESSAGE", line);
+        let out = f.run(&mut c);
+        assert_eq!(out.status.code(), Some(143), "{}", describe(&out));
+        assert!(reasons(&out).is_empty(), "{}", describe(&out));
+    }
+}
+
+/// The reason line starts a line of its own after a client message with no
+/// final newline.
+#[test]
+fn the_reason_line_follows_an_unterminated_message_on_its_own_line() {
+    for (message, reason) in [
+        (NOT_LOGGED_IN, "reason=sign_in_rejected"),
+        (RATE_429, "reason=rate_limit"),
+        (
+            LIMIT_TEXT,
+            "reason=usage_limit kind=session reset=2026-10-18T15:30:00Z",
+        ),
+    ] {
+        let f = Fixture::new();
+        let stub = f.root.join("unterminated");
+        executable(
+            &stub,
+            "#!/bin/sh\ncase \"$1\" in --version) echo '2.1.319 (Claude Code)'; exit 0 ;; esac\n\
+             printf '%s' \"$LIMIT_MESSAGE\" >&2\nexit 1\n",
+        );
+        let mut c = f.step();
+        c.env("AMPLIHACK_USAGE_LIMIT_WAIT", "0")
+            .env("AMPLIHACK_CLAUDE_BINARY_PATH", &stub)
+            .env("LIMIT_MESSAGE", message);
+        let out = f.run(&mut c);
+        assert_eq!(out.status.code(), Some(STATUS), "{}", describe(&out));
+        assert_eq!(reasons(&out), vec![reason], "{}", describe(&out));
+    }
+}
+
+/// A gateway launch looks for its target before it starts anything.
+#[test]
+fn a_missing_gateway_target_is_turned_away() {
+    for (program, variable) in [
+        ("claude", "AMPLIHACK_CLAUDE_BINARY_PATH"),
+        ("copilot", "AMPLIHACK_COPILOT_BINARY_PATH"),
+    ] {
+        let f = Fixture::new();
+        let mut c = f.cmd(&[program, "--subprocess-safe", "--", "-p", "step"]);
+        c.env(variable, f.root.join("absent"))
+            .env("CLAUDE_BINARY_PATH", f.root.join("absent"))
+            .env("COPILOT_BINARY_PATH", f.root.join("absent"));
+        gateway(&mut c);
+        let out = f.run(&mut c);
+        assert_eq!(out.status.code(), Some(STATUS), "{}", describe(&out));
+        assert_eq!(reasons(&out), vec!["reason=program_unavailable"]);
+    }
+}
+
+/// A target that is there and cannot be routed is not a missing program.
+#[test]
+fn a_gateway_target_without_the_capability_keeps_the_status() {
     let f = Fixture::new();
-    f.write_config("[agent]\noverflow_harnesses = [\"codex\"]\n");
-    let mut c = f.step();
-    c.env("AMPLIHACK_USAGE_LIMIT_WAIT", "0")
-        .env("AMPLIHACK_OVERFLOW_HARNESSES", "off");
-    let out = f.run(&mut c);
-    assert_turned_away(
-        &f,
-        &out,
-        "reason=usage_limit kind=session reset=2026-10-18T15:30:00Z",
+    let stub = f.root.join("old-claude");
+    executable(
+        &stub,
+        "#!/bin/sh\ncase \"$1\" in --version) echo '2.1.319 (Claude Code)' ;; esac\nexit 0\n",
     );
+    let mut c = f.step();
+    c.env("AMPLIHACK_CLAUDE_BINARY_PATH", &stub);
+    gateway(&mut c);
+    let out = f.run(&mut c);
+    assert_eq!(out.status.code(), Some(1), "{}", describe(&out));
+    assert!(reasons(&out).is_empty(), "{}", describe(&out));
+}
+
+fn gateway(c: &mut std::process::Command) {
+    c.env("AMPLIHACK_LITELLM_ENDPOINT", "http://127.0.0.1:9")
+        .env("AMPLIHACK_LITELLM_API_KEY", "test-key")
+        .env("AMPLIHACK_LITELLM_MODEL", "gateway-routed-model");
 }

@@ -46,17 +46,45 @@ pub(crate) fn line(reason: &Reason) -> String {
     line
 }
 
+/// Set on a launch the supervisor itself starts for a step it has moved to
+/// another harness: that launch writes no reason line, so no caller moves the
+/// step a second time. The value is the supervisor's pid, so a launch nested
+/// further down, which only inherits it, still reports.
+#[cfg(unix)]
+const SILENT_ENV: &str = "AMPLIHACK_TURNED_AWAY_SILENT";
+
+/// Makes the launch `cmd` starts write no reason line.
+#[cfg(unix)]
+pub(crate) fn silence(cmd: &mut std::process::Command) {
+    cmd.env(SILENT_ENV, std::process::id().to_string());
+}
+
+#[cfg(unix)]
+fn silenced() -> bool {
+    let parent = std::os::unix::process::parent_id().to_string();
+    std::env::var_os(SILENT_ENV).is_some_and(|by| by == parent.as_str())
+}
+
+#[cfg(not(unix))]
+fn silenced() -> bool {
+    false
+}
+
 /// Writes the reason line to stderr.
 pub(crate) fn report(reason: &Reason) {
-    eprintln!("{}", line(reason));
+    if !silenced() {
+        eprintln!("{}", line(reason));
+    }
 }
 
 /// Writes `error` as `main` would, then the reason line, and returns the
-/// error that ends the process with [`TURNED_AWAY_EXIT`].
+/// error that ends the process with [`TURNED_AWAY_EXIT`], which keeps
+/// `error`'s words for a caller in this process.
 pub(crate) fn launch_error(reason: Reason, error: anyhow::Error) -> anyhow::Error {
-    eprintln!("error: {error:#}");
+    let words = format!("{error:#}");
+    eprintln!("error: {words}");
     report(&reason);
-    command_error::never_started_error(TURNED_AWAY_EXIT)
+    command_error::never_started_error(TURNED_AWAY_EXIT).context(words)
 }
 
 #[cfg(test)]

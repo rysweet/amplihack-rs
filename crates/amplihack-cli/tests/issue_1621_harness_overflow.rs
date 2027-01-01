@@ -589,3 +589,65 @@ fn a_step_the_launcher_moved_is_not_reported_as_turned_away() {
     assert_eq!(out.status.code(), Some(83), "{}", describe(&out));
     assert!(stderr(&out).contains(LINE), "{}", describe(&out));
 }
+
+/// An overflow attempt whose own launcher finds no runnable program writes no
+/// reason line of its own, and the step ends as the first program left it. On
+/// the saved path, where the step starts on the overflow harness, the step
+/// then goes on to the primary.
+#[test]
+fn an_overflow_launch_turned_away_is_not_reported_for_the_step() {
+    const LINE: &str = "amplihack.launch.turned_away ";
+    let stderr = |out: &std::process::Output| String::from_utf8_lossy(&out.stderr).into_owned();
+    // Present, so overflow picks it; unusable, so the launch of it fails.
+    let broken = |r: &Run| {
+        let path = r.fx.root.join("broken-codex");
+        executable(&path, "#!/bin/sh\nexit 1\n");
+        path
+    };
+
+    let r = Run::new();
+    let mut c = r.step("1");
+    c.env("LIMIT_MESSAGE", NOT_LOGGED_IN)
+        .env("AMPLIHACK_OVERFLOW_HARNESSES", "codex")
+        .env("AMPLIHACK_CODEX_BINARY_PATH", broken(&r));
+    let out = r.fx.run(&mut c);
+    assert_eq!(out.status.code(), Some(1), "{}", describe(&out));
+    assert!(!stderr(&out).contains(LINE), "{}", describe(&out));
+    assert!(has(
+        &r.log_lines(),
+        &[("event", "overflow_ended"), ("harness", "codex")]
+    ));
+
+    // The saved path.
+    let r = Run::new();
+    r.fx.write_config("[agent]\noverflow_harnesses = [\"codex\"]\n");
+    let out = r.fx.run(&mut r.step("1"));
+    assert!(out.status.success(), "{}", describe(&out));
+    let mut c = r.step("2");
+    c.env("LIMIT_CALLS", "0")
+        .env("AMPLIHACK_CODEX_BINARY_PATH", broken(&r));
+    let out = r.fx.run(&mut c);
+    assert!(out.status.success(), "{}", describe(&out));
+    assert_eq!(r.fx.count("2"), 1, "{}", describe(&out));
+    assert!(!stderr(&out).contains(LINE), "{}", describe(&out));
+}
+
+/// The same eligible step and target: with overflow off the limit is turned
+/// away, and with it on the step moves.
+#[test]
+fn overflow_off_turns_a_limit_away_from_an_eligible_target() {
+    let r = Run::new();
+    r.fx.write_config("[agent]\noverflow_harnesses = [\"codex\"]\n");
+    let mut c = r.step("1");
+    c.env("AMPLIHACK_OVERFLOW_HARNESSES", "off")
+        .env("AMPLIHACK_USAGE_LIMIT_WAIT", "0");
+    let out = r.fx.run(&mut c);
+    assert_eq!(out.status.code(), Some(83), "{}", describe(&out));
+    assert_eq!(r.codex_count(), 0, "{}", describe(&out));
+    assert!(
+        String::from_utf8_lossy(&out.stderr)
+            .contains("amplihack.launch.turned_away reason=usage_limit kind=spend"),
+        "{}",
+        describe(&out)
+    );
+}

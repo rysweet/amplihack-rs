@@ -11,4 +11,5 @@ Fixes [#4219](https://github.com/rysweet/amplihack-rs/issues/4219).
   recipe step with the wait switched off. A turn that ran and failed keeps its
   status.
 - A recipe `-p` step is supervised with the usage-limit wait off too, so its
-  standard output is held until the step ends. It still runs once.
+  standard output is held until the step ends. No wait is added; auto-switch
+  still reruns a step under another profile as before.
