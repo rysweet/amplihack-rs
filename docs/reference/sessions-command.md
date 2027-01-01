@@ -388,8 +388,9 @@ Before it changes anything, `archive --apply` and `restore` check DEST:
 | DEST is a directory owned by you and not writable by group or others. A DEST you named that is a symlink is checked at its target. | `destination <DEST> is not private (must be your own directory, not writable by group or others)` |
 | Each `<DEST>/<project>/` is a real directory owned by you. | The session fails with `archive directory not private`. |
 
-DEST is created with mode `0700` when missing. Archives are not encrypted;
-their privacy rests on these modes.
+DEST may be a symbolic link to a directory elsewhere. DEST is created with
+mode `0700` when missing. Archives are not encrypted; their privacy rests on
+these modes.
 
 Only DEST itself is checked, not its parent directories. Do not put DEST in
 a world-writable directory that lacks the sticky bit, where another user
