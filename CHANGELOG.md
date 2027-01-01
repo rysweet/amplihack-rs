@@ -8,6 +8,15 @@ release tag `vX` points at.
 
 ---
 
+## [1.2.462] - 2027-01-01
+
+### CI selects work by changed files
+
+Documentation changes alone run the checks that read documents and skip
+release builds and installation. All seven required checks still report.
+Auto Release skips a new version when the installed files and program have
+not changed since the last release tag.
+
 ## [0.6.1] — 2026-03-16 — Test stability fixes
 
 ### Fixed
