@@ -66,8 +66,10 @@ const STREAM_CAP: usize = 64 * 1024;
 /// waited for, and the probe fails with [`ErrorReason::ReadFailed`].
 ///
 /// Fixed: the group is killed before this wait, so otherwise only the two
-/// reader threads have to run. A host too slow for that gets a row that says
-/// the output could not be read, never a wrong figure, and no test needs
+/// reader threads have to run. A host too slow for that has a failed read: a
+/// `/usage` row then says the output could not be read, and a usage request
+/// takes a complete answer from what was read, or times out, or falls back to
+/// `/usage`. No figure comes from cut-short `/usage` output, and no test needs
 /// another value.
 const READ_GRACE: Duration = Duration::from_secs(2);
 const POLL: Duration = Duration::from_millis(25);

@@ -66,7 +66,13 @@ impl Fixture {
         let unknown = Arc::clone(&unknown_token);
         let worker = std::thread::spawn(move || {
             for stream in listener.incoming() {
-                let mut stream = stream.unwrap();
+                let mut stream = match stream {
+                    Ok(stream) => stream,
+                    // A connection that failed before it was accepted (for
+                    // example reset by its client) concerns that client only.
+                    Err(e) if e.kind() == std::io::ErrorKind::ConnectionAborted => continue,
+                    Err(e) => panic!("fake endpoint: {e}"),
+                };
                 let mut input = BufReader::new(stream.try_clone().unwrap());
                 let mut line = String::new();
                 input.read_line(&mut line).unwrap();

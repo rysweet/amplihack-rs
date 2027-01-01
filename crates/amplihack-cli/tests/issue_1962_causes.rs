@@ -192,3 +192,14 @@ fn long_note_leaves_the_ledger_readable() {
         assert!(line.as_str().unwrap().len() <= 1024, "{line}");
     }
 }
+
+#[test]
+fn the_fake_endpoint_answers_a_late_request() {
+    use crate::support::profile_1962::{Fake, TOKEN, account};
+    let fake = Fake::new();
+    fake.answer("work", Answer::Account(account("work")));
+    crate::support::late_client::assert_answers_past_a_late_client(
+        fake.base(),
+        &format!("{TOKEN}work"),
+    );
+}

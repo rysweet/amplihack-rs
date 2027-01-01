@@ -113,7 +113,7 @@ impl LoginIdentities {
             );
     }
 
-    fn new(names: &[&str]) -> Self {
+    pub fn new(names: &[&str]) -> Self {
         use std::sync::atomic::{AtomicBool, Ordering};
         use std::time::Duration;
         let answers: std::collections::HashMap<_, _> = names
@@ -144,6 +144,9 @@ impl LoginIdentities {
                     Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
                         std::thread::sleep(Duration::from_millis(5));
                     }
+                    // A connection that failed before it was accepted (for
+                    // example reset by its client) concerns that client only.
+                    Err(e) if e.kind() == std::io::ErrorKind::ConnectionAborted => {}
                     Err(e) => panic!("owned fake identity listener: {e}"),
                 }
             }
