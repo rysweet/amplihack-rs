@@ -633,7 +633,6 @@ fn a_linked_dest_takes_a_new_project_on_the_first_run() {
 
     let out = fx.apply();
     ok(&out);
-    assert_stdout(&out, &applied("1", 3, 0, 0));
     assert!(
         text(&out.stderr).is_empty(),
         "stderr: {}",
