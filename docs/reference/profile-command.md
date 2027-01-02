@@ -7188,7 +7188,7 @@ lines on failure. Output holds profile names, times and fixed text only.
 | `--sign-in-end-alert-days N` | `AMPLIHACK_ROTATE_SIGN_IN_END_ALERT_DAYS` | `3` | `0`-`365` (days); `0` turns off only the ALERT it sets, and the lifetime preference then ranks a later known sign-in end first at any distance; see [Rotate sign-in end](#rotate-sign-in-end) |
 | `--models MODEL[,MODEL]` | `AMPLIHACK_ROTATE_MODELS` | none | `Fable`, `Opus` or `Sonnet`, comma-separated, in any case. List every model the sessions use. Only their weeks and the all-models week count. With no list, every week counts. The live login's week for them is read whenever it could matter, targets are ranked on it, and a target is read for it before it is taken; see [The week of the model in use](#the-week-of-the-model-in-use). A move onto a login whose reading has no week for a named model waits on one call naming it, and a record of a limit on a model the setting does not name does not keep a login out. An unknown label produces an error identifying the supplied label and exits 1. See [A model this host uses](#a-model-this-host-uses) |
 | `--shared-live-dir DIR` | `AMPLIHACK_ROTATE_SHARED_LIVE_DIR` | off | an absolute directory that several rotators share. Each rotator writes its live login there in a file of its own as soon as the rotate lock is released after each cycle, and once when the watch starts. It reads the other files before measuring usage. For a swap it checks again after the [live reading freshness](#freshest-live-reading) step and before confirmation, updating the decision if the set changed. A final check under the rotate lock prefers a free alternative confirmed in this cycle that needs no further entry call if the target has just become live elsewhere (see [Rotate revalidation](#rotate-revalidation)). Stays and alerts stand. `--dry-run` reads the folder only before measuring usage, so its report can differ from a later swap. When the watch starts it writes one line, `shared live: on, folder <dir>` or `shared live: off`. Within an organisation group, a login live elsewhere follows other candidates of its kind with room. Above the ceiling, the named fallback still comes last ([Ranking](#ranking), [Weekly room above the ceiling](#weekly-room-above-the-ceiling)). A missing directory, an unreadable file or malformed content counts as not live elsewhere, with one `skip:` line naming the folder or file and the reason, written once per change and not again while it stands, in `--dry-run` too. An entry whose type cannot be read has a line of its own. An empty flag, or a relative path in the flag or the variable, is an error naming the flag or variable, and `start` exits 1. An empty variable counts as unset and is no error. An autostart launch takes only the variable: with a relative path there, the launch goes on and exits as usual, no rotator is started, and the error is written to `rotate.err` only, as an `autostart: failed:` line. Such a host has no rotation, and nothing on the terminal says so. Unset, nothing is read or written; see [Share each rotator's live login](../howto/claude-profile-rotation.md#share-each-rotators-live-login) |
-| `--credit-fallback PROFILE` | `AMPLIHACK_ROTATE_CREDIT_FALLBACK` | none | a profile name; the profile the host takes, even with its usage reading full, when no plan login has room. It ranks normally below `--target-week-max` and last above it. At the ceiling it remains eligible unless it would immediately yield back to the current login. Once live on plan room at or above the ceiling, it yields to another plan login with room on the next cycle. An empty variable counts as unset. A value that is not a valid profile name, or a name that is not a profile in the store, produces an error identifying the flag or variable and exits 1. See [Rotate credit fallback](#rotate-credit-fallback) |
+| `--credit-fallback PROFILE` | `AMPLIHACK_ROTATE_CREDIT_FALLBACK` | none | a profile name; the profile the host takes, even with its usage reading full, when no plan login has room. It ranks normally below `--target-week-max` and last above it. At the ceiling it remains eligible unless it would immediately yield back to the current login. Once live on plan room at or above the ceiling, it yields to another plan login with room. An empty variable counts as unset. A value that is not a valid profile name, or a name that is not a profile in the store, produces an error identifying the flag or variable and exits 1. See [Rotate credit fallback](#rotate-credit-fallback) |
 | `--approve-account-moves on\|off` | `AMPLIHACK_ROTATE_APPROVE_ACCOUNT_MOVES` | `on` | `1` or `on`, `0` or `off`: whether amplihack adds Claude Code's account-move approvals for every pair of known accounts, plan or credit and in any organization, to `~/.claude.json` and each profile's `.claude.json`, at each rotator move, after each cycle, and after `profile login`, `profile add` and a `profile switch` that moves a login. An empty variable counts as unset. Any other value counts as off, with one warning identifying the flag or variable. See [Account moves held for Claude Code](#account-moves-held-for-claude-code) |
 | `--interval SECS` | `AMPLIHACK_ROTATE_INTERVAL` | `600` | `1`-`86400` (seconds); `start` and `watch` only |
 
@@ -7788,7 +7788,11 @@ does not wait for `--week-at` or a pending move onto credits. With no such
 target the fallback keeps its plan room. At equality the fallback still
 qualifies as a target, except when the current login could take the work
 straight back. The rotator skips that move, a forecast's `projected` move
-included, to avoid alternating between the two on every cycle.
+included, to avoid alternating between the two on every cycle. The move off
+the fallback is confirmed like any other: while the live session is below
+`--session-at`, a first target that its confirming read shows full can leave
+the next login unread, and the move then waits for a later cycle, with the
+fallback still live (see [Rotate confirmation](#rotate-confirmation)).
 
 A forecast alone never spends credits on the
 [named fallback](#rotate-credit-fallback): the live login is judged on its
@@ -12406,9 +12410,11 @@ starts no rotator.
   Above the ceiling it comes last among
   [plan logins with room](#weekly-room-above-the-ceiling), before credits.
 - When the fallback is live on plan room and its week reaches or exceeds
-  the ceiling, the next cycle leaves it for another plan login with room,
-  even one above the ceiling. With none it stays. The fallback can start
-  spending credits without a limit event when its week fills between reads.
+  the ceiling, the rotator leaves it for another plan login with room,
+  even one above the ceiling, once the move is
+  [confirmed](#rotate-confirmation), which can take a later cycle. With none
+  it stays. The fallback can start spending credits without a limit event
+  when its week fills between reads.
 - A forecast alone never spends credits. A live login that has room as
   measured but cannot last to the next move (a window it reports reaches 99%
   at its measured rate over the projection's `ahead`, as for a [plan target
