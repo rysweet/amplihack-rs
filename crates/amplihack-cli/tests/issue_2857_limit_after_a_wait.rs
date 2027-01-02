@@ -68,8 +68,8 @@
 #![cfg(unix)]
 
 use crate::issue_1618_fixture::{
-    Fixture, LIMIT_TEXT, SPEND_SESSION_TEXT, TEST_NOW, WEEKLY_TEXT, claude_stdout, describe,
-    events, executable, text,
+    Fixture, LIMIT_TEXT, REJECTED_429, SPEND_SESSION_TEXT, SUBSCRIPTION_429, TEST_NOW, WEEKLY_TEXT,
+    claude_stdout, describe, events, executable, text,
 };
 use crate::issue_1618_wait_profiles::with_profiles;
 use crate::issue_1801_capacity_wait::{rotator_running, x_is_live};
@@ -201,11 +201,25 @@ fn assert_first_wait_woke_on_the_rotator(ev: &[String]) {
 
 #[test]
 fn a_429_on_the_retry_a_rotator_wake_earned_waits_again_and_says_so_once() {
+    assert_waits_again(RATE_429);
+}
+
+#[test]
+fn a_429_after_a_rotator_wake_still_waits_beside_a_work_failure() {
+    assert_waits_again(&format!("test result: FAILED\n{RATE_429}"));
+}
+
+#[test]
+fn a_429_after_a_rotator_wake_still_waits_beside_an_environmental_failure() {
+    assert_waits_again(&format!("Error: permission denied\n{RATE_429}"));
+}
+
+fn assert_waits_again(message: &str) {
     let f = with_profiles();
     let _rotator = rotator_running(&f);
     let mut c = home_step(&f);
     c.env("LIMIT_CALLS", "2")
-        .env("LIMIT_MESSAGE_2", RATE_429)
+        .env("LIMIT_MESSAGE_2", message)
         // Call 1 records capacity with room as the limit hits; call 2 records
         // a newer one as the 429 hits, which is what the second wait wakes on.
         .env(
@@ -248,21 +262,23 @@ fn a_429_on_the_retry_a_rotator_wake_earned_waits_again_and_says_so_once() {
 
 #[test]
 fn a_429_as_the_last_line_of_stdout_counts_like_one_on_stderr() {
-    let f = with_profiles();
-    let _rotator = rotator_running(&f);
-    let mut c = home_step(&f);
-    c.env("LIMIT_CALLS", "2")
-        .env("LIMIT_MESSAGE_2", RATE_429)
-        .env("LIMIT_ON_STDOUT_2", "1")
-        .env(
-            "ROOM_ON_CALL",
-            format!("{} {}", room_on(1, 5, true), room_on(2, 100, true)),
-        );
-    let out = f.run(&mut c);
-    assert!(out.status.success(), "{}", describe(&out));
-    let ev = events(&out);
-    assert_eq!(count(&ev, "reentered "), 1, "{ev:?}");
-    assert_eq!(ev[4], REENTERED_RATE, "{ev:?}");
+    for message in [RATE_429, REJECTED_429, SUBSCRIPTION_429] {
+        let f = with_profiles();
+        let _rotator = rotator_running(&f);
+        let mut c = home_step(&f);
+        c.env("LIMIT_CALLS", "2")
+            .env("LIMIT_MESSAGE_2", message)
+            .env("LIMIT_ON_STDOUT_2", "1")
+            .env(
+                "ROOM_ON_CALL",
+                format!("{} {}", room_on(1, 5, true), room_on(2, 100, true)),
+            );
+        let out = f.run(&mut c);
+        assert!(out.status.success(), "{}", describe(&out));
+        let ev = events(&out);
+        assert_eq!(count(&ev, "reentered "), 1, "{ev:?}");
+        assert_eq!(ev[4], REENTERED_RATE, "{ev:?}");
+    }
 }
 
 #[test]

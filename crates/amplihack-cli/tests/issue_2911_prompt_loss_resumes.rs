@@ -21,7 +21,7 @@
 
 #![cfg(unix)]
 
-use crate::issue_1618_fixture::{LIMIT_TEXT, TEST_NOW};
+use crate::issue_1618_fixture::{LIMIT_TEXT, SUBSCRIPTION_429, TEST_NOW};
 use crate::issue_1741_fixture::{Fixture, describe, quote};
 use crate::support::amplihack_bin::amplihack_bin;
 use crate::support::exec_stub::write_executable;
@@ -36,7 +36,7 @@ fn word(s: &str) -> String {
 
 /// A stub `claude` that answers `--version`, counts its calls in
 /// `claude-calls`, keeps the prompt it was given in `claude-stdin.<n>` and
-/// reports a session limit on every call.
+/// reports a session limit unless the case asks for a 429.
 fn stub_claude(root: &Path) -> String {
     format!(
         r#"#!/bin/sh
@@ -48,11 +48,15 @@ n=$(( $(cat "$root/claude-calls" 2>/dev/null || echo 0) + 1 ))
 echo "$n" > "$root/claude-calls"
 cat > "$root/claude-stdin.$n"
 echo "attempt $n output"
-printf '%s\n' {limit} >&2
+case "$(cat "$root/mode.design"):$n" in
+  rate-limit:*|after-reset:2) printf '%s\n' {rate} >&2 ;;
+  *) printf '%s\n' {limit} >&2 ;;
+esac
 exit 1
 "#,
         root = quote(root),
         limit = word(LIMIT_TEXT),
+        rate = word(SUBSCRIPTION_429),
     )
 }
 
@@ -61,7 +65,8 @@ exit 1
 /// supervised agent step, with everything that step needs exported here
 /// (the fixture's run turns the limit wait off), its stdin a copy of the
 /// write end of the pipe to `cat`, and its stderr kept in `design.stderr`;
-/// otherwise it succeeds with a JSON output.
+/// in rate-limit mode it passes up a 429, in after-reset mode it meets
+/// the 429 after a session reset. Success returns JSON.
 fn design_tool(root: &Path, agent_tools: &Path) -> String {
     format!(
         r#"#!/bin/bash
@@ -70,7 +75,7 @@ root={root}
 printf '%s\n' design >> "$root/events"
 mode=success
 if [ -f "$root/mode.design" ]; then mode=$(cat "$root/mode.design"); fi
-if [ "$mode" != lost-prompt ]; then
+if [ "$mode" = success ]; then
   printf '%s\n' '{{"label":"designed"}}'
   exit 0
 fi
@@ -87,6 +92,10 @@ export AMPLIHACK_SKIP_POWER_STEERING=1
 export AMPLIHACK_SKIP_REFLECTION=1
 export AMPLIHACK_USAGE_LIMIT_WAIT_TEST_NOW={now}
 export AMPLIHACK_USAGE_LIMIT_WAIT_TEST_SCALE=1000000
+if [ "$mode" != lost-prompt ]; then
+  if [ "$mode" = rate-limit ]; then export AMPLIHACK_USAGE_LIMIT_WAIT=0; fi
+  exec {amp} claude --subprocess-safe -- -p step 2>"$root/design.stderr"
+fi
 {amp} claude --subprocess-safe -- -p 0>&1 2>"$root/design.stderr" | cat
 exit "${{PIPESTATUS[0]}}"
 "#,
@@ -242,4 +251,44 @@ fn a_step_ended_by_a_lost_prompt_after_a_limit_is_resumed_at_that_step_by_a_plai
         ["classify", "design", "design", "implement"],
         "classify ran once in all, design again and then implement"
     );
+}
+
+/// Keep the diagnostic out of the runner's text so only the supervisor
+/// can report a usage limit. A retry renews the first attempt's scope.
+fn check_no_limit_outcome(mode: &str) {
+    let f = Fixture::new();
+    install_agent_step(&f);
+    f.mode("design", mode);
+    let attempt = f.run(&[]);
+    let log = fs::read_to_string(f.root.join("design.stderr")).unwrap();
+    assert!(log.contains(SUBSCRIPTION_429), "{log}");
+    if mode == "after-reset" {
+        assert!(log.contains("end reason=reset reached"), "{log}");
+    }
+    assert!(
+        !attempt.output.status.success(),
+        "{}",
+        describe(&attempt.output)
+    );
+    let result = attempt.result();
+    assert_ne!(
+        result["failure_cause"]["class"], "usage_limit",
+        "{mode}: {}",
+        result["failure_cause"]
+    );
+    assert_ne!(
+        result["failure_classification"]["class"], "usage_limit",
+        "{mode}: {}",
+        result["failure_classification"]
+    );
+}
+
+#[test]
+fn client_429_does_not_publish_a_usage_limit_outcome() {
+    check_no_limit_outcome("rate-limit");
+}
+
+#[test]
+fn client_429_after_a_reset_does_not_renew_the_previous_usage_limit_outcome() {
+    check_no_limit_outcome("after-reset");
 }

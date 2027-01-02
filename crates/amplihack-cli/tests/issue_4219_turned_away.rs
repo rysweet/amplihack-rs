@@ -8,8 +8,8 @@
 #![cfg(unix)]
 
 use crate::issue_1618_fixture::{
-    Fixture, LIMIT_TEXT, SPEND_TEXT, WEEKLY_TEXT, claude_stdout, describe, executable,
-    private_file, text, wait_lines,
+    Fixture, LIMIT_TEXT, REJECTED_429, SPEND_TEXT, SUBSCRIPTION_429, WEEKLY_TEXT, claude_stdout,
+    describe, executable, private_file, text, wait_lines,
 };
 use crate::issue_1618_wait_profiles::{switch_on, with_profiles};
 use std::process::Output;
@@ -272,6 +272,86 @@ fn a_rate_limit_is_turned_away_only_with_the_wait_off() {
     assert_own_status(&f, &out, 1);
 }
 
+fn check_client_429(line: &str) {
+    let f = Fixture::new();
+    let mut c = f.step();
+    c.env("AMPLIHACK_USAGE_LIMIT_WAIT", "0")
+        .env("LIMIT_MESSAGE", "")
+        .env("STDOUT_TEXT", format!("{line}\n\n"));
+    assert_turned_away(&f, &f.run(&mut c), "reason=rate_limit");
+
+    let f = Fixture::new();
+    let diagnostic = format!("warning\n{line}\nclosing");
+    assert_turned_away(&f, &step(&f, &diagnostic, "0", "1"), "reason=rate_limit");
+
+    let f = Fixture::new();
+    let out = step(&f, line, "1", "1");
+    assert_own_status(&f, &out, 1);
+    assert!(wait_lines(&out).is_empty(), "{}", describe(&out));
+}
+
+#[test]
+fn client_429_request_rejected() {
+    check_client_429(REJECTED_429);
+}
+
+#[test]
+fn client_429_subscription() {
+    check_client_429(SUBSCRIPTION_429);
+}
+
+fn auto_switch_step(f: &Fixture, message: &str, answer: &str) -> Output {
+    switch_on(f);
+    let mut c = f.step();
+    c.env("AMPLIHACK_USAGE_LIMIT_WAIT", "0")
+        .env("AMPLIHACK_CLAUDE_PROFILE", "X")
+        .env("CLAUDE_CONFIG_DIR", f.profiles.join("X"))
+        .env("LIMIT_MESSAGE", message)
+        .env("STDOUT_TEXT", answer);
+    f.run(&mut c)
+}
+
+#[test]
+fn client_429_neither_marks_the_login_full_nor_moves_the_step() {
+    let f = with_profiles();
+    let out = auto_switch_step(&f, SUBSCRIPTION_429, "");
+    assert!(
+        !f.profiles.join(".auto-switch.d/usage.json").exists(),
+        "the login was marked full: {}",
+        describe(&out)
+    );
+    assert_eq!(
+        f.call("0", 1)["PROFILE"],
+        "X",
+        "the step moved to another login: {}",
+        describe(&out)
+    );
+    assert_turned_away(&f, &out, "reason=rate_limit");
+}
+
+#[test]
+fn client_429_in_the_middle_of_an_answer_keeps_the_original_failure() {
+    for line in [REJECTED_429, SUBSCRIPTION_429] {
+        for answer in [
+            format!("{line}\nThe task is unfinished."),
+            format!("The log said {line}"),
+        ] {
+            let f = with_profiles();
+            let out = auto_switch_step(&f, "", &answer);
+            assert_own_status(&f, &out, 1);
+        }
+    }
+}
+
+#[test]
+fn client_429_beside_a_real_usage_limit_still_moves_the_step() {
+    let f = with_profiles();
+    let out = auto_switch_step(&f, LIMIT_TEXT, SUBSCRIPTION_429);
+    assert!(out.status.success(), "{}", describe(&out));
+    assert_eq!(f.call("0", 2)["PROFILE"], "Y");
+    assert!(f.profiles.join(".auto-switch.d/usage.json").is_file());
+}
+
 #[test]
 fn a_turn_that_ran_and_failed_keeps_its_own_status() {
     for wait in ["1", "0"] {
@@ -295,12 +375,19 @@ fn an_answer_that_mentions_a_usage_limit_is_not_turned_away() {
     assert_own_status(&f, &out, 7);
 }
 
-/// A failure of the work is the verdict, whatever refusal stands beside it.
+/// A failure of the work is the verdict, whatever refusal stands beside it. A
+/// failure of the environment is the verdict beside a 429.
 #[test]
 fn a_work_failure_beside_a_refusal_keeps_its_own_status() {
-    for (line, wait) in [(RATE_429, "0"), (NOT_LOGGED_IN, "0"), (NOT_LOGGED_IN, "1")] {
+    let work = "test result: FAILED. 3 passed; 1 failed";
+    for (line, other, wait) in [
+        (RATE_429, work, "0"),
+        (RATE_429, "Error: permission denied", "0"),
+        (NOT_LOGGED_IN, work, "0"),
+        (NOT_LOGGED_IN, work, "1"),
+    ] {
         let f = Fixture::new();
-        let message = format!("{line}\ntest result: FAILED. 3 passed; 1 failed");
+        let message = format!("{line}\n{other}");
         let out = step(&f, &message, wait, "7");
         assert_own_status(&f, &out, 7);
     }
@@ -318,6 +405,17 @@ fn a_failure_beside_a_usage_limit_keeps_its_own_status() {
         let out = step(&f, &format!("{LIMIT_TEXT}\n{other}"), "0", "7");
         assert_own_status(&f, &out, 7);
     }
+}
+
+/// An earlier failed test still rules out a wait when the limit comes last.
+#[test]
+fn a_usage_limit_after_a_work_failure_starts_no_wait() {
+    let f = Fixture::new();
+    let message = format!("test result: FAILED\n{LIMIT_TEXT}");
+    let out = step(&f, &message, "1", "7");
+    assert_own_status(&f, &out, 7);
+    assert!(wait_lines(&out).is_empty(), "{}", describe(&out));
+    assert_eq!(claude_stdout(&out), "attempt 1 output\n");
 }
 
 /// A client stopped by a signal was stopped, not turned away.

@@ -334,7 +334,14 @@ pub(crate) fn classify_failure_text(text: &str) -> (FailureClass, Option<&'stati
     // Before TRANSIENT_MARKERS: a usage-limit response frequently arrives
     // wrapped in a 429 envelope, and "retry in a moment" is the wrong reading
     // of it (#1390).
-    if let Some(marker) = first_match(&haystack, &limit_patterns::all_markers()) {
+    // Claude's subscription 429 explicitly denies a usage limit. Skip
+    // just that prefix, even inside wrapped evidence, so an independent
+    // limit on either side (including the server's message) still wins.
+    let markers = limit_patterns::all_markers();
+    if let Some(marker) = haystack
+        .split(limit_patterns::CLAUDE_SUBSCRIPTION_429)
+        .find_map(|part| first_match(part, &markers))
+    {
         return (FailureClass::UsageLimit, Some(marker));
     }
     // Issue #3599: the harness adapter's own fixed categories. After the usage

@@ -314,8 +314,9 @@ pub(crate) fn from_reading(harness: Harness, reset: i64, now: i64) -> WaitFor {
 /// This is the one reading left that is not a limit message. A 429 states
 /// no reset and says nothing about an account's windows, so unlike a limit
 /// it is not by itself a reason to hold the step: with no login that could
-/// take over, it goes back to the recipe runner as the transient transport
-/// fault the classifier calls it everywhere else, and no line is written.
+/// take over, the failure is passed up to the recipe runner and no line is
+/// written. The runner's classifier calls the older envelopes transient, but
+/// not the two current Claude Code messages on their own.
 ///
 /// `takeover` reads the profile store, so it is called only here, for the
 /// one reading that needs the answer.

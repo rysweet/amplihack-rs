@@ -21,6 +21,10 @@ pub const TEST_NOW: i64 = 1_792_335_600;
 /// Claude's session-limit message as seen on real hosts, with a reset 30
 /// minutes after `TEST_NOW`.
 pub const LIMIT_TEXT: &str = "You've hit your session limit · resets 8:30am (America/Los_Angeles)";
+/// Claude Code 2.1.354 against an HTTP 429 with the message "Rate limited".
+pub const REJECTED_429: &str = "API Error: Request rejected (429) · Rate limited";
+pub const SUBSCRIPTION_429: &str =
+    "API Error: Server is temporarily limiting requests (not your usage limit) · Rate limited";
 /// Real messages: a spend limit with no reset and one with a weekly reset
 /// (neither waited out), and one whose session limit resets at 8:30.
 pub const SPEND_TEXT: &str = "You've hit your org's monthly spend limit · run /usage-credits to raise it, or visit claude.ai/admin-settings/usage";

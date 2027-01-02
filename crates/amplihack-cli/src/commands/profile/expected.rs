@@ -20,10 +20,15 @@ use super::name::ProfileName;
 use super::rotate::identify::Account;
 use super::rotate::ledger::safe_account;
 use crate::commands::profile::ProfileError;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// The state subdirectory that holds the records.
 const SUB: &str = "expected";
+
+/// Where `name`'s record is kept, for a caller that only looks at the file.
+pub(super) fn path(state: &State, name: &str) -> PathBuf {
+    state.dir.join(SUB).join(format!("{name}.json"))
+}
 
 /// One profile's record: the account key and its organization.
 #[derive(Debug, Clone, PartialEq, Eq)]

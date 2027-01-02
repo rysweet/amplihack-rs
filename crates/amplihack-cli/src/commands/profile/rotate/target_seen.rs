@@ -52,7 +52,7 @@ pub struct Extra {
     pub session_rise: f64,
     /// Due walk's plan, reads, skips and whether the live login forced an early stop.
     pub due_walk: Option<(Arc<[ProfileName]>, usize, usize, bool)>,
-    /// The unread tail of a blocked walk until its target passes the model checks.
+    /// The unread tail of a blocked walk until its target passes all checks.
     pub(in crate::commands::profile::rotate) pending_walk:
         Option<super::super::cycle::event_read::walk::Pending>,
     /// The label of each candidate whose probe said nothing about its room.

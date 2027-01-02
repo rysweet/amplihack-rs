@@ -304,6 +304,8 @@ pub fn authorize(
                 }
                 let scan = scan(Some(to), a, ended.then_some(outgoing_dir))?;
                 if matches!(scan.claim, Claim::Claimed) {
+                    let refused_login = Box::new((incoming, scan));
+                    reader.budget.claimed.replace(Some(refused_login));
                     return Err(refused(
                         "trusted login identity: incoming login is claimed by another profile",
                     ));

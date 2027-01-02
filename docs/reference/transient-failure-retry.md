@@ -32,7 +32,7 @@ and the marker writer.
 
 | Class                 | Examples                                                                                  | Retried by code? |
 | --------------------- | ----------------------------------------------------------------------------------------- | ---------------- |
-| `transient_transport` | `API Error: 529`, 503, 502, 500, 429, `overloaded_error`, `rate_limit_error`, `ECONNRESET`, `socket hang up`, `request timed out` | **Yes**, bounded |
+| `transient_transport` | `API Error: 529`, 503, 502, 500, `API Error: 429`, `overloaded_error`, `rate_limit_error`, `ECONNRESET`, `socket hang up`, `request timed out` | **Yes**, bounded |
 | `usage_limit`         | `session limit`, `5-hour limit`, `usage limit`, `weekly limit`, `spend limit`; see [Usage-limit markers](#usage-limit-markers) | No               |
 | `environmental`       | 401/403, `invalid x-api-key`, `API Error: 404`, `404 Not Found`, `not_found_error`, `model_not_found`, `command not found`, `no space left on device` | No               |
 | `work`                | `test result: FAILED`, `assertion failed`, `panicked at`, `error[E0308]`, `merge conflict`, a failed step terminating with exit `79` | No               |
@@ -94,15 +94,17 @@ its table there.
   or the wait was turned off. See the
   [usage-limit wait](./profile-command.md#usage-limit-wait).
 
-- **A 429 straight after a wait is waited out too, and is still `transient_transport` here.**
-  When a wait ends because something said to try again and the first attempt
-  after it ends on a 429 report, the wait supervisor waits again instead of
-  passing the failure up as `indeterminate`, provided a capacity wait could
-  start for the step. Without that the 429 is classified and retried by the
-  [rules below](#classification), as is a 429 anywhere else, and a
-  429 is never filed as `usage_limit`. The position and line rules for the
-  wait's reading are in
-  [A limit after a wait](./profile-command.md#a-limit-after-a-wait).
+- **A 429 can start a capacity wait after a wake.** The step supervisor
+  reads [429 reports](./profile-command.md#a-limit-after-a-wait) only at
+  the start of a stderr line or the last non-empty stdout line. On the
+  retry after a wake, it waits again if another login could take over.
+  Otherwise it passes the failure up.
+- **The two [Claude Code 429 messages](./usage-limit-waits.md#a-launch-that-was-turned-away)
+  alone do not trigger a whole-recipe retry.** The classifier searches
+  all the evidence, which may include a quotation. It ignores the words
+  `usage limit` in the subscription message's denial. With no other marker,
+  either message gives `indeterminate`. An independent usage limit still
+  wins over a transient marker.
 
 - **`5-hour limit` names the session window.** Claude Code
   reports the session window this way:

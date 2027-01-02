@@ -307,8 +307,7 @@ fn a_wait_says_whether_it_has_a_reset_to_end_on() {
 //
 // The one reading left that is not a limit message. A bare 429 states no
 // reset and says nothing about an account's windows, so with no login that
-// could take over it goes back to the runner as the transient fault the
-// classifier calls it, and nothing is logged.
+// could take over it is passed up to the runner, and nothing is logged.
 
 #[test]
 fn a_bare_429_is_a_capacity_wait_when_a_login_could_take_over() {
