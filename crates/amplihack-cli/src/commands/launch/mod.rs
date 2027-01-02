@@ -639,11 +639,20 @@ fn run_launch_core(
     // or the tool has no npm package mapping.
     maybe_print_npm_update_notice(tool, skip_update_check, override_origin);
 
+    // A missing program turns away only a step that never ran. On a
+    // relaunch, preserve the ordinary resolution or spawn error instead.
+    let already_ran = relaunch.as_ref().is_some_and(|r| r.started);
+    let unavailable = |error| {
+        if already_ran {
+            error
+        } else {
+            turned_away::launch_error(turned_away::Reason::ProgramUnavailable, error)
+        }
+    };
+    let unresolved =
+        |error: anyhow::Error| unavailable(error.context(missing_binary_context(tool)));
     let codex_binary = if tool == "codex" && prevalidated_binary.is_none() {
-        Some(
-            bootstrap::ensure_tool_available(tool, override_origin)
-                .map_err(|error| program_unavailable(tool, error))?,
-        )
+        Some(bootstrap::ensure_tool_available(tool, override_origin).map_err(unresolved)?)
     } else {
         None
     };
@@ -698,7 +707,7 @@ fn run_launch_core(
                     ) {
                         return Err(gate);
                     }
-                    return Err(program_unavailable(tool, error));
+                    return Err(unresolved(error));
                 }
             },
         },
@@ -1144,14 +1153,13 @@ fn run_launch_core(
                 let missing = err
                     .downcast_ref::<std::io::Error>()
                     .is_some_and(|e| e.kind() == std::io::ErrorKind::NotFound);
-                return Err(if missing {
-                    turned_away::launch_error(turned_away::Reason::ProgramUnavailable, error)
-                } else {
-                    error
-                });
+                return Err(if missing { unavailable(error) } else { error });
             }
         };
 
+        if let Some(state) = relaunch.as_deref_mut() {
+            state.started = true;
+        }
         if let Some(applied) = gemini_hooks.as_ref() {
             applied.started(child.id());
         }
@@ -1876,15 +1884,6 @@ fn describe_child_signal(signal: i32) -> String {
         );
     }
     message
-}
-
-/// The launch error for a `tool` of which no runnable program was resolved:
-/// the turn never began, so the launch was turned away.
-fn program_unavailable(tool: &str, error: anyhow::Error) -> anyhow::Error {
-    turned_away::launch_error(
-        turned_away::Reason::ProgramUnavailable,
-        error.context(missing_binary_context(tool)),
-    )
 }
 
 /// Error context for "the tool could not be found", with the one explanation

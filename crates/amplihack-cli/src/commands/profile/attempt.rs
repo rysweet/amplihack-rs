@@ -236,9 +236,6 @@ pub(crate) enum Program<'a> {
     Step {
         args: &'a [std::ffi::OsString],
         env: Option<(&'a ProfileName, &'a Path)>,
-        /// The step does not end as turned away, so this attempt writes no
-        /// turned-away line.
-        silent: bool,
     },
     /// The step on an overflow harness (issue #1621): its own command line
     /// and a prefix to its prompt, under that harness's agent-binary
@@ -294,6 +291,11 @@ pub(crate) fn run_attempt_with_recovery(
     let _ = fs::remove_file(&record);
     let mut cmd = Command::new(exe);
     turned_away::name_record(&mut cmd, &record);
+    // A later attempt can fail to find its program, but the step has
+    // already run. Overflow also handles refusals itself, even on attempt 1.
+    if n > 1 || matches!(program, Program::Overflow(_)) {
+        turned_away::silence(&mut cmd);
+    }
     if let Some(client) = recovery {
         cmd.env(
             recipe_runner_rs::recovery::ipc::ATTACHMENT_ENV,
@@ -312,11 +314,8 @@ pub(crate) fn run_attempt_with_recovery(
             .stdout(stdout.try_clone()?)
             .stderr(Stdio::piped());
         match program {
-            Program::Step { args, env, silent } => {
+            Program::Step { args, env } => {
                 cmd.args(args);
-                if silent {
-                    turned_away::silence(&mut cmd);
-                }
                 if let Some((profile, dir)) = env {
                     cmd.env(PROFILE_ENV, profile.as_str())
                         .env("CLAUDE_CONFIG_DIR", dir);
@@ -324,7 +323,6 @@ pub(crate) fn run_attempt_with_recovery(
             }
             Program::Overflow(launch) => {
                 use amplihack_utils::agent_binary::{BINARY_ENV, SOURCE_ENV, session_tag};
-                turned_away::silence(&mut cmd);
                 let harness = launch.harness.as_str();
                 cmd.args(&launch.args)
                     .env(BINARY_ENV, harness)

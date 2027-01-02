@@ -97,9 +97,8 @@ pub(crate) fn line(reason: &Reason) -> String {
     line
 }
 
-/// Set on a launch the supervisor itself starts for a step it has moved to
-/// another harness: that launch writes no reason line, so no caller moves the
-/// step a second time. The value is the supervisor's pid, so a launch nested
+/// A later attempt or an overflow launch confirms a refusal only to its
+/// supervisor. The value is the supervisor's pid, so a launch nested
 /// further down, which only inherits it, still reports.
 #[cfg(unix)]
 const SILENT_ENV: &str = "AMPLIHACK_TURNED_AWAY_SILENT";

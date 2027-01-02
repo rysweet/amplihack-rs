@@ -136,7 +136,7 @@ program name and no text of the client.
 | `usage_limit` | A recipe `-p` step with the wait off met a limit message, and no login of the same program could take it. |
 | `rate_limit` | A recipe `-p` step with the wait off failed on a 429 report. |
 | `sign_in_rejected` | A supervised step failed because the client rejected the sign-in, with the wait on or off. |
-| `program_unavailable` | No runnable program was found, or the file to start does not exist. Every `amplihack <program>` launch reports this, a launch by a person too. |
+| `program_unavailable` | Before any client ran in the step, no runnable program was found or the file to start did not exist. This includes a launch by a person. |
 
 `rate_limit` is read only from
 [a 429 report](./profile-command.md#a-limit-after-a-wait) as that page defines
@@ -160,9 +160,15 @@ signal), a step whose prompt was cut short, output with a limit word but no
 limit message, and a step that
 [harness overflow](#harness-overflow) has already run on another harness.
 
-A step in which a signal ended any attempt's client (a status above `128`)
-never ends with `83` and writes no reason line, whatever a later attempt on
-another login meets; where that attempt is the step's last, its status is kept.
+Once a client has run in the step, a missing program on a later attempt gives
+the ordinary launch error (status `1`) with no reason line.
+This includes a switch to another Claude or Codex account and a Gemini
+relaunch after a short-lived stop.
+
+For every program, if a signal ended any attempt's client (a status above
+`128`), the launcher never assigns status `83` or writes a reason line,
+whatever a later attempt meets. The step keeps the last attempt's status.
+
 A failure that the recipe runner's classifier reads as one
 of the work keeps its status against a rejected sign-in, a 429 or a
 usage-limit message beside it. A failure of the environment, such as
