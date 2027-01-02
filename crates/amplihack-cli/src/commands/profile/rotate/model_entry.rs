@@ -25,8 +25,8 @@
 //! a move ([`unchecked`]). A move onto a credit login still waits on its own
 //! #3627 call (`credit_entry`): after a failed exit or an empty answer that
 //! call is made with no model named, and no answer decides it as it does
-//! there. When the decision under the lock moves onto a login that needs a
-//! call and had none this cycle, the cycle stays (`credit_entry::hold`). No
+//! there. Under the lock, `credit_entry::hold` rules out a replacement
+//! needing a call. A shared target can still be kept for a non-upgrade. No
 //! call is made by a read-only cycle, without a check installed
 //! (`Ctx::entry_check`) or on a host with no setting.
 //!
