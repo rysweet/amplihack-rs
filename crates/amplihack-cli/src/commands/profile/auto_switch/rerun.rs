@@ -728,11 +728,7 @@ fn attempts(
         waiter.note_attempt_login(profile.as_ref());
         let attempt = match run_attempt_with_recovery(
             &exe,
-            Program::Step {
-                args: &args,
-                env,
-                silent: overflow_spent || stopped,
-            },
+            Program::Step { args: &args, env },
             &rerun_dir,
             &mut stdin,
             n,
@@ -748,6 +744,9 @@ fn attempts(
             }
             Err(e) => return Err(e),
         };
+        if n > 1 && attempt.turned_away() {
+            return finish(attempt, Some(1), &mut stdin);
+        }
         stopped |= attempt.stopped_by_signal();
         // Issues #1700, #3997: a key error on an API-key profile is handed
         // to the next rotate cycle as a one-time event.
@@ -846,16 +845,11 @@ fn attempts(
             } else {
                 None
             };
-            let code = turned_away
-                .map(|why| {
-                    end_client_line();
-                    turned_away::report(&why);
-                    turned_away::TURNED_AWAY_EXIT
-                })
-                // A later attempt of a step that does not end as turned away,
-                // whose own launcher refused it, fails as any failed launch
-                // does.
-                .or_else(|| ((overflow_spent || stopped) && attempt.turned_away()).then_some(1));
+            let code = turned_away.map(|why| {
+                end_client_line();
+                turned_away::report(&why);
+                turned_away::TURNED_AWAY_EXIT
+            });
             return finish(attempt, code, &mut stdin);
         }
         // Issue #2816: the copier knows at once when the prompt could not be
