@@ -201,7 +201,7 @@ fn overflow_pointable(
         candidates: &with,
         ..*input
     };
-    let v = affinity::decide(snap, &free, &with, &ok, may_cross);
+    let v = affinity::decide(snap, &free, &ok, may_cross, false);
     let moves = matches!(&v.decision, Decision::Swap { to: t, .. } if t == to);
     if !moves || (!may_cross && crossing(ctx, snap, to)) {
         return Ok(None);

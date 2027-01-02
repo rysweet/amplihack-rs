@@ -14,6 +14,13 @@ use crate::commands::profile::rotate::settings::live_no_room::{Evidence, judge};
 use amplihack_utils::organisation_affinity::{Affinity, Need};
 use std::collections::BTreeSet;
 
+/// The reading of a live plan login with a limit event this cycle: no room
+/// (issues #2890 and #3997, `overflow_no_room::no_room`).
+pub(super) const NO_ROOM: Reading = Reading::Exhausted {
+    session: None,
+    week: None,
+};
+
 /// Whether a move off the live login, read as `r` with `room`, may make a
 /// confirmed crossing. Relief crosses only with no room, week use at
 /// `--week-at` (#3368), or a failed probe (`failed`) after damping. Session
@@ -35,13 +42,14 @@ pub(super) fn crosses(
 /// What every pass of one decision reads.
 pub(super) struct Passes<'a> {
     pub snap: &'a Snap,
-    pub measured: &'a [Measured],
     /// The models whose weeks make the move due and those that only rank
     /// (`Judged::due_models`, `Judged::prefer`).
     pub models: (&'a [String], &'a [String]),
     /// Whether a login is no target of its own account, for the due models given.
     pub out: &'a dyn Fn(&Measured, &[String]) -> bool,
     pub may_cross: bool,
+    /// A measured move is due and the named fallback counts the live login out.
+    pub before_fallback: bool,
     /// Issue #3885: the logins with no way back (`live_model_week::way_back`),
     /// and whether the live login is itself room, which alone keeps them out.
     pub back: &'a [ProfileName],
@@ -92,7 +100,7 @@ impl Passes<'_> {
                     credit_wait,
                 };
             }
-            let mut targets = self.measured.iter().zip(&eligible);
+            let mut targets = input.candidates.iter().zip(&eligible);
             let above = targets.any(|(c, ok)| *ok && above_room(input.settings, c));
             credit_wait = self.credit_unread && above && v.decision == Decision::Alert;
         }
@@ -110,10 +118,10 @@ impl Passes<'_> {
     fn ranked(&self, input: &OverflowInput<'_>, back: &[ProfileName]) -> (Verdict, Vec<bool>) {
         let eligible = |due: &[String]| -> Vec<bool> {
             let out = |c: &Measured| (self.out)(c, due) || back.contains(&c.name);
-            self.measured.iter().map(|c| !out(c)).collect()
+            input.candidates.iter().map(|c| !out(c)).collect()
         };
         let (snap, may_cross) = (self.snap, self.may_cross);
-        let decide = |e: &[bool]| affinity::decide(snap, input, self.measured, e, may_cross);
+        let decide = |e: &[bool]| affinity::decide(snap, input, e, may_cross, self.before_fallback);
         let is_overflow = |n: &ProfileName| input.overflow.iter().any(|e| &e.name == n);
         let plan_move =
             |v: &Verdict| matches!(&v.decision, Decision::Swap { to, .. } if !is_overflow(to));

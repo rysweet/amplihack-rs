@@ -8,4 +8,7 @@ Fixes [#4237](https://github.com/rysweet/amplihack-rs/issues/4237).
   fallback on plan room only when no other plan login can take the work.
   When the fallback is live and its week reaches the ceiling, the next
   cycle moves to another plan login with room if one is available.
-  This reduces the risk of spending credits between usage readings.
+  At the ceiling the rotator skips a move it would immediately reverse.
+  When a measured move is due and the live login cannot last, the rotator
+  checks plan room above the ceiling before spending credits, even without
+  a marked overflow profile.

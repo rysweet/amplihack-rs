@@ -24,13 +24,7 @@ use std::collections::BTreeSet;
 
 #[path = "observe_passes.rs"]
 mod passes;
-
-/// The reading of a live plan login with a limit event this cycle: no room
-/// (issues #2890 and #3997, `overflow_no_room::no_room`).
-const NO_ROOM: Reading = Reading::Exhausted {
-    session: None,
-    week: None,
-};
+use passes::NO_ROOM;
 
 /// [`decide_measured`] with the cycle's `extra`. A candidate whose probe said nothing and that has
 /// a last good reading is decided on it; it stays unknown, so it keeps work off the API key, and
@@ -159,7 +153,9 @@ pub(in crate::commands::profile::rotate) fn decide_with(
     let far = |c: &Measured| Affinity::between(source, snap.org_of(&c.name)) == Affinity::Crossing;
     // #3885: the logins it would leave again for the same model, kept out as `Passes::decide` says.
     let live_m = live_name.map(|n| Measured::new(n.clone(), &decided));
-    let own = live_m.is_some_and(|m| near::live_is_room(s, &near::named_apart(s, &m)));
+    let own = live_m
+        .as_ref()
+        .is_some_and(|m| near::live_is_room(s, &near::named_apart(s, m)));
     let tiers = overflow.iter().any(|e| !kept_out(&e.name)); // Off a live plan login.
     let plan = |c: &Measured| plan_live && !is_overflow(&c.name) && !kept_out(&c.name);
     let back = match own || tiers {
@@ -167,12 +163,6 @@ pub(in crate::commands::profile::rotate) fn decide_with(
         false => Vec::new(),
     };
     let paid_far = |c: &Measured| is_overflow(&c.name) && !paid_cross && far(c);
-    let short =
-        |c: &Measured| !is_overflow(&c.name) && ctx.live_series.runs_out(live_name, c, s, t); // #3977
-    let no_target = |c: &Measured, due: &[String]| {
-        let spent = (c.spend_limit && !credit(&c.name)) || week::sideways(s, due, c) || short(c);
-        spent || paid_far(c) || kept_out(&c.name)
-    };
     let swapped_at = ledger.as_ref().and_then(|l| l.swapped_at);
     // Issue #3885: for the overflow rule, a login with no way back has no room.
     let mut out_now = no_room.clone(); // #3994: with the live login when `ev` applies.
@@ -199,12 +189,22 @@ pub(in crate::commands::profile::rotate) fn decide_with(
         swapped_at,
         now: t,
     };
+    let short =
+        |c: &Measured| !is_overflow(&c.name) && ctx.live_series.runs_out(live_name, c, s, t);
+    let fallback_room = uncounted_room.unless_short(live_m.as_ref().is_some_and(short));
+    let before_fallback = affinity::above_ceiling::before_fallback(&input, fallback_room);
+    let short_target = |c: &Measured| short(c) && !(before_fallback && near::above_room(s, c));
+    let no_target = |c: &Measured, due: &[String]| {
+        let spent =
+            (c.spend_limit && !credit(&c.name)) || week::sideways(s, due, c) || short_target(c);
+        spent || paid_far(c) || kept_out(&c.name)
+    };
     let passes = passes::Passes {
         snap,
-        measured: &measured,
         models: (&due_models, &j.prefer),
         out: &no_target,
         may_cross,
+        before_fallback,
         back: &back,
         own,
         credit_unread: (snap.candidates.iter())
@@ -230,15 +230,14 @@ pub(in crate::commands::profile::rotate) fn decide_with(
         Some(o) => affinity::with_outlook(snap, &input, verdict, o, &measured, &eligible),
     };
     let mut verdict = if failed_read { due(verdict) } else { verdict };
-    let lasts = |c: &Measured| !short(c) || s.credit_fallback.is(&c.name); // #3977: on credits.
+    let lasts = |c: &Measured| !short_target(c) || s.credit_fallback.is(&c.name);
     let out = |c: &Measured| extra.called_out(&c.name) || (!may_cross && far(c)) || !lasts(c);
     let read = |n: &ProfileName| fallback::read_of(&probes, &extra, n); // #3965: failed reads.
-    let live_short = live_name.is_some_and(|n| short(&Measured::new(n.clone(), &decided)));
     let unread: Vec<ProfileName> = unmeasured_plan.iter().chain(&refused).cloned().collect();
     let cy = fallback::Cycle {
         live: live_name,
         live_marked: on_overflow || live_over,
-        live_room: uncounted_room.unless_short(live_short), // #3977: room that cannot last.
+        live_room: fallback_room,
         live_evidence: passes::live_evidence(ctx, live_name, uncounted_room, limits, &probe, t),
         live_spend_limit: probe.spend_limit,
         live_ended: snap.ended_owner.is_some(),

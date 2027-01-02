@@ -22,6 +22,13 @@
 //! Above the ceiling it comes after all other reachable plan targets
 //! ([`defer_fallback`]). When live at or above the ceiling with plan room,
 //! it yields to another plan login with room on either side of the ceiling.
+//! At equality, avoid moving onto it from a login it would yield back to.
+//!
+//! When the measured move is due and the named fallback counts the live
+//! login out of room, try plan room above the ceiling before the fallback
+//! hook, even without a marked tier. A forecast alone cannot rule out
+//! these targets. The gate still checks the chosen reading.
+//!
 //! Otherwise this pass changes a verdict only when all of these hold:
 //!
 //! - the verdict is the ALERT: no other pass, credits included, made a move;
@@ -65,7 +72,7 @@
 //! so (`target_msg::ceiling`).
 
 use super::super::super::decide::target::{self, LiveRoom, fit, order};
-use super::super::super::decide::{Decision, Measured, Reading, Reason, relief_reason};
+use super::super::super::decide::{Decision, Measured, Reading, Reason, needs_swap, relief_reason};
 use super::super::super::overflow::near::{above_room, live_is_room, plan_room};
 use super::super::super::overflow::{OverflowInput, Verdict, decide_restricted};
 use super::super::super::settings::Settings;
@@ -75,16 +82,37 @@ use super::affinity_pool;
 use crate::commands::profile::name::ProfileName;
 use amplihack_utils::organisation_affinity::{Candidate, preference_permitted};
 
-/// Both above-ceiling choices use the same plan exclusions.
-fn plan_target(input: &OverflowInput<'_>, c: &Measured) -> bool {
-    input.live_name != Some(&c.name)
-        && !input.no_room.contains(&c.name)
-        && !input.overflow.iter().any(|e| e.name == c.name)
+/// The named fallback can spend even when there is no marked overflow
+/// tier. Use its judgement of live room, but only for a move already due
+/// on the measured reading or a limit event, never the outlook alone.
+pub(in crate::commands::profile::rotate) fn before_fallback(
+    input: &OverflowInput<'_>,
+    room: LiveRoom,
+) -> bool {
+    let s = input.settings;
+    room == LiveRoom::NoRoom
+        && s.credit_fallback.name().is_some()
+        && input.live_name.is_some_and(|n| {
+            (input.no_room.contains(n) || needs_swap(s, &input.live.reading))
+                && !input
+                    .overflow
+                    .iter()
+                    .any(|e| &e.name == n || s.credit_fallback.is(&e.name))
+        })
 }
 
-/// Set aside the above-ceiling fallback while another reachable plan
-/// login above the ceiling can serve. Targets within the ceiling already
-/// take precedence in both paths.
+/// Both above-ceiling choices use the same plan exclusions.
+fn available_plan(input: &OverflowInput<'_>, name: &ProfileName) -> bool {
+    !input.no_room.contains(name) && !input.overflow.iter().any(|e| &e.name == name)
+}
+
+fn plan_target(input: &OverflowInput<'_>, c: &Measured) -> bool {
+    input.live_name != Some(&c.name) && available_plan(input, &c.name)
+}
+
+/// At the inclusive ceiling, keep a plan login the fallback would
+/// immediately yield back to. Above it, also prefer any other reachable
+/// plan target before applying organisation preference.
 pub(super) fn defer_fallback(
     snap: &Snap,
     input: &OverflowInput<'_>,
@@ -93,14 +121,30 @@ pub(super) fn defer_fallback(
 ) -> Option<usize> {
     let s = input.settings;
     let name = s.credit_fallback.name()?;
-    let above = |c: &Measured| plan_target(input, c) && above_room(s, c);
     let mut candidates = input.candidates.iter().zip(eligible);
-    let i = candidates
-        .clone()
-        .position(|(c, ok)| *ok && c.name.as_str() == name && above(c))?;
+    let i = candidates.clone().position(|(c, ok)| {
+        *ok && c.name.as_str() == name
+            && plan_target(input, c)
+            && matches!(c.reading, Reading::Measured { week, .. }
+                if week >= f64::from(s.target_week_max))
+    })?;
+    let fallback = &input.candidates[i];
+    if let Some(live) = input.live_name.filter(|n| available_plan(input, n))
+        && (target::week_reached(s, &fallback.reading)
+            || preference_permitted(snap.org_of(&fallback.name), snap.source_org()))
+    {
+        let source = Measured::new(live.clone(), input.live);
+        if plan_room(s, &source) || above_room(s, &source) {
+            return Some(i);
+        }
+    }
+    if !above_room(s, fallback) {
+        return None;
+    }
     let other = candidates.any(|(c, ok)| {
         *ok && c.name.as_str() != name
-            && above(c)
+            && plan_target(input, c)
+            && above_room(s, c)
             && (may_cross || preference_permitted(snap.source_org(), snap.org_of(&c.name)))
     });
     other.then_some(i)
@@ -123,9 +167,9 @@ fn live_fallback(input: &OverflowInput<'_>) -> bool {
 pub(in crate::commands::profile::rotate) fn last_resort(
     snap: &Snap,
     input: &OverflowInput<'_>,
-    measured: &[Measured],
     eligible: &[bool],
     may_cross: bool,
+    before_fallback: bool,
     verdict: Verdict,
 ) -> Verdict {
     let s = input.settings;
@@ -142,15 +186,17 @@ pub(in crate::commands::profile::rotate) fn last_resort(
         if verdict.decision != Decision::Alert && !held {
             return verdict;
         }
-        // An unspent ordinary login only moves when above-ceiling room
-        // held a per-token move the organisation pool could make.
+        // The named fallback can spend independently of the marked tiers.
+        // A due login that cannot last must try plan room before either.
         if !spent
+            && !before_fallback
             && !(live_moving(input) && verdict.above_held && held_in_pool(snap, input, may_cross))
         {
             return verdict;
         }
     }
-    let plan = measured
+    let plan = input
+        .candidates
         .iter()
         .zip(eligible)
         .filter(|(c, ok)| **ok && plan_target(input, c))

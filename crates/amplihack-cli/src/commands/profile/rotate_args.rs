@@ -88,7 +88,7 @@ pub struct TuneFlags {
     /// Shared directory where each rotator records its live login; a login live in another rotator ranks after every other login of its kind with room and is taken only when no other of its kind has room (default: off)
     #[arg(long, value_name = "DIR")]
     pub shared_live_dir: Option<String>,
-    /// Profile to use on credits when no plan login has room. As a plan target it ranks normally through --target-week-max and last above it. At or above the ceiling, leave it for another plan login with room (default: none)
+    /// Profile to use on credits when no plan login has room. It ranks normally below --target-week-max and last above it. At the ceiling, skip a move it would immediately reverse. At or above the ceiling, leave it for another plan login with room (default: none)
     #[arg(long, value_name = "PROFILE")]
     pub credit_fallback: Option<String>,
     /// on or 1: the rotator adds Claude Code's account-move approvals for every pair of known accounts, plan or credit and in any organization, to ~/.claude.json and each profile's .claude.json, at each move and after each cycle; off or 0: it adds none; any other value counts as off (default on)

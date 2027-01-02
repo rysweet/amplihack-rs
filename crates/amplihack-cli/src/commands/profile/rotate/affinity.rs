@@ -83,9 +83,9 @@ impl Snap {
 pub(in super::super) fn decide(
     snap: &Snap,
     input: &OverflowInput<'_>,
-    measured: &[Measured],
     eligible: &[bool],
     may_cross: bool,
+    before_fallback: bool,
 ) -> Verdict {
     // Apply the last-place rule before organisation preference, both off
     // overflow and off plan. The fallback still counts as plan capacity.
@@ -93,8 +93,8 @@ pub(in super::super) fn decide(
     if let Some(i) = above_ceiling::defer_fallback(snap, input, &eligible, may_cross) {
         eligible.to_mut()[i] = false;
     }
-    let verdict = restricted(snap, input, measured, &eligible, may_cross);
-    above_ceiling::last_resort(snap, input, measured, &eligible, may_cross, verdict)
+    let verdict = restricted(snap, input, input.candidates, &eligible, may_cross);
+    above_ceiling::last_resort(snap, input, &eligible, may_cross, before_fallback, verdict)
 }
 
 /// [`decide`] before the last resort of issue #3860.

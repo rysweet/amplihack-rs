@@ -50,9 +50,10 @@
 //! rules. Once a plan login has room the ordinary relief move leaves credits.
 //!
 //! With plan room of its own the fallback is the cycle's choice, recorded
-//! as a plan move here. It ranks normally through the week ceiling and last
-//! above it. The move off a live fallback at or above the ceiling also
-//! belongs to the plan decision (`above_ceiling.rs`).
+//! as a plan move here. The plan decision (`above_ceiling.rs`) ranks it
+//! last above the ceiling and avoids a move it would immediately reverse
+//! at equality. When a measured move is due and the live login cannot
+//! last, that decision tries above-ceiling plan room before this hook.
 //!
 //! While the host is on the fallback for want of plan room, it is on
 //! credits, as on a marked credit login (#3484, #3754): the move and each
