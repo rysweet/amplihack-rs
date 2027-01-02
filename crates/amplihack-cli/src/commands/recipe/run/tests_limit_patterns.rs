@@ -326,8 +326,8 @@ fn prose_naming_a_model_limit_is_not_a_limit_message() {
 // position only, the one `limit_message` reads a usage-limit message at: a
 // whole line on stderr, or the last non-empty line of the stdout tail. It is
 // a separate table, not a marker added to the usage-limit list:
-// `TRANSIENT_MARKERS` already holds these phrases so the recipe runner calls a
-// 429 a transient transport fault that clears in seconds, and widening the
+// `TRANSIENT_MARKERS` already holds the older phrases so the recipe runner calls
+// them a transient transport fault that clears in seconds, and widening the
 // usage-limit markers would make every transient 429 in the runner, and in
 // auto-drive's terminal decisions, a usage limit that waits for hours.
 //
@@ -407,8 +407,8 @@ fn rate_limit_survives_invalid_utf8_and_huge_input() {
     let _ = rate_limit(&junk, &junk);
 }
 
-/// Where this matters most. A 429 is still the transient transport fault the
-/// recipe runner's classifier calls it, and the usage-limit wait's own reader
+/// Where this matters most. The older 429 envelopes are still the transient
+/// transport fault the recipe runner's classifier calls them, and the usage-limit wait's own reader
 /// of messages still ignores it: nothing but the one position in the
 /// supervisor reads a 429 as a limit.
 #[test]
@@ -440,9 +440,10 @@ fn a_429_is_still_transient_and_never_a_usage_limit_message() {
 // --- Issue #2857: the 429 phrases are one list ---------------------------------------
 //
 // `CLAUDE_RATE_LIMIT` is where the phrases are defined. The recipe runner's
-// transient markers are composed from it, so the position-anchored reader that
-// part 1 uses and the classifier that calls a 429 a transient transport fault
-// cannot drift apart, and no comment has to ask an editor to change both.
+// transient markers are composed from it, so for these older envelopes the
+// position-anchored reader that part 1 uses and the classifier that calls them a
+// transient transport fault cannot drift apart. The two current Claude Code
+// messages (issue #4233) are read by position only.
 //
 // What the list must never become is a usage-limit marker. A 429 clears in
 // seconds; a usage limit waits hours. Widening the table's visibility for the
@@ -500,5 +501,46 @@ fn the_marker_a_429_line_is_classified_by_is_the_one_that_starts_it() {
             (FailureClass::TransientTransport, Some(marker)),
             "{line:?}"
         );
+    }
+}
+
+#[test]
+fn client_429_does_not_make_a_recipe_retry_or_hide_an_independent_limit() {
+    let line =
+        "API Error: Server is temporarily limiting requests (not your usage limit) · Rate limited";
+    for text in [
+        "API Error: Request rejected (429) · Rate limited".to_string(),
+        line.to_string(),
+        format!("[step] {line}\nThe log said {line}"),
+    ] {
+        assert_eq!(
+            classify_failure_text(&text),
+            (FailureClass::Indeterminate, None),
+            "{text}"
+        );
+    }
+    for text in [
+        format!("Claude AI usage limit reached|1792337400\n{line}"),
+        format!("{line}\nYou've hit your usage limit."),
+        format!("{line} · usage limit reached"),
+        "Other text (not your usage limit)".to_string(),
+    ] {
+        assert_eq!(
+            classify_failure_text(&text),
+            (FailureClass::UsageLimit, Some("usage limit")),
+            "{text}"
+        );
+    }
+}
+
+#[test]
+fn client_429_requires_the_clients_prefix_and_separator() {
+    for line in [
+        "API Error: Request rejected (403) · Access denied",
+        "API Error: Request rejected (4290) · Other status",
+        "API Error: Request rejected (429) was quoted here",
+        "API Error: Server is temporarily limiting requests (not your usage limit) in this example",
+    ] {
+        assert!(!rate_limit(line.as_bytes(), b""), "{line}");
     }
 }

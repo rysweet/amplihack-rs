@@ -17785,33 +17785,30 @@ behind the clock becomes a capacity wait with no deadline (see
 [A reset that has already passed](#a-reset-that-has-already-passed)), so a
 retry cannot meet the same limit in a loop that spends no time.
 
-**A 429 report** is the last stderr line that begins with `API Error: 429`,
-`429 Too Many Requests`, `rate_limit_error` or `rate limit exceeded`, or, when
-no stderr line does, the last non-empty line of the stdout tail if it begins
-with one of them. Surrounding whitespace is trimmed first, as it is for a
-usage-limit message, and case is ignored. A phrase that ends in a digit must
-not be followed by another, so `API Error: 4290` is not a 429 report. The same
-words mid-line, or in an earlier line of model output, do not count; they are
-the model's own prose. This reading applies only at this position. It is used
-on the retry that a signalled wait earned, and on a recipe step with the wait
-off, which a 429 report ends as
-[turned away](./usage-limit-waits.md#a-launch-that-was-turned-away).
-Everywhere else a 429 is still the short-lived transport fault the
-[failure classifier](./transient-failure-retry.md#classification) calls it,
-and here too it starts a wait and nothing else: no profile is recorded as
-limited and auto-switch does not move. When the output carries both a usage
-limit and a 429, the usage limit decides. A 429 report states no reset and no
-kind of limit, so when it does start a wait that wait is a capacity wait with
-`reset=none`.
+**A 429 report** begins with one of the following prefixes on a line of
+stderr or the last non-empty line of the stdout tail.
 
-A 429 report is the one reading in this table that does **not** always start a
-wait, and it is the only place left where "could another login take over?" is
-asked before a wait begins. A 429 is not a limit message: it says nothing
-about any account's windows, so there is nothing about it to wait out. With no
-login that could take over, the step hands the 429 back to the recipe runner
-as the transient transport fault it is, and writes no wait line at all. Every
-*limit* in the table below starts a wait unconditionally; see
-[Removed endings](./usage-limit-waits.md#removed-endings).
+- `API Error: 429`, `429 Too Many Requests`, `rate_limit_error` or `rate limit exceeded`
+- `API Error: Request rejected (429) ·`
+- `API Error: Server is temporarily limiting requests (not your usage limit) ·`
+
+The supervisor trims surrounding whitespace and ignores case. A prefix
+ending in a digit must not be followed by another digit, so `API Error: 4290`
+does not count. Neither does a quotation mid-line or earlier in the answer.
+
+With the wait off, a 429 report ends a recipe step as
+[turned away](./usage-limit-waits.md#a-launch-that-was-turned-away).
+With the wait on, only the retry that a signalled wait earned can start
+a capacity wait on a 429. The report states no reset, so that wait has
+`reset=none`. A 429 alone never marks a profile as having reached a usage
+limit or triggers auto-switch. A separate usage limit takes precedence.
+The [failure classifier](./transient-failure-retry.md#classification)
+uses separate rules for retrying a whole recipe.
+
+Only a 429 report depends on whether another login could take over.
+Without one, the step passes the failure up without writing a wait line.
+Every usage limit in the table starts a wait unconditionally
+([Removed endings](./usage-limit-waits.md#removed-endings)).
 
 | The retry's output | The next wait |
 |--------------------|---------------|
@@ -17822,7 +17819,7 @@ as the transient transport fault it is, and writes no wait line at all. Every
 | A spend limit that states a weekly reset | A capacity wait |
 | Codex's out-of-credits line | A capacity wait, `reason=credits` |
 | A 429 report, and another login could take over | A capacity wait with `reset=none` |
-| A 429 report, and no login could take over | No wait; the 429 is passed up as a transient fault |
+| A 429 report, and no login could take over | No wait. The step keeps the client's status. |
 
 The checks that apply to every wait apply here too: a disabled wait and a stop
 signal. Each re-entry that starts a wait writes
@@ -18315,8 +18312,8 @@ not required at this point; it is what a wait looks for.
 
 A missing profile root, a store that cannot be opened, or any read error
 (a symlink, wrong owner, a file others can write, a malformed file) counts as
-false. For a 429 report that means no wait at all, and the 429 is handed back
-as the transient fault it is. For a step with no inherited profile, the
+false. For a 429 report that means no wait at all, and the step keeps
+the client's status. For a step with no inherited profile, the
 profile store is opened only when the step's login directory is
 `$HOME/.claude` of the `HOME` the step runs with. A nested run with a
 redirected `HOME` therefore reads the store under that `HOME`, never the real

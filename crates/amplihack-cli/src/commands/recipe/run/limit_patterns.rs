@@ -718,19 +718,16 @@ pub(crate) fn stated_instant(text: &str) -> Option<(i64, &str)> {
     Some((instant.and_utc().timestamp(), written))
 }
 
-/// The 429 envelopes Claude Code prints: the one definition of the phrases
-/// (issue #2857).
-///
-/// Two readers share it and read it differently. [`rate_limit`] matches these
-/// at the start of one line only, for the one decision #2857 names: whether
-/// the retry a limit wait earned was rejected at once. The recipe runner's
-/// `failure_markers::TRANSIENT_MARKERS` is composed from this list, so a 429
-/// anywhere in a failure's evidence is still a transient transport fault
-/// there, and in auto-drive's terminal decisions.
-///
-/// They are never added to [`CLAUDE`]`.markers`: the classifier reads the
-/// markers, and a 429 added there would turn every transient rate limit into
-/// a usage limit that waits for hours.
+/// Claude Code 2.1.354 prints these prefixes before the server's message.
+/// Only the step supervisor knows their position. Adding them to the
+/// shared list below would allow a quotation to retry the whole recipe.
+const CLAUDE_REJECTED_429: &str = "api error: request rejected (429) ·";
+pub(super) const CLAUDE_SUBSCRIPTION_429: &str =
+    "api error: server is temporarily limiting requests (not your usage limit) ·";
+
+/// The 429 envelopes shared with the recipe runner. The supervisor reads
+/// them at the start of a diagnostic line. The runner's transient markers
+/// match them anywhere in the failure evidence.
 pub(super) const CLAUDE_RATE_LIMIT: &[&str] = &[
     "api error: 429",
     "429 too many requests",
@@ -1017,9 +1014,7 @@ pub(crate) fn reset_hint(text: &str) -> Option<String> {
 /// The launcher's supervisor asks it in two places: the retry a limit wait
 /// earned came back rejected at once, so the signal that ended that wait was
 /// wrong; and a recipe step with the wait off failed, which is then reported
-/// as turned away. The runner's own classifier does not read it. A 429 stays what the
-/// classifier calls it, a transient transport fault that clears in seconds,
-/// and the wait's own reader of limit messages still ignores it.
+/// as turned away. Neither decision makes the report a usage limit.
 ///
 /// The envelope must start the line, in any case: `429 Too Many Requests`
 /// counts, `got a 429 Too Many Requests from the proxy` does not. A prefix
@@ -1028,10 +1023,14 @@ pub(crate) fn reset_hint(text: &str) -> Option<String> {
 pub(crate) fn rate_limit(stderr: &[u8], stdout: &[u8]) -> bool {
     let err = String::from_utf8_lossy(stderr).to_ascii_lowercase();
     let out = String::from_utf8_lossy(stdout).to_ascii_lowercase();
-    Harness::ALL.iter().any(|h| {
-        let p = h.patterns();
-        positioned(&err, &out, |l| p.rate_limit.iter().any(|m| envelope(l, m))).is_some()
+    positioned(&err, &out, |line| {
+        line.starts_with(CLAUDE_REJECTED_429)
+            || line.starts_with(CLAUDE_SUBSCRIPTION_429)
+            || Harness::ALL
+                .iter()
+                .any(|h| h.patterns().rate_limit.iter().any(|m| envelope(line, m)))
     })
+    .is_some()
 }
 
 /// Whether the lowercased `line` opens with the lowercase envelope `marker`.

@@ -138,17 +138,19 @@ program name and no text of the client.
 | `sign_in_rejected` | A supervised step failed because the client rejected the sign-in, with the wait on or off. |
 | `program_unavailable` | Before any client ran in the step, no runnable program was found or the file to start did not exist. This includes a launch by a person. |
 
-`rate_limit` is read only from
-[a 429 report](./profile-command.md#a-limit-after-a-wait) as that page defines
-it. Claude Code 2.1.354 words its 429 as
-`API Error: Request rejected (429) · …`, or, with a subscription,
-`API Error: Server is temporarily limiting requests (not your usage limit) · …`.
-Neither is a 429 report: a step that fails with the first keeps the client's
-own status and writes no reason line. The second holds the words `usage limit`,
-so it is read as a usage limit with no kind: with one login the step also keeps
-the client's status and writes no reason line, but with auto-switch on and
-another login that can take the step, a limit is recorded against the account
-and the step runs again under that login.
+The supervisor reads both of these Claude Code messages as
+[429 reports](./profile-command.md#a-limit-after-a-wait). The text after
+the middle dot comes from the server and can vary.
+
+- `API Error: Request rejected (429) · …` names the HTTP status.
+- `API Error: Server is temporarily limiting requests (not your usage limit) · …`
+  reports the same response on a subscription. The words in parentheses
+  rule out a usage limit. They never mark the login full, move the step to
+  another login or report a usage limit to recipe recovery.
+
+With the wait off, either report gives exit status `83` and
+`amplihack.launch.turned_away reason=rate_limit`. A separate usage-limit
+message still takes precedence.
 
 `usage_limit`, `rate_limit` and `sign_in_rejected` are read from the output of
 a failed attempt where a limit is read: a line of standard error, or the last
