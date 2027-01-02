@@ -597,6 +597,7 @@ fn a_move_reached_under_the_lock_onto_an_unchecked_credit_login_stays() {
         "no call is made under the lock"
     );
     assert!(held.tag.is_none());
+    assert!(held.note.is_some(), "explain the missing credit check");
     assert!(checked().is_empty(), "and none was made");
 }
 

@@ -184,6 +184,75 @@ fn a_missing_codex_is_turned_away() {
 }
 
 #[test]
+fn missing_claude_after_a_profile_switch_is_a_launch_failure() {
+    let f = with_profiles();
+    switch_on(&f);
+    let stub = f.tools.join("claude");
+    executable(
+        &stub,
+        r#"#!/bin/sh
+case "$1" in --version) echo '2.1.319 (Claude Code)'; exit 0 ;; esac
+/bin/rm "$0" || exit 9
+printf '%s\n' "$LIMIT_MESSAGE" >&2
+exit 7
+"#,
+    );
+    let mut c = f.step();
+    c.env("AMPLIHACK_USAGE_LIMIT_WAIT", "0")
+        .env("PATH", &f.tools)
+        .env("CLAUDE_CONFIG_DIR", f.profiles.join("X"))
+        .env("AMPLIHACK_CLAUDE_PROFILE", "X");
+    let out = c.output().unwrap();
+    assert!(!stub.exists(), "{}", describe(&out));
+    assert!(
+        text(&out.stderr).contains(stub.to_str().unwrap()),
+        "{}",
+        describe(&out)
+    );
+    assert_eq!(out.status.code(), Some(1), "{}", describe(&out));
+    assert!(!text(&out.stderr).contains(PREFIX), "{}", describe(&out));
+}
+
+#[test]
+fn missing_gemini_after_a_short_stop_is_a_launch_failure() {
+    let f = Fixture::new();
+    let stub = f.tools.join("gemini");
+    executable(
+        &stub,
+        r#"#!/bin/sh
+case "$1" in --version) echo 0.74.0; exit 0 ;; esac
+/bin/rm "$0" || exit 9
+printf '%s\n' "$STOP" >&2
+exit 173
+"#,
+    );
+    let mut c = f.cmd(&["gemini", "--subprocess-safe", "--", "-p", "step"]);
+    c.env("PATH", &f.tools)
+        .env("AMPLIHACK_GEMINI_BINARY_PATH", &stub)
+        .env("AMPLIHACK_RATELIMIT_RETRIES_TAKEN_OVER", "1")
+        .env("AMPLIHACK_RATELIMIT_MAX_RETRIES", "0")
+        .env("AMPLIHACK_RATELIMIT_BASE_DELAY_SECS", "0")
+        .env(
+            "STOP",
+            crate::issue_3819_gemini_short_stop_relaunch::capacity_shortage(),
+        );
+    let out = c.output().unwrap();
+    assert!(!stub.exists(), "{}", describe(&out));
+    assert!(
+        text(&out.stderr).contains(stub.to_str().unwrap()),
+        "{}",
+        describe(&out)
+    );
+    assert_eq!(out.status.code(), Some(1), "{}", describe(&out));
+    assert!(!text(&out.stderr).contains(PREFIX), "{}", describe(&out));
+
+    // A new step with the same missing program has never run a client.
+    let out = c.output().unwrap();
+    assert_eq!(out.status.code(), Some(STATUS), "{}", describe(&out));
+    assert_eq!(reasons(&out), vec!["reason=program_unavailable"]);
+}
+
+#[test]
 fn a_rejected_sign_in_is_turned_away_with_the_wait_on_and_off() {
     for wait in ["1", "0"] {
         let f = Fixture::new();

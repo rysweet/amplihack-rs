@@ -136,7 +136,7 @@ program name and no text of the client.
 | `usage_limit` | A recipe `-p` step with the wait off met a limit message, and no login of the same program could take it. |
 | `rate_limit` | A recipe `-p` step with the wait off failed on a 429 report. |
 | `sign_in_rejected` | A supervised step failed because the client rejected the sign-in, with the wait on or off. |
-| `program_unavailable` | No runnable program was found, or the file to start does not exist. Every `amplihack <program>` launch reports this, a launch by a person too. |
+| `program_unavailable` | Before any client ran in the step, no runnable program was found or the file to start did not exist. This includes a launch by a person. |
 
 `rate_limit` is read only from
 [a 429 report](./profile-command.md#a-limit-after-a-wait) as that page defines
@@ -159,6 +159,11 @@ writes no such line. So does a step told to stop by a signal (`128` plus the
 signal), a step whose prompt was cut short, output with a limit word but no
 limit message, and a step that
 [harness overflow](#harness-overflow) has already run on another harness.
+
+Once a client has run in the step, a missing program on a later attempt gives
+the ordinary launch error (status `1`) with no reason line.
+This includes a switch to another Claude or Codex account and a Gemini
+relaunch after a short-lived stop.
 
 The supervisor decides whether to run a Claude step again before it decides
 whether to report `83`. It checks the last 64 KiB of standard error and the
@@ -187,10 +192,10 @@ last 64 KiB of standard output.
   routing. If only the client dies and the launcher exits with a status
   above `128` (for example, `143` for `SIGTERM`), that status alone does
   not establish that anyone asked the supervisor to stop. A limit or
-  rejection can still lead to a switch, overflow or wait. The supervisor
-  issues no `83` or reason line for that step, even after a later attempt
-  on another login. If no later attempt gives the step's result, the
-  client's status is kept.
+  rejection can still lead to a switch, overflow or wait. For every
+  program, once a signal has ended any attempt's client, the launcher never
+  assigns `83` or writes a reason line, whatever a later attempt meets. The
+  step keeps the last attempt's status.
 
 A client that exits `83` by itself keeps that status and no line is written.
 The launcher that the supervisor starts for an attempt confirms its own refusal
