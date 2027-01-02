@@ -759,8 +759,7 @@ fn attempts(
         // Issue #2857: how this attempt came to run, read once and consumed,
         // so an auto-switch rerun under another profile cannot inherit it.
         // Asked before the output is judged, because what it says decides
-        // whether a 429 is a limit worth waiting for or the transient fault
-        // it is everywhere else.
+        // whether a 429 can re-enter a capacity wait.
         let resumed_on_a_signal = waiter.resumed_on_a_signal();
         let output = attempt.output();
         // The wait's clock, read once. The message's reset is read against it
@@ -879,7 +878,10 @@ fn attempts(
         // makes the run resumable at this step, so the runner sends the
         // whole prompt again. The sentence `limit_wait::ending` writes
         // beside that ending is for a person and decides nothing.
-        if let Some(client) = &recovery {
+        // A 429 after a wake can reach here without a usage limit.
+        if limited.is_some()
+            && let Some(client) = &recovery
+        {
             client.outcome(recipe_runner_rs::recovery::model::Outcome::UsageLimit)?;
         }
         // Issue #2857: a bare 429 on the retry a signalled wait earned, which
@@ -887,8 +889,7 @@ fn attempts(
         // states no reset, so what it asks for is a capacity wait, and only
         // where one could start at all: the same check issue #1801 makes for
         // a limit that states no readable reset. With nothing that could end
-        // such a wait, the 429 goes back to the recipe runner as the
-        // transient fault it is everywhere else, and no line is written.
+        // such a wait, pass the failure up without a wait line.
         //
         // Nothing is recorded against any account here. A 429 is not a
         // reading of a login's windows, so no profile is marked limited and
