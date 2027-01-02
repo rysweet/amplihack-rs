@@ -28,12 +28,12 @@ use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 
 const TAIL: usize = 64 * 1024;
 
-/// Whether the last attempt's client left its last stderr line unterminated.
+/// Whether the client's last stderr line so far is unterminated.
 static LINE_OPEN: AtomicBool = AtomicBool::new(false);
 
-/// Ends that line, so a line the supervisor writes next starts a line of its
-/// own (issue #4219). Called only where the supervisor writes one: with
-/// nothing to write, the client's bytes are passed on as they are.
+/// Ends that line, so a line written next starts a line of its own (issue
+/// #4219). Called only where amplihack writes one: with nothing to write, the
+/// client's bytes are passed on as they are.
 pub(crate) fn end_client_line() {
     if LINE_OPEN.swap(false, Ordering::Relaxed) {
         eprintln!();
@@ -353,9 +353,16 @@ pub(crate) fn run_attempt_with_recovery(
         let (mut head, mut tail) = (Vec::new(), Vec::new());
         let mut buf = [0u8; 8192];
         let mut err = std::io::stderr();
+        let mut first = true;
         while let Ok(k) = pipe.read(&mut buf) {
             if k == 0 {
                 break;
+            }
+            // The attempt is an amplihack launch, which writes a line of its
+            // own (the NODE_OPTIONS one) before its client starts, so the
+            // first byte follows an open line as amplihack's (issue #4247).
+            if std::mem::take(&mut first) {
+                end_client_line();
             }
             let _ = err.write_all(&buf[..k]);
             head.extend_from_slice(&buf[..k.min(TAIL - head.len())]);
@@ -383,10 +390,10 @@ pub(crate) fn run_attempt_with_recovery(
         eprintln!("amplihack: this step's stderr reader thread panicked");
         (Vec::new(), Vec::new())
     });
-    LINE_OPEN.store(
-        stderr_tail.last().is_some_and(|b| *b != b'\n'),
-        Ordering::Relaxed,
-    );
+    // An attempt that wrote nothing leaves the line as it was.
+    if let Some(last) = stderr_tail.last() {
+        LINE_OPEN.store(*last != b'\n', Ordering::Relaxed);
+    }
     use std::os::unix::process::ExitStatusExt;
     let (code, signalled) = match (status.code(), status.signal()) {
         (Some(c), _) => (c, false),
