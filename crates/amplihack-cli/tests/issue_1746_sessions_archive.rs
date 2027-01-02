@@ -683,3 +683,58 @@ fn a_dest_link_with_a_missing_target_names_it_and_keeps_the_originals() {
     assert!(!err.contains(target.to_str().unwrap()), "{err}");
     assert!(session.is_file());
 }
+
+#[test]
+fn a_dest_link_through_a_plain_file_says_it_is_not_a_directory() {
+    let fx = Fx::new();
+    let session = fx.session("aaaa", 10, &[]);
+    let file = fx.base.join("file");
+    fs::write(&file, "").unwrap();
+    symlink(file.join("archive"), &fx.dest).unwrap();
+    let dest = fx.dest.to_str().unwrap();
+    let line = format!("cannot prepare {dest} (not a directory)");
+
+    for args in [
+        &["sessions", "archive", "--apply", "--dest", dest][..],
+        &["sessions", "restore", "aaaa", "--dest", dest],
+    ] {
+        let out = fx.run_unguarded(args);
+        assert_eq!(exit_code(&out), 1, "{args:?}");
+        assert_stderr_line(&out, &line);
+        assert!(session.is_file());
+        assert_eq!(fs::read(&file).unwrap(), b"", "written through the link");
+        assert!(fs::symlink_metadata(&fx.dest).unwrap().is_symlink());
+    }
+
+    // A DEST that is a plain file, and no link, keeps its message.
+    let dest = file.to_str().unwrap();
+    let out = fx.run_unguarded(&["sessions", "archive", "--apply", "--dest", dest]);
+    assert_eq!(exit_code(&out), 1);
+    assert_stderr_line(&out, &format!("cannot prepare {dest} (already exists)"));
+    assert!(session.is_file());
+}
+
+#[test]
+fn a_dest_link_into_a_closed_folder_says_permission_denied() {
+    if running_as_root() {
+        return;
+    }
+    let fx = Fx::new();
+    let session = fx.session("aaaa", 10, &[]);
+    let closed = fx.base.join("closed");
+    fs::create_dir(&closed).unwrap();
+    let target = closed.join("archive");
+    symlink(&target, &fx.dest).unwrap();
+    chmod(&closed, 0o000);
+    let dest = fx.dest.to_str().unwrap();
+
+    let out = fx.run_unguarded(&["sessions", "archive", "--apply", "--dest", dest]);
+    // Before any assertion, so that the fixture can always be removed.
+    chmod(&closed, 0o700);
+
+    assert_eq!(exit_code(&out), 1);
+    assert_stderr_line(&out, &format!("cannot prepare {dest} (permission denied)"));
+    assert!(session.is_file());
+    assert!(!target.exists(), "created through the link");
+    assert!(fs::symlink_metadata(&fx.dest).unwrap().is_symlink());
+}

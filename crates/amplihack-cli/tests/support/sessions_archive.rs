@@ -209,6 +209,15 @@ impl Fx {
         c
     }
 
+    /// Runs `args` without the test guard, which refuses a DEST link that
+    /// cannot be followed before DEST is prepared. HOME and DEST are still
+    /// the fixture's (`assert_isolated`).
+    pub fn run_unguarded(&self, args: &[&str]) -> Output {
+        let mut c = self.cmd(args);
+        c.env_remove(crate::isolated_amplihack::HOME_GUARD_ENV);
+        self.run_cmd(c)
+    }
+
     pub fn run_cmd(&self, mut c: Command) -> Output {
         let out = c.output().unwrap();
         assert_clean(&out);
