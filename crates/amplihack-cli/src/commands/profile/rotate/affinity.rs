@@ -87,8 +87,14 @@ pub(in super::super) fn decide(
     eligible: &[bool],
     may_cross: bool,
 ) -> Verdict {
-    let verdict = restricted(snap, input, measured, eligible, may_cross);
-    above_ceiling::last_resort(snap, input, measured, eligible, may_cross, verdict)
+    // Apply the last-place rule before organisation preference, both off
+    // overflow and off plan. The fallback still counts as plan capacity.
+    let mut eligible = std::borrow::Cow::Borrowed(eligible);
+    if let Some(i) = above_ceiling::defer_fallback(snap, input, &eligible, may_cross) {
+        eligible.to_mut()[i] = false;
+    }
+    let verdict = restricted(snap, input, measured, &eligible, may_cross);
+    above_ceiling::last_resort(snap, input, measured, &eligible, may_cross, verdict)
 }
 
 /// [`decide`] before the last resort of issue #3860.

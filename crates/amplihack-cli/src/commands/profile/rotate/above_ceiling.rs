@@ -16,8 +16,13 @@
 //! gate's decision made again and the revalidation. The decision on the
 //! issue #2211 outlook (`affinity::outlook`) does not: a projected session is
 //! clamped to 100%, which would read here as a spent live login while the
-//! measured one still has room. It changes a verdict only when all of these
-//! hold:
+//! measured one still has room.
+//!
+//! The named credit fallback can start spending credits between readings.
+//! Above the ceiling it comes after all other reachable plan targets
+//! ([`defer_fallback`]). When live at or above the ceiling with plan room,
+//! it yields to another plan login with room on either side of the ceiling.
+//! Otherwise this pass changes a verdict only when all of these hold:
 //!
 //! - the verdict is the ALERT: no other pass, credits included, made a move;
 //!   or, issue #3885, a stay the #3689 rule made off a live login whose
@@ -64,16 +69,57 @@ use super::super::super::decide::{Decision, Measured, Reading, Reason, relief_re
 use super::super::super::overflow::near::{above_room, live_is_room, plan_room};
 use super::super::super::overflow::{OverflowInput, Verdict, decide_restricted};
 use super::super::super::settings::Settings;
+use super::super::super::target_lifetime;
 use super::super::Snap;
 use super::affinity_pool;
 use crate::commands::profile::name::ProfileName;
-use amplihack_utils::organisation_affinity::Candidate;
+use amplihack_utils::organisation_affinity::{Candidate, preference_permitted};
 
-/// The verdict with the move onto a login above the ceiling, when the live
-/// login is spent or due to move without being room itself, and no login
-/// under the ceiling with session room can take the work; `verdict`
-/// unchanged otherwise. `eligible` and `may_cross` are
-/// the decision's own.
+/// Both above-ceiling choices use the same plan exclusions.
+fn plan_target(input: &OverflowInput<'_>, c: &Measured) -> bool {
+    input.live_name != Some(&c.name)
+        && !input.no_room.contains(&c.name)
+        && !input.overflow.iter().any(|e| e.name == c.name)
+}
+
+/// Set aside the above-ceiling fallback while another reachable plan
+/// login above the ceiling can serve. Targets within the ceiling already
+/// take precedence in both paths.
+pub(super) fn defer_fallback(
+    snap: &Snap,
+    input: &OverflowInput<'_>,
+    eligible: &[bool],
+    may_cross: bool,
+) -> Option<usize> {
+    let s = input.settings;
+    let name = s.credit_fallback.name()?;
+    let above = |c: &Measured| plan_target(input, c) && above_room(s, c);
+    let mut candidates = input.candidates.iter().zip(eligible);
+    let i = candidates
+        .clone()
+        .position(|(c, ok)| *ok && c.name.as_str() == name && above(c))?;
+    let other = candidates.any(|(c, ok)| {
+        *ok && c.name.as_str() != name
+            && above(c)
+            && (may_cross || preference_permitted(snap.source_org(), snap.org_of(&c.name)))
+    });
+    other.then_some(i)
+}
+
+/// A live fallback on plan room yields at the ceiling itself, even when
+/// the ordinary weekly threshold is higher. A full window or limit event
+/// remains the ordinary spent-login case.
+fn live_fallback(input: &OverflowInput<'_>) -> bool {
+    let s = input.settings;
+    input
+        .live_name
+        .is_some_and(|n| s.credit_fallback.is(n) && !input.overflow.iter().any(|e| &e.name == n))
+        && matches!(input.live.reading, Reading::Measured { week, .. }
+        if week >= f64::from(s.target_week_max))
+}
+
+/// Complete a decision that made no move. A live fallback at the ceiling
+/// can also leave for a plan target within it below the usual relief floor.
 pub(in crate::commands::profile::rotate) fn last_resort(
     snap: &Snap,
     input: &OverflowInput<'_>,
@@ -83,62 +129,71 @@ pub(in crate::commands::profile::rotate) fn last_resort(
     verdict: Verdict,
 ) -> Verdict {
     let s = input.settings;
-    let is_overflow = |n: &ProfileName| input.overflow.iter().any(|e| &e.name == n);
     // Issue #3885: a stay the #3689 rule made off a live login whose named
     // week counts (`Verdict::model_held`) is read as the ALERT off a spent
     // login: that login has no room for the counted model.
     let held = verdict.model_held;
     let spent = held || live_spent(input);
-    if (verdict.decision != Decision::Alert && !held) || !(spent || live_moving(input)) {
+    let leaving_fallback = !spent && live_fallback(input);
+    if matches!(verdict.decision, Decision::Swap { .. }) {
         return verdict;
     }
-    // Off a live login that still has room, only when weekly room above the
-    // ceiling alone held a per-token move the wait gate makes this cycle
-    // (`Verdict::above_held`) onto a login the organisation pool reaches
-    // ([`held_in_pool`]): else the live login keeps its own room.
-    if !spent && !(verdict.above_held && held_in_pool(snap, input, may_cross)) {
-        return verdict;
+    if !leaving_fallback {
+        if verdict.decision != Decision::Alert && !held {
+            return verdict;
+        }
+        // An unspent ordinary login only moves when above-ceiling room
+        // held a per-token move the organisation pool could make.
+        if !spent
+            && !(live_moving(input) && verdict.above_held && held_in_pool(snap, input, may_cross))
+        {
+            return verdict;
+        }
     }
-    let out = |n: &ProfileName| input.no_room.contains(n);
-    let plan: Vec<&Measured> = measured
+    let plan = measured
         .iter()
         .zip(eligible)
-        .filter(|(c, ok)| **ok && !is_overflow(&c.name) && !out(&c.name))
-        .filter(|(c, _)| input.live_name != Some(&c.name))
-        .map(|(c, _)| c)
-        .collect();
-    // Any eligible login under the ceiling that is room for the overflow
-    // gate (`plan_room`: session room, no model week at `--week-at`), even
-    // one the hold keeps out, leaves the decision as the other passes made it.
-    if plan.iter().any(|c| plan_room(s, c)) {
+        .filter(|(c, ok)| **ok && plan_target(input, c))
+        .map(|(c, _)| c);
+    // The live fallback needs no headroom advantage. Give reachable
+    // targets within the ceiling first choice, even below the relief floor.
+    // For other sources, any plan room there still blocks this pass.
+    let under = plan.clone().any(|c| {
+        plan_room(s, c)
+            && (!leaving_fallback
+                || may_cross
+                || preference_permitted(snap.source_org(), snap.org_of(&c.name)))
+    });
+    if under && !leaving_fallback {
         return verdict;
     }
-    // The hold's own test (`above_room`), so the login taken is one that
-    // holds the credit move, per-model weeks included.
-    let above: Vec<(&Measured, u8)> = plan
-        .into_iter()
-        .filter(|c| above_room(s, c))
-        .filter_map(|c| fit(c, 100).ok().map(|room| (c, room)))
-        .collect();
-    let candidates: Vec<Candidate<'_>> = above
+    let room = if under { plan_room } else { above_room };
+    let targets: Vec<_> = plan.filter(|c| room(s, c)).collect();
+    let candidates: Vec<Candidate<'_>> = targets
         .iter()
-        .map(|(c, _)| Candidate {
+        .map(|c| Candidate {
             org: snap.org_of(&c.name),
             eligible: true,
             capacity: true,
             room: false,
         })
         .collect();
-    let mut pool: Vec<(&Measured, u8)> =
-        affinity_pool::pool(snap.source_org(), may_cross, &candidates)
-            .into_iter()
-            .map(|i| above[i])
-            .collect();
-    pool.sort_by(|a, b| order(s, *a, *b, input.now));
-    let Some((to, _)) = pool.first() else {
+    let pool = affinity_pool::pool(snap.source_org(), may_cross, &candidates);
+    let to = if under {
+        let pool: Vec<_> = pool.into_iter().map(|i| targets[i].clone()).collect();
+        target_lifetime::ranked(snap, s, &pool, 0, input.now)
+            .first()
+            .map(|(n, _)| (*n).clone())
+    } else {
+        pool.into_iter()
+            .map(|i| targets[i])
+            .filter_map(|c| fit(c, 100).ok().map(|room| (c, room)))
+            .min_by(|a, b| order(s, *a, *b, input.now))
+            .map(|(c, _)| c.name.clone())
+    };
+    let Some(to) = to else {
         return verdict;
     };
-    let to = to.name.clone();
     Verdict {
         decision: Decision::Swap {
             to: to.clone(),
@@ -146,7 +201,7 @@ pub(in crate::commands::profile::rotate) fn last_resort(
         },
         tag: None,
         key_held: Vec::new(),
-        above_ceiling: Some(to),
+        above_ceiling: (!under).then_some(to),
         model_declined: None,
         model_held: false,
         ..verdict

@@ -8,8 +8,8 @@
 //! ([`CreditFallback::check`]), as a one-shot cycle and an autostart
 //! launch do; that error, too, names the flag or variable the name came from.
 //!
-//! The named profile stays an ordinary plan candidate: it is ranked as any
-//! other, and naming it marks nothing as overflow. What the cycle does with
+//! Naming a profile keeps it in plan rotation. Above the week ceiling
+//! it ranks last among plan targets (`above_ceiling.rs`). What the cycle does with
 //! it when no plan login has room is in `credit_fallback_hook.rs`.
 
 use super::shown;

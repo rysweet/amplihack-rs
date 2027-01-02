@@ -47,12 +47,12 @@
 //! fills and credits are what carry it on. The rules that keep any login
 //! out this cycle (a declined call, a model it cannot serve, the organisation rule) still
 //! apply. A fallback that is also marked overflow is left to the overflow
-//! rules. It needs no rule to leave: once a plan login has room, the
-//! ordinary relief move takes the host there.
+//! rules. Once a plan login has room the ordinary relief move leaves credits.
 //!
-//! Issue #4098: with plan room of its own, the fallback is ranked like any
-//! other login, and a move onto it is the cycle's own. The line then says
-//! that it is taken on its own plan room.
+//! With plan room of its own the fallback is the cycle's choice, recorded
+//! as a plan move here. It ranks normally through the week ceiling and last
+//! above it. The move off a live fallback at or above the ceiling also
+//! belongs to the plan decision (`above_ceiling.rs`).
 //!
 //! While the host is on the fallback for want of plan room, it is on
 //! credits, as on a marked credit login (#3484, #3754): the move and each
