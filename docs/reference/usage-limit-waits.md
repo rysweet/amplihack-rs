@@ -156,6 +156,16 @@ message still takes precedence.
 a failed attempt where a limit is read: a line of standard error, or the last
 non-empty line of standard output.
 
+With `--output-format json` or `stream-json`, Claude Code puts these messages
+inside a JSON object, and amplihack does not read them there. A usage limit, a
+429 report or a rejected sign-in then gives no status `83` and no reason line,
+and the message starts no wait and no [harness overflow](#harness-overflow). The
+launch keeps the client's status. [Auto-switch](#other-logins) still matches
+usage-limit words anywhere in the output, so it can run a limited step again
+under another login. A caller that asks for JSON can read the failure from the
+`is_error`, `api_error_status` and `result` fields of the final `result` object.
+`program_unavailable` is given as usual.
+
 A turn that ran and failed for another cause keeps its own exit status and
 writes no such line. So does a step told to stop by a signal (`128` plus the
 signal), a step whose prompt was cut short, output with a limit word but no
