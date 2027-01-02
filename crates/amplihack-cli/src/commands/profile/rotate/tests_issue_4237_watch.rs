@@ -2,6 +2,8 @@
 //! confirming read of a plan login above the ceiling.
 use super::*;
 use crate::commands::profile::rotate::settings::CreditFallback;
+use crate::commands::profile::rotate::step_block::note_limit;
+use crate::commands::recipe::run::limit_patterns::LimitKind;
 use amplihack_utils::rotator_status::swap_record::SwapRecord;
 
 #[test]
@@ -173,5 +175,70 @@ fn a_rising_session_does_not_move_onto_a_fallback_at_the_ceiling_and_back() {
         }
         assert!(swaps().is_empty(), "{}", f.log());
         assert!(f.live_is("work"), "{}", f.log());
+    });
+}
+
+/// Three watch cycles a minute apart in which `work`, at week 50, reads the
+/// `sessions` given, so that its session cannot last at the third. `elm` is
+/// the fallback; `spare` has no week left.
+fn rising_past(c: &mut Ctx, t: i64, sessions: [f64; 3], before_third: impl FnOnce()) {
+    set("spare", rd(t, 0., 100.));
+    let mut before_third = Some(before_third);
+    for (i, session) in sessions.into_iter().enumerate() {
+        if i == 2 {
+            before_third.take().expect("once")();
+        }
+        set("work", rd(t, session, 50.));
+        cycle(c, t + 60 * i as i64, Mode::Watch);
+    }
+}
+
+#[test]
+fn a_forecast_does_not_move_onto_a_fallback_that_met_a_limit() {
+    let f = fleet(&["elm"], &[]);
+    private_run(&f, |t| {
+        let mut c = watching(&f);
+        set("elm", rd(t, 10., 50.));
+        rising_past(&mut c, t, [34., 57., 80.], || {
+            let until = Some(t + 3600);
+            note_limit(&f.e.root, &name("elm"), t + 110, until, LimitKind::Session);
+        });
+        assert!(swaps().is_empty(), "{}", f.log());
+        assert!(f.live_is("work"), "{}", f.log());
+    });
+}
+
+#[test]
+fn a_forecast_does_not_move_onto_a_fallback_that_cannot_last_either() {
+    let f = fleet(&["elm"], &[]);
+    private_run(&f, |t| {
+        let mut c = watching(&f);
+        set("elm", rd(t, 75., 50.));
+        rising_past(&mut c, t, [10., 40., 70.], || {});
+        assert!(swaps().is_empty(), "{}", f.log());
+        assert!(f.live_is("work"), "{}", f.log());
+    });
+}
+
+/// `elm` has 11 points of week left, too few for the plan decision to take
+/// it off a login with 12, so the fallback hook makes the forecast's move.
+#[test]
+fn a_forecast_move_onto_the_fallback_is_logged_and_recorded_as_plan_room() {
+    let f = fleet(&["elm"], &[]);
+    private_run(&f, |t| {
+        let mut c = watching(&f);
+        set("elm", rd(t, 10., 89.));
+        rising_past(&mut c, t, [48., 68., 88.], || {});
+        let log = f.log();
+        assert!(f.live_is("elm"), "{log}");
+        assert_eq!(swaps(), [Reason::Projected], "{log}");
+        assert!(
+            log.contains("credit fallback elm taken on its own plan room"),
+            "{log}"
+        );
+        assert!(!log.contains("moving onto credit fallback"), "{log}");
+        let raw = std::fs::read(f.e.rs.dir.join("swap.json")).unwrap();
+        let swap: SwapRecord = serde_json::from_slice(&raw).unwrap();
+        assert!(swap.overflow.is_none(), "{log}");
     });
 }

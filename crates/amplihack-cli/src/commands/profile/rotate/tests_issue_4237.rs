@@ -108,6 +108,32 @@ fn the_live_fallback_leaves_at_the_ceiling_even_before_the_week_threshold() {
     }
 }
 
+/// `aa` is under the ceiling in another organisation, where the move off a
+/// live fallback below `--week-at` may not go; `spare`, above the ceiling, is
+/// in the live login's own. A login the move may not reach does not keep it
+/// from the one above the ceiling.
+#[test]
+fn a_login_under_the_ceiling_out_of_reach_does_not_keep_the_live_fallback() {
+    let orgs = [("work", "org-a"), ("aa", "org-b"), ("spare", "org-a")];
+    let f = fleet(&["aa"], &orgs);
+    let s = Settings {
+        week_at: 98,
+        ..fallback("work")
+    };
+    let out = run_with(
+        &f,
+        s,
+        rd(10.0, 95.0, None),
+        &[
+            ("aa", rd(10.0, 50.0, None)),
+            ("spare", rd(20.0, 97.0, None)),
+        ],
+        Mode::Watch,
+    );
+    assert_eq!(out, CycleOutcome::Swapped, "{}", f.log());
+    assert!(f.live_is("spare"), "{}", f.log());
+}
+
 #[test]
 fn a_fallback_at_the_ceiling_is_deferred_only_when_it_could_yield_back() {
     for (org, moves) in [("org-a", false), ("org-b", true)] {

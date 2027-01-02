@@ -159,7 +159,8 @@ fn a_login_under_the_relief_floor_leaves_the_fallback_to_the_ranking() {
 
 /// The fallback is full, and `aa` has room in another organisation, where a
 /// move off a login with room may not go. The forecast alone spends no
-/// credits (issue #4237); the fallback is taken once `work` is full.
+/// credits (issue #4237). Once `work` is full the move may cross, and `aa`,
+/// which has plan room, is taken before the fallback.
 #[test]
 fn a_login_the_move_may_not_go_to_leaves_a_full_fallback_to_the_credit_rules() {
     let a = fleet(&["aa", "bb"], &[("work", "org-a"), ("aa", "org-b")]);
@@ -171,7 +172,7 @@ fn a_login_the_move_may_not_go_to_leaves_a_full_fallback_to_the_credit_rules() {
     set("work", rd(100.0, 20.0, None));
     let (out, log) = cycle_after(&a, &mut c, 60);
     assert_eq!(out, CycleOutcome::Swapped, "{log}");
-    assert!(a.live_is("aa") || a.live_is("spare"), "{log}");
+    assert!(a.live_is("aa"), "{log}");
 }
 
 /// The other rotator already uses the only alternative above the ceiling.
