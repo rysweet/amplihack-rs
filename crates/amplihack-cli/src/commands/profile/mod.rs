@@ -14,6 +14,8 @@ mod auto_switch;
 mod capacity_summary;
 mod capacity_weight;
 #[cfg(unix)]
+mod client_line;
+#[cfg(unix)]
 pub(crate) mod codex_swap;
 mod default_live;
 #[cfg(unix)]
@@ -186,6 +188,8 @@ pub(crate) use auto_switch::{
     statusline_entry::is_amplihack_statusline,
 };
 use clap::Subcommand;
+#[cfg(unix)]
+pub(crate) use client_line::mark_client_start;
 pub(crate) use name::ProfileName;
 #[cfg(test)]
 use root_cmd::{render_list, render_show};

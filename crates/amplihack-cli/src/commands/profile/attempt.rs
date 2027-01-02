@@ -8,6 +8,8 @@
 
 use super::PROFILE_ENV;
 use super::auto_switch::SUPERVISED_ENV;
+use super::client_line;
+pub(crate) use super::client_line::end_client_line;
 use super::fsx;
 use super::harness_overflow::form::Launch;
 use super::limit_wait::plan::{self, WaitFor};
@@ -27,18 +29,6 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 
 const TAIL: usize = 64 * 1024;
-
-/// Whether the last attempt's client left its last stderr line unterminated.
-static LINE_OPEN: AtomicBool = AtomicBool::new(false);
-
-/// Ends that line, so a line the supervisor writes next starts a line of its
-/// own (issue #4219). Called only where the supervisor writes one: with
-/// nothing to write, the client's bytes are passed on as they are.
-pub(crate) fn end_client_line() {
-    if LINE_OPEN.swap(false, Ordering::Relaxed) {
-        eprintln!();
-    }
-}
 
 pub(crate) struct Attempt {
     code: i32,
@@ -302,6 +292,10 @@ pub(crate) fn run_attempt_with_recovery(
             client.environment()?,
         );
     }
+    let mut opening = match program {
+        Program::Codex { .. } => client_line::ask_for_mark(&mut cmd),
+        _ => None,
+    };
     let input = match &program {
         Program::Step { .. } => stdin.for_attempt(n),
         Program::Overflow(launch) => stdin.for_attempt_prefixed(n, launch.prefix.clone()),
@@ -357,14 +351,30 @@ pub(crate) fn run_attempt_with_recovery(
             if k == 0 {
                 break;
             }
-            let _ = err.write_all(&buf[..k]);
-            head.extend_from_slice(&buf[..k.min(TAIL - head.len())]);
-            tail.extend_from_slice(&buf[..k]);
+            let filtered;
+            let bytes = match opening.as_mut() {
+                Some(open) => {
+                    let (bytes, marked) = open.pass(&buf[..k]);
+                    if marked {
+                        opening = None;
+                    }
+                    filtered = bytes;
+                    &filtered[..]
+                }
+                None => &buf[..k],
+            };
+            let _ = err.write_all(bytes);
+            head.extend_from_slice(&bytes[..bytes.len().min(TAIL - head.len())]);
+            tail.extend_from_slice(bytes);
             // Trim only once the buffer doubles, so each byte is moved at
             // most once instead of 64 KiB being shifted on every read.
             if tail.len() > 2 * TAIL {
                 tail.drain(..tail.len() - TAIL);
             }
+        }
+        if let Some(rest) = opening.map(client_line::Opening::rest) {
+            let _ = err.write_all(&rest);
+            tail.extend(rest);
         }
         if tail.len() > TAIL {
             tail.drain(..tail.len() - TAIL);
@@ -383,10 +393,7 @@ pub(crate) fn run_attempt_with_recovery(
         eprintln!("amplihack: this step's stderr reader thread panicked");
         (Vec::new(), Vec::new())
     });
-    LINE_OPEN.store(
-        stderr_tail.last().is_some_and(|b| *b != b'\n'),
-        Ordering::Relaxed,
-    );
+    client_line::passed_on(&stderr_tail);
     use std::os::unix::process::ExitStatusExt;
     let (code, signalled) = match (status.code(), status.signal()) {
         (Some(c), _) => (c, false),
