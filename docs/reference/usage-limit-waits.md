@@ -195,7 +195,9 @@ last 64 KiB of standard output.
   rejection can still lead to a switch, overflow or wait. For every
   program, once a signal has ended any attempt's client, the launcher never
   assigns `83` or writes a reason line, whatever a later attempt meets. The
-  step keeps the last attempt's status.
+  step keeps the last attempt's status. An overflow attempt that
+  [ended overflow](#a-limit-on-the-overflow-harness) does not count: if no
+  attempt follows it, the step keeps the status of the attempt before it.
 
 A client that exits `83` by itself keeps that status and no line is written.
 The launcher that the supervisor starts for an attempt confirms its own refusal
