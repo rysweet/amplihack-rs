@@ -209,6 +209,11 @@ fn a_429_after_a_rotator_wake_still_waits_beside_a_work_failure() {
     assert_waits_again(&format!("test result: FAILED\n{RATE_429}"));
 }
 
+#[test]
+fn a_429_after_a_rotator_wake_still_waits_beside_an_environmental_failure() {
+    assert_waits_again(&format!("Error: permission denied\n{RATE_429}"));
+}
+
 fn assert_waits_again(message: &str) {
     let f = with_profiles();
     let _rotator = rotator_running(&f);

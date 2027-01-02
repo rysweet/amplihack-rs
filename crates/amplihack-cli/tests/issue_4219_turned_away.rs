@@ -226,12 +226,19 @@ fn an_answer_that_mentions_a_usage_limit_is_not_turned_away() {
     assert_own_status(&f, &out, 7);
 }
 
-/// A failure of the work is the verdict, whatever refusal stands beside it.
+/// A failure of the work is the verdict, whatever refusal stands beside it. A
+/// failure of the environment is the verdict beside a 429.
 #[test]
 fn a_work_failure_beside_a_refusal_keeps_its_own_status() {
-    for (line, wait) in [(RATE_429, "0"), (NOT_LOGGED_IN, "0"), (NOT_LOGGED_IN, "1")] {
+    let work = "test result: FAILED. 3 passed; 1 failed";
+    for (line, other, wait) in [
+        (RATE_429, work, "0"),
+        (RATE_429, "Error: permission denied", "0"),
+        (NOT_LOGGED_IN, work, "0"),
+        (NOT_LOGGED_IN, work, "1"),
+    ] {
         let f = Fixture::new();
-        let message = format!("{line}\ntest result: FAILED. 3 passed; 1 failed");
+        let message = format!("{line}\n{other}");
         let out = step(&f, &message, wait, "7");
         assert_own_status(&f, &out, 7);
     }

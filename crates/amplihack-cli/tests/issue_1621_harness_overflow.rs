@@ -510,6 +510,25 @@ fn a_rejected_login_beside_a_work_failure_still_moves_the_step() {
 }
 
 #[test]
+fn a_client_signal_after_a_rejected_login_still_moves_the_step() {
+    let r = Run::new();
+    let stub = r.fx.root.join("signalled");
+    executable(
+        &stub,
+        "#!/bin/sh\ncase \"$1\" in --version) echo '2.1.319 (Claude Code)'; exit 0 ;; esac\n\
+         printf '%s\\n' \"$LIMIT_MESSAGE\" >&2\nkill -TERM $$\n",
+    );
+    let mut c = r.step("1");
+    c.env("AMPLIHACK_OVERFLOW_HARNESSES", "codex")
+        .env("AMPLIHACK_CLAUDE_BINARY_PATH", &stub)
+        .env("LIMIT_MESSAGE", NOT_LOGGED_IN);
+    let out = r.fx.run(&mut c);
+    assert!(out.status.success(), "{}", describe(&out));
+    assert_eq!(r.records()[0]["overflow_reason"], "login_rejected");
+    assert_eq!(r.codex_stdin(1), expected_envelope());
+}
+
+#[test]
 fn a_client_signal_after_a_limit_on_codex_still_ends_overflow() {
     // With no limit the step reports the signal. With a limit it returns
     // the original rejection because the overflow program was spent.

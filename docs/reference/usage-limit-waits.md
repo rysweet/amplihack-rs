@@ -189,7 +189,8 @@ last 64 KiB of standard output.
   not establish that anyone asked the supervisor to stop. A limit or
   rejection can still lead to a switch, overflow or wait. The supervisor
   issues no `83` or reason line for that step, even after a later attempt
-  on another login.
+  on another login. If no later attempt gives the step's result, the
+  client's status is kept.
 
 A client that exits `83` by itself keeps that status and no line is written.
 The launcher that the supervisor starts for an attempt confirms its own refusal
