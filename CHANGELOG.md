@@ -8,6 +8,28 @@ release tag `vX` points at.
 
 ---
 
+## [1.2.468] - 2027-01-02
+
+### A missing program after a client ran gives an ordinary launch error
+
+#### Fixed
+
+- If the executable disappears during a Claude or Codex account switch or
+  before Gemini starts again, the step exits with status 1 and no
+  turned-away line. A program missing from the start still gives status 83.
+- Codex account notices start on their own line even when the client left
+  its last line unfinished.
+
+### Rotation keeps a usable target after a limit event
+
+With `--shared-live-dir`, if another rotator takes the chosen login and the
+replacement still needs an entry call, the rotator can use the original
+target in the same cycle. It still checks that the target is eligible and
+fresh. When a missing call causes a stay, the log names the login and the
+missing check.
+
+Fixes [#4236](https://github.com/rysweet/amplihack-rs/issues/4236).
+
 ## [0.6.1] — 2026-03-16 — Test stability fixes
 
 ### Fixed
