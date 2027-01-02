@@ -75,8 +75,14 @@ fn the_last_plan_room_above_the_ceiling_still_beats_credits() {
 
 #[test]
 fn the_live_fallback_leaves_at_the_ceiling_even_before_the_week_threshold() {
-    for (week, other) in [(95.0, 94.0), (95.0, 97.0), (98.0, 99.0)] {
-        let f = fleet(&[], &[]);
+    for (week, other, org) in [
+        (95.0, 94.0, "org-a"),
+        (95.0, 97.0, "org-a"),
+        (98.0, 99.0, "org-a"),
+        (95.0, 94.0, "org-b"),
+        (95.0, 97.0, "org-b"),
+    ] {
+        let f = fleet(&[], &[("work", "org-a"), ("spare", org)]);
         let s = Settings {
             week_at: 98,
             ..fallback("work")
@@ -88,9 +94,36 @@ fn the_live_fallback_leaves_at_the_ceiling_even_before_the_week_threshold() {
             &[("spare", rd(20.0, other, None))],
             Mode::Watch,
         );
-        assert_eq!(out, CycleOutcome::Swapped, "{}", f.log());
-        assert!(f.live_is("spare"), "{}", f.log());
-        assert_eq!(decided().1, (other > 95.0).then(|| name("spare")));
+        // Below --week-at the move never leaves the organisation.
+        let moves = org == "org-a";
+        assert_eq!(out == CycleOutcome::Swapped, moves, "{}", f.log());
+        assert!(
+            f.live_is(if moves { "spare" } else { "work" }),
+            "{}",
+            f.log()
+        );
+        if moves {
+            assert_eq!(decided().1, (other > 95.0).then(|| name("spare")));
+        }
+    }
+}
+
+#[test]
+fn a_fallback_at_the_ceiling_is_deferred_only_when_it_could_yield_back() {
+    for (org, moves) in [("org-a", false), ("org-b", true)] {
+        let f = fleet(&[], &[("work", "org-a"), ("spare", org)]);
+        let s = Settings {
+            week_at: 98,
+            ..fallback("spare")
+        };
+        let out = run_with(
+            &f,
+            s,
+            rd(20.0, 98.0, None),
+            &[("spare", rd(10.0, 95.0, None))],
+            Mode::Watch,
+        );
+        assert_eq!(out == CycleOutcome::Swapped, moves, "{}", f.log());
     }
 }
 

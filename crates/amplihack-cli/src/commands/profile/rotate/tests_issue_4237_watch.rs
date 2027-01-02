@@ -75,3 +75,103 @@ fn a_fallback_at_the_ceiling_does_not_swap_back_and_forth() {
         });
     }
 }
+
+/// A watch over `work`, the named fallback `elm` and the other plan logins.
+fn watching(f: &Fleet) -> Ctx {
+    let mut c = watch(f);
+    c.settings.credit_fallback = CreditFallback::of("elm");
+    c
+}
+
+#[test]
+fn a_rising_week_above_the_ceiling_does_not_move_onto_the_fallback_and_back() {
+    let f = fleet(&["elm"], &[]);
+    private_run(&f, |t| {
+        let mut c = watching(&f);
+        let (mut work, mut elm) = ((20., 97.), (10., 96.));
+        set("spare", rd(t, 0., 100.));
+        for i in 0..5 {
+            set("work", rd(t, work.0, work.1));
+            set("elm", rd(t, elm.0, elm.1));
+            cycle(&mut c, t + 60 * i, Mode::Watch);
+            // Whichever login is live is the one being used.
+            let used = if f.live_is("elm") {
+                &mut elm
+            } else {
+                &mut work
+            };
+            *used = (used.0 + 1., used.1 + 0.5);
+        }
+        assert!(swaps().is_empty(), "{}", f.log());
+        assert!(f.live_is("work"), "{}", f.log());
+    });
+}
+
+#[test]
+fn a_rising_week_spends_no_credits_until_the_live_window_is_full() {
+    let f = fleet(&["elm"], &[]);
+    private_run(&f, |t| {
+        let mut c = watching(&f);
+        set("elm", rd(t, 10., 100.));
+        set("spare", rd(t, 0., 100.));
+        for (i, week) in [97., 97.5, 98., 98.5, 99.].into_iter().enumerate() {
+            let i = i as i64;
+            set("work", rd(t, 20. + i as f64, week));
+            cycle(&mut c, t + 60 * i, Mode::Watch);
+            assert!(f.live_is("work"), "{}", f.log());
+        }
+        set("work", rd(t, 25., 100.));
+        cycle(&mut c, t + 300, Mode::Watch);
+        assert!(f.live_is("elm"), "{}", f.log());
+    });
+}
+
+#[test]
+fn a_rising_forecast_spends_no_credits_while_a_plan_login_has_room() {
+    let f = fleet(&["elm"], &[]);
+    private_run(&f, |t| {
+        let mut c = watching(&f);
+        set("elm", rd(t, 10., 100.));
+        set("spare", rd(t, 16., 97.));
+        for (at, session, week) in [(t, 34., 50.), (t + 60, 57., 52.), (t + 120, 80., 54.)] {
+            set("work", rd(t, session, week));
+            cycle(&mut c, at, Mode::Watch);
+            assert!(f.live_is("work"), "{}", f.log());
+        }
+        set("work", rd(t, 90., 56.));
+        cycle(&mut c, t + 180, Mode::Watch);
+        assert!(f.live_is("spare"), "{}", f.log());
+    });
+}
+
+#[test]
+fn a_login_under_the_ceiling_is_taken_before_one_above_it_despite_the_forecast() {
+    let f = fleet(&["elm", "birch"], &[]);
+    private_run(&f, |t| {
+        let mut c = watching(&f);
+        set("elm", rd(t, 10., 100.));
+        set("spare", rd(t, 16., 97.));
+        set("birch", rd(t, 79., 40.));
+        for (at, session) in [(t, 50.), (t + 60, 73.), (t + 120, 96.)] {
+            set("work", rd(t, session, 50.));
+            cycle(&mut c, at, Mode::Watch);
+        }
+        assert!(f.live_is("birch"), "{}", f.log());
+    });
+}
+
+#[test]
+fn a_rising_session_does_not_move_onto_a_fallback_at_the_ceiling_and_back() {
+    let f = fleet(&["elm"], &[]);
+    private_run(&f, |t| {
+        let mut c = watching(&f);
+        set("elm", rd(t, 10., 95.));
+        set("spare", rd(t, 0., 100.));
+        for (at, session) in [(t, 34.), (t + 60, 57.), (t + 120, 80.), (t + 180, 81.)] {
+            set("work", rd(t, session, 50.));
+            cycle(&mut c, at, Mode::Watch);
+        }
+        assert!(swaps().is_empty(), "{}", f.log());
+        assert!(f.live_is("work"), "{}", f.log());
+    });
+}
