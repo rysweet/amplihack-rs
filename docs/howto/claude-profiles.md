@@ -2360,8 +2360,8 @@ A `429` states no reset, so when it starts a wait at all that wait is a
 capacity wait with `reset=none`. A `429` is the one case where the step still
 asks whether another login could take over before it waits, because a `429`
 is not a limit message and says nothing about any account's window: with no
-login that could take over there is nothing to wait out, and the `429` goes
-back to the recipe runner as the transient fault it is.
+login that could take over there is nothing to wait out, and the step passes
+the failure up with the client's status.
 
 A wait that reached its reset is followed by an ordinary retry like any
 other, and a limit on that retry starts another wait. There is no refusal, no
@@ -2377,8 +2377,10 @@ or as the last line of the output. The same words inside the model's answer do
 not start a wait. With the wait off, a recipe step that fails on a `429` report
 ends with
 [exit status `83`](../reference/usage-limit-waits.md#a-launch-that-was-turned-away).
-Everywhere else a `429` is a short-lived fault that the
-[recipe runner](../reference/transient-failure-retry.md) retries. The
+Everywhere else a `429` report starts no wait, and the step passes the failure
+up with the client's status.
+[Transient failure retry](../reference/transient-failure-retry.md) says which
+reports the recipe runner retries. The
 [reference](../reference/profile-command.md#a-limit-after-a-wait) has the exact
 phrases and the plan for each kind of limit.
 

@@ -180,6 +180,9 @@ pub fn status(store: &ProfileStore, home: Option<&Path>, source: RootSource) {
     if let Some(line) = super::pin::status_line(&pin, pin_live.as_ref(), &out) {
         println!("{line}");
     }
+    for group in super::cycle::claimed::current(&store, &rs) {
+        println!("skipped: {}", group.line());
+    }
     for line in ledger.as_ref().map(status_alerts).unwrap_or_default() {
         println!("{line}");
     }

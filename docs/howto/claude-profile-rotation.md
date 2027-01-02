@@ -3881,7 +3881,29 @@ a required identity read that fails, times out, lacks the fields needed for
 the ownership check, or conflicts with a record reports an identity refusal
 and moves nothing. It also keeps the existing ledger identity. An unreadable
 duplicate candidate is uncertainty, not proof that no duplicate exists.
-Identity refusals remain visible on every affected attempt or cycle.
+
+If a target has no account record and another profile claims its account,
+rotation leaves the target in place and tries the next eligible login in
+the same cycle. It can use the configured credit fallback when no plan
+login has room. Look for `ALERT: trusted login identity: incoming login
+is claimed by another profile`. The line names the target and the profiles
+that claim the account.
+
+Run `amplihack profile verify` to check the named profiles. Keep the account
+in one folder. Use `amplihack profile login <name>` to sign the others in
+to their own accounts. A recorded account can still claim the login even
+when its folder has no login file. Check the record before removing a
+profile. Do not copy login files between folders.
+
+Once rotation saves the refusal, it skips the target and any copies without
+an account record, and does not repeat the alert, while the named login files
+and account records stay unchanged. A claiming profile with a matching record
+can still be chosen, even in the same cycle. Later cycle lines,
+`amplihack profile rotate status` and `amplihack profile rotate --dry-run`
+show which login rotation skips and why. Changing any of the named files makes
+the skipped logins eligible again without a waiting period. A routine token
+renewal rewrites a login file, so you can see the alert again for the same
+conflict.
 
 For example, if `work`'s login is live while a running session writes
 `personal` into `~/.claude.json`, a switch to `spare` still succeeds when

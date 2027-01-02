@@ -1,4 +1,4 @@
-//! A blocked walk pauses while the chosen target passes the model checks.
+//! A blocked walk pauses until the chosen target passes all checks.
 //! Keep the same queue, reads and deadline across a refusal. The gate can
 //! then check the next target without repeating the live step or a read.
 
@@ -59,6 +59,14 @@ pub(in crate::commands::profile::rotate) fn resume_walk(
         return Ok(m);
     };
     let mut walk = Arc::unwrap_or_clone(pending);
+    // An ownership refusal removes the target and any unrecorded copies
+    // from the snapshot, including copies the walk has not yet reached.
+    let eligible = |n: &ProfileName| snap.candidates.contains(n);
+    walk.got.retain(|(n, _)| eligible(n));
+    walk.queue.retain(eligible);
+    walk.carried.retain(|(n, _)| eligible(n));
+    walk.plan.retain(eligible);
+    walk.c.to_probe.retain(eligible);
     walk.c.live_elsewhere = std::mem::take(&mut extra.live_elsewhere);
     walk.walked.rejected = std::mem::take(&mut extra.rejected);
     walk.walked.entries = std::mem::take(&mut extra.model_entry);
@@ -192,10 +200,7 @@ impl Walk {
                         (due, &self.plan, &self.got, self.kept_no_room),
                         early,
                     );
-                    if early
-                        && !ctx.settings.models.is_empty()
-                        && let Decision::Swap { to, .. } = &m.decision
-                    {
+                    if early && let Decision::Swap { to, .. } = &m.decision {
                         m.seen.extra.pending_walk = Some(Pending(to.clone(), Arc::new(self)));
                     }
                     return Ok(m);
