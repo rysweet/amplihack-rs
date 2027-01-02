@@ -8,6 +8,7 @@ use super::super::observe::{Measurement, Snap, decide_with};
 use super::{Ctx, event_read};
 use crate::commands::profile::ProfileError;
 use crate::commands::profile::auto_switch::kit::{CREDS, State};
+use crate::commands::profile::expected;
 use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::store::ProfileStore;
 use serde::{Deserialize, Serialize};
@@ -53,7 +54,7 @@ impl Files {
         let dir = store.verify_profile_dir(&name).ok()?;
         Some(Self {
             login: version(&dir.join(CREDS)).ok()?,
-            record: version(&state.dir.join("expected").join(format!("{name}.json"))).ok()?,
+            record: version(&expected::path(state, name.as_str())).ok()?,
         })
     }
 }
