@@ -375,6 +375,66 @@ fn an_answer_that_mentions_a_usage_limit_is_not_turned_away() {
     assert_own_status(&f, &out, 7);
 }
 
+/// Claude Code's result object under `--output-format json`, cut to the fields
+/// that tell of a failed request. The message is in `result`, and the client
+/// writes nothing on stderr.
+fn json_result(status: u16, message: &str) -> String {
+    serde_json::json!({
+        "type": "result",
+        "is_error": true,
+        "api_error_status": status,
+        "result": message,
+    })
+    .to_string()
+}
+
+/// A recipe step run with `--output-format json` whose client fails with
+/// `result` on stdout, with the wait `wait`.
+fn json_step(f: &Fixture, result: &str, wait: &str) -> Output {
+    let mut c = f.cmd(&[
+        "claude",
+        "--subprocess-safe",
+        "--",
+        "-p",
+        "step",
+        "--output-format",
+        "json",
+    ]);
+    c.env("AMPLIHACK_USAGE_LIMIT_WAIT", wait)
+        .env("LIMIT_MESSAGE", "")
+        .env("STDOUT_TEXT", result);
+    f.run(&mut c)
+}
+
+/// The supervisor reads these messages as lines of text, so it does not see one
+/// inside a JSON result: the launch keeps the client's status.
+#[test]
+fn a_message_inside_a_json_result_is_not_turned_away() {
+    for (status, message) in [
+        (429, REJECTED_429),
+        (429, SUBSCRIPTION_429),
+        (429, LIMIT_TEXT),
+        (401, NOT_LOGGED_IN),
+    ] {
+        let f = Fixture::new();
+        let result = json_result(status, message);
+        let out = json_step(&f, &result, "0");
+        assert_own_status(&f, &out, 1);
+        assert_eq!(
+            claude_stdout(&out),
+            format!("attempt 1 output\n{result}\n"),
+            "{}",
+            describe(&out)
+        );
+    }
+
+    // With the wait on, the limit starts no wait.
+    let f = Fixture::new();
+    let out = json_step(&f, &json_result(429, LIMIT_TEXT), "1");
+    assert_own_status(&f, &out, 1);
+    assert_eq!(wait_lines(&out), vec!["skipped reason=no_limit_message"]);
+}
+
 /// A failure of the work is the verdict, whatever refusal stands beside it. A
 /// failure of the environment is the verdict beside a 429.
 #[test]
