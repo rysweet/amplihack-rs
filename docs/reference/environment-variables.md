@@ -734,9 +734,20 @@ Total attempts — the first try plus retries — made when a recipe run fails w
 an **unambiguously transient transport fault** (HTTP 529/503/502/500, a reset
 connection, a socket timeout). A 429 counts only in the wordings that the
 [classification](./transient-failure-retry.md#classification) lists, and neither
-of the two current Claude Code 429 messages is retried on its own. Nothing else
-is retried: a failing test, a missing binary, or a policy refusal is terminal on
-the first attempt.
+of the two current Claude Code 429 messages causes a retry of the whole recipe
+on its own. Nothing else causes one: a failing test, a missing binary, or a
+policy refusal is terminal on the first attempt.
+
+The recipe runner's retry of a single agent step is separate, and this setting
+does not control it. `AMPLIHACK_RATELIMIT_MAX_RETRIES` does (default `5`). That
+retry runs a failed step again when it reports
+`API Error: Request rejected (429) · …`, whatever follows the middle dot. It
+does so for
+`API Error: Server is temporarily limiting requests (not your usage limit) · …`
+when the server's text after the middle dot reads as a rate limit, such as
+`Rate limited` or `Too many requests`. A turn that a
+[stand-in](../recipes/README.md#stand-ins-for-a-step-agent_binary-and-stand_ins)
+can follow is not retried: the stand-in takes the step.
 
 Values above `10` are clamped to `10`; `1` disables the retry entirely. Unset,
 empty, `0`, and unparsable values fall back to the default.

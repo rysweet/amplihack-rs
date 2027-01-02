@@ -18309,13 +18309,21 @@ wait on it; it is asked only for a
 [bare 429 report](#a-limit-after-a-wait), which is not a limit message. It is
 also what "holds its own login, as auto-switch checks it" means wherever that
 phrase appears. It never probes the network and never writes, so it makes no
-request for any profile, excluded or not. It is true when the profile store
-holds at least one profile that:
+request for any profile, excluded or not.
 
-- is not the step's own login: the inherited profile for a profile step,
-  or, for a `$HOME/.claude` step, the [rotate ledger](#rotate-state-directory)'s
-  `live` profile (any stored profile counts when the ledger names none);
+It is true only while a rotator is running with auto-switch on. A rotator with
+auto-switch off stays idle and does not count. So with a spare login and no
+rotator, a 429 on the retry after a wake is passed up without a wait. With such
+a rotator, it is true when the profile store holds at least one profile that:
+
+- is on another account than the step's own login: the inherited profile for a
+  profile step, or, for a `$HOME/.claude` step, the
+  [rotate ledger](#rotate-state-directory)'s `live` profile (when the ledger
+  names none, that login is unknown, so profiles on two different accounts
+  must qualify);
 - is not in the auto-switch `exclude` list;
+- has no failed login probe on record (see
+  [Failed probes and old readings](#failed-probes-and-old-readings));
 - holds its own login, as auto-switch checks it: a `.credentials.json` file,
   or, on macOS, a profile with no file whose `.claude.json` has an
   identifiable `oauthAccount` and whose [Keychain item](#keychain-logins)
