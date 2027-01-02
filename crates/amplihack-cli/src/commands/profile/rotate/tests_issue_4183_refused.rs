@@ -264,3 +264,29 @@ fn a_refusal_after_the_walk_deadline_leaves_the_rest_unread() {
         assert!(log.contains(ProbeLabel::NotReadDeadline.as_str()), "{log}");
     });
 }
+
+#[test]
+fn claimed_target_resumes_a_watch_that_stopped_at_the_first_plan() {
+    use crate::commands::profile::rotate::tests_swap::{login, private};
+    let f = fleet(&["aspen", "birch"], &[]);
+    private_run(&f, |t| {
+        let mut c = watch(&f);
+        c.settings = reporter_deployed();
+        private(
+            &f.e.root.join("aspen/.claude.json"),
+            r#"{"oauthAccount":{"accountUuid":"u-spare","emailAddress":"spare@example.com"}}"#,
+        );
+        login(&f.e.slot("aspen"));
+        set("work", rd(t, 100.0, 20.0));
+        for who in ["aspen", "birch", "spare"] {
+            set(who, rd(t, 50.0, 30.0));
+        }
+        assert_eq!(
+            cycle(&mut c, t, Mode::Watch),
+            CycleOutcome::Swapped,
+            "{}",
+            f.log()
+        );
+        assert!(f.live_is("birch"), "{}", f.log());
+    });
+}
