@@ -46,6 +46,8 @@ pub enum ArchiveError {
     DestOverlapsProjects(PathBuf, PathBuf),
     NotPrivate(PathBuf),
     Setup(PathBuf, io::ErrorKind),
+    /// DEST is a link, and its target (the second path) is missing.
+    MissingTarget(PathBuf, PathBuf),
     LiveUnreadable(PathBuf, Why),
 }
 
@@ -71,6 +73,12 @@ impl fmt::Display for ArchiveError {
                 esc(p)
             ),
             Self::Setup(p, k) => write!(f, "cannot prepare {} ({})", esc(p), kind_word(*k)),
+            Self::MissingTarget(d, t) => write!(
+                f,
+                "cannot prepare {} (a link whose target is missing: {})",
+                esc(d),
+                esc(t)
+            ),
             Self::LiveUnreadable(p, why) => write!(
                 f,
                 "cannot read live sessions in {} ({}); nothing archived",
@@ -198,8 +206,10 @@ fn run_with(
     }
     let dest = Dest::new(opts.dest.clone());
     let _lock = if opts.apply {
-        dest.ensure()
-            .map_err(|e| ArchiveError::Setup(dest.root.clone(), e.kind()))?;
+        dest.ensure().map_err(|e| match dest.missing_target() {
+            Some(target) => ArchiveError::MissingTarget(dest.root.clone(), target),
+            None => ArchiveError::Setup(dest.root.clone(), e.kind()),
+        })?;
         if !dest
             .check_private()
             .map_err(|e| ArchiveError::Setup(dest.root.clone(), e.kind()))?
