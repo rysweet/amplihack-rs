@@ -402,14 +402,16 @@ exists, `archive --apply` creates a missing DEST with mode `0700`. `restore`
 never creates DEST. Archives are not encrypted; their privacy rests on these
 modes.
 
-When DEST is a link that cannot be followed, `archive --apply` and `restore`
-create nothing through it, print why and exit 1. The originals are kept.
+When DEST is a link that cannot be followed, `restore` and, when the projects
+root exists, `archive --apply` create nothing through it, print why and exit 1.
+The originals are kept.
 
 | The link's target | Line |
 |-------------------|------|
 | Is missing, for example on a drive that is not mounted. | `cannot prepare <DEST> (a link whose target is missing: <target>)` |
 | Runs through a plain file. | `cannot prepare <DEST> (not a directory)` |
 | Is in a directory that you cannot enter. | `cannot prepare <DEST> (permission denied)` |
+| Cannot be followed for any other cause. | `cannot prepare <DEST> (<kind>)`; a link that loops prints `I/O error`. |
 
 Only DEST itself is checked, not its parent directories. Do not put DEST in
 a world-writable directory that lacks the sticky bit, where another user

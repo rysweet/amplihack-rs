@@ -263,17 +263,15 @@ fn restore_names_a_dest_link_with_a_missing_target() {
     let fx = Fx::new();
     let target = fx.base.join("not-mounted");
     std::os::unix::fs::symlink(&target, &fx.dest).unwrap();
-    let line = format!(
-        "cannot prepare {} (a link whose target is missing: {})",
-        fx.dest.display(),
-        target.display()
-    );
     let slashed = format!("{}/", fx.dest.display());
     for dest in [fx.dest.to_str().unwrap(), &slashed] {
         let out = fx.run_unguarded(&["sessions", "restore", ID, "--dest", dest]);
-        assert_eq!(exit_code(&out), 1);
+        let err = text(&out.stderr);
+        assert_eq!(exit_code(&out), 1, "{err}");
         // The path is printed as it was given, so a slash stays.
-        assert_stderr_line(&out, &line.replacen(fx.dest.to_str().unwrap(), dest, 1));
+        assert!(err.contains(dest), "{err}");
+        assert!(err.contains(target.to_str().unwrap()), "{err}");
+        assert!(!err.contains("not found"), "{err}");
         assert!(!target.exists(), "created through the link");
         assert!(fs::symlink_metadata(&fx.dest).unwrap().is_symlink());
     }

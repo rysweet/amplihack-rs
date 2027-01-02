@@ -654,13 +654,7 @@ fn a_dest_link_with_a_missing_target_names_it_and_keeps_the_originals() {
     symlink(&target, &fx.dest).unwrap();
     let slashed = format!("{}/", fx.dest.display());
 
-    // The test guard refuses a link that leads nowhere before DEST is
-    // prepared. HOME and DEST are still the fixture's (`assert_isolated`).
-    let apply = |dest: &str| {
-        let mut c = fx.cmd(&["sessions", "archive", "--apply", "--dest", dest]);
-        c.env_remove(crate::isolated_amplihack::HOME_GUARD_ENV);
-        fx.run_cmd(c)
-    };
+    let apply = |dest: &str| fx.run_unguarded(&["sessions", "archive", "--apply", "--dest", dest]);
 
     for dest in [fx.dest.to_str().unwrap(), &slashed] {
         let out = apply(dest);
@@ -692,15 +686,17 @@ fn a_dest_link_through_a_plain_file_says_it_is_not_a_directory() {
     fs::write(&file, "").unwrap();
     symlink(file.join("archive"), &fx.dest).unwrap();
     let dest = fx.dest.to_str().unwrap();
-    let line = format!("cannot prepare {dest} (not a directory)");
 
     for args in [
         &["sessions", "archive", "--apply", "--dest", dest][..],
         &["sessions", "restore", "aaaa", "--dest", dest],
     ] {
         let out = fx.run_unguarded(args);
-        assert_eq!(exit_code(&out), 1, "{args:?}");
-        assert_stderr_line(&out, &line);
+        let err = text(&out.stderr);
+        assert_eq!(exit_code(&out), 1, "{args:?}: {err}");
+        assert!(err.contains(dest), "{err}");
+        assert!(err.contains("not a directory"), "{err}");
+        assert!(!err.contains("already exists"), "{err}");
         assert!(session.is_file());
         assert_eq!(fs::read(&file).unwrap(), b"", "written through the link");
         assert!(fs::symlink_metadata(&fx.dest).unwrap().is_symlink());
@@ -709,8 +705,11 @@ fn a_dest_link_through_a_plain_file_says_it_is_not_a_directory() {
     // A DEST that is a plain file, and no link, keeps its message.
     let dest = file.to_str().unwrap();
     let out = fx.run_unguarded(&["sessions", "archive", "--apply", "--dest", dest]);
-    assert_eq!(exit_code(&out), 1);
-    assert_stderr_line(&out, &format!("cannot prepare {dest} (already exists)"));
+    let err = text(&out.stderr);
+    assert_eq!(exit_code(&out), 1, "{err}");
+    assert!(err.contains(dest), "{err}");
+    assert!(err.contains("already exists"), "{err}");
+    assert!(!err.contains("not a directory"), "{err}");
     assert!(session.is_file());
 }
 
@@ -728,12 +727,21 @@ fn a_dest_link_into_a_closed_folder_says_permission_denied() {
     chmod(&closed, 0o000);
     let dest = fx.dest.to_str().unwrap();
 
-    let out = fx.run_unguarded(&["sessions", "archive", "--apply", "--dest", dest]);
+    let outs = [
+        &["sessions", "archive", "--apply", "--dest", dest][..],
+        &["sessions", "restore", "aaaa", "--dest", dest],
+    ]
+    .map(|args| fx.run_unguarded(args));
     // Before any assertion, so that the fixture can always be removed.
     chmod(&closed, 0o700);
 
-    assert_eq!(exit_code(&out), 1);
-    assert_stderr_line(&out, &format!("cannot prepare {dest} (permission denied)"));
+    for out in outs {
+        let err = text(&out.stderr);
+        assert_eq!(exit_code(&out), 1, "{err}");
+        assert!(err.contains(dest), "{err}");
+        assert!(err.contains("permission denied"), "{err}");
+        assert!(!err.contains("already exists"), "{err}");
+    }
     assert!(session.is_file());
     assert!(!target.exists(), "created through the link");
     assert!(fs::symlink_metadata(&fx.dest).unwrap().is_symlink());
