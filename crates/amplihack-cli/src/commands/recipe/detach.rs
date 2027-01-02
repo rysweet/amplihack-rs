@@ -536,23 +536,42 @@ pub(crate) const MAX_CLAIM_SUFFIX_CHARS: usize = 5;
 pub(crate) const MAX_DETACHED_SESSION_CHARS: usize = MAX_PATTERN_CHARS + MAX_CLAIM_SUFFIX_CHARS;
 
 /// Expand a validated pattern, then keep only characters tmux accepts in a
-/// session name and nothing needs quoting for.
+/// session name and nothing needs quoting for. A name over
+/// [`MAX_PATTERN_CHARS`] loses the end of the text before `{ts}`, so that it
+/// keeps the launch time, which tells one day's runs apart. It then loses its
+/// own end if it is still too long, as a pattern without `{ts}` does.
 pub(crate) fn session_name(pattern: &str, recipe: &str, repo: &str, ts: &str) -> String {
-    let expanded = pattern
-        .replace("{recipe}", recipe)
-        .replace("{repo}", repo)
-        .replace("{ts}", ts);
-    let name: String = expanded
-        .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
-                c
-            } else {
-                '-'
-            }
-        })
-        .take(MAX_PATTERN_CHARS)
-        .collect();
+    let expand = |part: &str| -> String {
+        part.replace("{recipe}", recipe)
+            .replace("{repo}", repo)
+            .replace("{ts}", ts)
+            .chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                    c
+                } else {
+                    '-'
+                }
+            })
+            .collect()
+    };
+    let mut name = expand(pattern);
+    // Every character is ASCII from here on, so bytes count characters.
+    if name.len() > MAX_PATTERN_CHARS
+        && let Some(at) = pattern.find("{ts}")
+    {
+        let head = expand(&pattern[..at]);
+        let rest = &name[head.len()..];
+        let separator = head.chars().last().filter(|c| matches!(c, '-' | '_'));
+        // Never past the end of `head`, as the whole name is over the bound.
+        let room = MAX_PATTERN_CHARS.saturating_sub(rest.len() + usize::from(separator.is_some()));
+        let kept = head[..room].trim_end_matches(['-', '_']);
+        name = match separator.filter(|_| !kept.is_empty()) {
+            Some(separator) => format!("{kept}{separator}{rest}"),
+            None => format!("{kept}{rest}"),
+        };
+    }
+    name.truncate(MAX_PATTERN_CHARS);
     if name.is_empty() {
         "amp".to_string()
     } else {
@@ -824,6 +843,44 @@ mod tests {
         );
         assert_eq!(session_name("{repo}", "r", "a b:c'$(x)", "t"), "a-b-c---x-");
         assert_eq!(session_name("{recipe}", "", "", ""), "amp");
+
+        // Over the bound, the text before `{ts}` is cut and the launch time
+        // stays: it is what tells one day's runs apart.
+        let long = "example-long-repository-folder-name-for-a-detached-run";
+        let name = |pattern, repo: &str, ts| session_name(pattern, "smart-orchestrator", repo, ts);
+        let at_ten = name("amp-{recipe}-{repo}-{ts}", long, "20261201-101214");
+        assert_eq!(
+            at_ten,
+            "amp-smart-orchestrator-example-long-repository-folder-name-for-a-20261201-101214"
+        );
+        assert_ne!(
+            at_ten,
+            name("amp-{recipe}-{repo}-{ts}", long, "20261201-105959")
+        );
+        // What follows `{ts}` is kept while it fits.
+        assert_eq!(
+            name("{repo}-{ts}-{recipe}", long, "20261201-101214"),
+            "example-long-repository-folder-name-for-a-det-20261201-101214-smart-orchestrator"
+        );
+        // When it does not fit by itself, nothing before `{ts}` is left.
+        let a = "a".repeat(100);
+        assert_eq!(
+            name("amp-{ts}-{repo}", &a, "20261201-101214"),
+            format!("20261201-101214-{}", "a".repeat(64))
+        );
+        // Without `{ts}` the name loses its end.
+        assert_eq!(
+            name("{recipe}-{repo}", &a, "20261201-101214"),
+            format!("smart-orchestrator-{}", "a".repeat(61))
+        );
+        // The bound counts the characters that result, and the cut leaves no
+        // run of separators behind.
+        let x = "x".repeat(58);
+        let accented = format!("{x}\u{e9}\u{e9}\u{e9}tail");
+        assert_eq!(
+            name("amp-{repo}-{ts}", &accented, "20261201-101214"),
+            format!("amp-{x}-20261201-101214")
+        );
     }
 
     /// Issue #2818: a session name is bounded in two places -- the pattern

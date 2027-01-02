@@ -463,6 +463,12 @@ the working directory, and `{ts}` the UTC time as `YYYYMMDD-HHMMSS`. The
 pattern is 1 to 64 characters of letters, digits, `-` and `_` besides those
 placeholders, so a session name never needs quoting.
 
+A session name is at most 80 characters, before any `-<n>` suffix for a name
+already taken. A longer one loses the end of the text before `{ts}`, so that it
+keeps the launch time. If the text from `{ts}` on is over 80 characters by
+itself, nothing before `{ts}` is kept and the name loses its end. A pattern
+without `{ts}` loses its end.
+
 ### recipe.log_dir
 
 Where detached runs write their logs, as `<session>.log`. Unset, it is
