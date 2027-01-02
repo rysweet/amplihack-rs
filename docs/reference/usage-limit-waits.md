@@ -167,29 +167,43 @@ the ordinary launch error (status `1`) with no reason line.
 This includes a switch to another Claude or Codex account and a Gemini
 relaunch after a short-lived stop.
 
-For every program, if a signal ended any attempt's client (a status above
-`128`), the launcher never assigns status `83` or writes a reason line,
-whatever a later attempt meets. The step keeps the last attempt's status.
+The supervisor decides whether to run a Claude step again before it decides
+whether to report `83`. It checks the last 64 KiB of standard error and the
+last 64 KiB of standard output.
 
-A failure that the recipe runner's classifier reads as one
-of the work keeps its status against a rejected sign-in, a 429 or a
-usage-limit message beside it. A failure of the environment, such as
-`permission denied`, keeps it against a 429 or a usage-limit message, and not
-against a rejected sign-in. On a step on Claude, the classifier reads such
-output as no usage limit, so the step is not waited for and is not run again
-under another login: it ends with the client's own status, and writes no reason
-line. The one exception is the retry that a signalled wait earned: there a 429
-report beside the failure is still waited for.
+- **Usage limit.** A work failure such as `test result: FAILED` or an
+  environmental failure such as `permission denied` takes priority anywhere
+  in that output, even before the limit line. That limit causes no switch,
+  overflow or wait because a rerun could repeat failed work or encounter
+  the same problem. Unless a rejection or 429 below takes effect, the
+  step keeps the client's status.
+- **Rejected sign-in.** A rejected sign-in normally prevents a turn from
+  starting, so the [client's rejection line](#when-a-step-overflows) can
+  still trigger overflow even beside a work failure. On the overflow
+  program, the same combination ends overflow. Without a move, a work
+  failure keeps the client's status. An environmental failure alone does
+  not rule out `83` for a rejected sign-in.
+- **429 report.** With the wait on, a 429 normally passes through. On the
+  first retry after a wait signals that a login may be usable, a 429
+  contradicts that signal. Even beside a work or environmental failure, it
+  starts a [capacity wait](./profile-command.md#capacity-wait) if another
+  login could take over. Otherwise the client's status stands. With the
+  wait off, either failure rules out `83` for a 429.
+- **Signal.** A stop signal to the supervisor ends the step. If a signal
+  kills the launcher, the supervisor ignores that attempt's output for
+  routing. If only the client dies and the launcher exits with a status
+  above `128` (for example, `143` for `SIGTERM`), that status alone does
+  not establish that anyone asked the supervisor to stop. A limit or
+  rejection can still lead to a switch, overflow or wait. For every
+  program, once a signal has ended any attempt's client, the launcher never
+  assigns `83` or writes a reason line, whatever a later attempt meets. The
+  step keeps the last attempt's status. An overflow attempt that
+  [ended overflow](#a-limit-on-the-overflow-harness) does not count: if no
+  attempt follows it, the step keeps the status of the attempt before it.
 
 A client that exits `83` by itself keeps that status and no line is written.
 The launcher that the supervisor starts for an attempt confirms its own refusal
 in a file that the supervisor names, which its client is not told of.
-
-With the wait on, a usage limit is waited for, and a 429 is passed up with the
-client's own status. The one exception is the retry that a signalled wait
-earned: there a 429 starts a
-[capacity wait](./profile-command.md#capacity-wait) when another login could
-take over, and is passed up with the client's status when none could.
 
 ### A step that is not supervised
 

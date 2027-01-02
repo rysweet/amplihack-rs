@@ -6609,7 +6609,8 @@ The launch runs Claude under a supervising amplihack process:
 
 An attempt counts as hitting a usage limit only when all of these hold:
 
-1. it was not killed by a signal;
+1. its launcher was not killed by a signal (a client killed by `SIGTERM`,
+   which the launcher reports as status `143`, still counts);
 2. it exited with a non-zero status; and
 3. the recipe runner's own classifier, applied to the kept stderr tail
    followed by the last 64 KiB of buffered stdout, returns its

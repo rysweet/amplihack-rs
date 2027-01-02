@@ -629,7 +629,7 @@ pub(crate) fn note_key_error(
     note(store.root(), named.as_ref(), now, until, reason);
 }
 
-/// An attempt hit its usage limit only when it was not killed by a signal,
+/// An attempt hit its usage limit only when its launcher was not killed by a signal,
 /// exited non-zero, and the recipe runner's classifier calls its stderr tail
 /// followed by its stdout tail `UsageLimit`. Work and environmental markers
 /// outrank a usage limit there, so a real failure that also mentions one is
