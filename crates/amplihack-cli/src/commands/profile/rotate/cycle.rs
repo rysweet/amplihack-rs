@@ -2,9 +2,7 @@
 //! times and measure (unlocked), decide, revalidate, swap and record. See
 //! "Rotate cycle" in docs/reference/profile-command.md.
 
-use super::alert::{
-    alert, alert_key, alert_once, budget_declined, is_budget_decline, refusal_kind,
-};
+use super::alert::{alert, alert_key, budget_declined, is_budget_decline, refusal_kind};
 use super::capacity::Room;
 use super::decide::{Decision, target_msg};
 use super::fresh::{self, Reread};
@@ -14,16 +12,16 @@ use super::log::{cycle_shown, msg, shown, shown_of};
 use super::observe::{Measurement, Snap, live_name, platform_reason};
 use super::overflow::Tag;
 use super::overflow_record::{
-    self, note_home_key, note_live, note_move, note_per_token, refuse_key, stay_note, target_check,
+    self, note_home_key, note_live, note_move, note_per_token, stay_note,
 };
 use super::pin::{self, Gate as PinGate}; // the switch-hold gate
 pub use super::prelude::prototype_guard;
 use super::prelude::{Prelude, locked_prelude, shared_live::read_again};
 use super::revalidate::{self, Verdict};
 use super::settings::credit_fallback_hook::stay_room as credit_stay_room;
-use super::swap::{self, Source};
+use super::swap;
 use super::swap_check::credit_link_words as words;
-use super::{credit_pointer, dry_run::dry_run, held::held_cycle, identify::LiveId};
+use super::{credit_pointer, dry_run::dry_run, held::held_cycle};
 use super::{history, spend_blocks::model_check};
 use crate::commands::profile::ProfileError;
 use crate::commands::profile::auto_switch::{config::hold_shared_reads, kit::now};
@@ -31,6 +29,11 @@ use crate::commands::profile::shared_dirs;
 use std::time::Duration;
 
 pub(super) const LOCK_WAIT: Duration = Duration::from_secs(2);
+#[path = "cycle_attempt.rs"]
+mod attempt;
+use attempt::Attempt;
+#[path = "claimed.rs"]
+pub(super) mod claimed;
 #[path = "cycle_ctx.rs"]
 mod ctx;
 /// Issue #2909: steps 4 and 5, and what a cycle after an event reads.
@@ -145,7 +148,9 @@ fn cycle_steps(ctx: &mut Ctx, mode: Mode) -> Result<CycleOutcome, ProfileError> 
     }
     // Steps 4 and 5: measure without the lock, then decide. `claude` is
     // looked for only when a read falls back to it (issue #1844).
-    let measuring = std::time::Instant::now();
+    let groups = claimed::current(&ctx.store, &ctx.rs);
+    claimed::omit(&mut first, &groups);
+    let mut measuring = std::time::Instant::now();
     ctx.live_outlook = None;
     let m = match ctx.measure {
         Some(stub) => stub(ctx, &first)?,
@@ -164,50 +169,74 @@ fn cycle_steps(ctx: &mut Ctx, mode: Mode) -> Result<CycleOutcome, ProfileError> 
     let (live_shown, others_shown) = cycle_shown(ctx, &first, &m, (ctx.now)());
     let (name, platform) = (live_name(&first.live), first.shown_platform());
     let line = msg::cycle(name, &live_shown, &others_shown, platform)
+        + &claimed::entries(&groups)
         + &super::sign_in_end::cycle_entries(&first); // Issue #3750.
     ctx.probe_whys.emit(&mut out, now(), (&first, &m), &line); // Issue #3778.
-    let m = fresh::gate(ctx, &first, read_again(ctx, &first, m)?, Reread::Allowed)?; // #3157
-    let m = super::spend_blocks::credit_entry::check(ctx, &first, m, &mut out)?; // #3627
-    // Issue #2909: what a later event cycle may take figures from; #3706: as measured.
-    let kept = super::observe::model_evidence::measured(ctx, &first, m.probed.as_ref());
-    ctx.stored.keep_cycle(&first, kept.as_ref(), m.measured_at);
-    ctx.stored.note_tried(&m.seen.extra, m.measured_at); // Issue #4031.
-    ctx.identity_budget.exclude_measurement(measuring.elapsed());
-    // Issues #3181, #3514: a swap the live login needs is never rejected for the budget.
-    if matches!(m.decision, Decision::Swap { reason, .. } if reason.live_needs_it()) {
-        ctx.identity_budget.waive();
-    }
-    if ctx.stopping() {
-        return Ok(outcome::stopped(&mut out, &m)); // #3782: a stop in the gate or a call
-    }
-    if let Some(line) = ctx.due_line(&m, &first) {
-        out.emit(now(), &line);
-    }
-    m.fresh_lines.iter().for_each(|line| out.emit(now(), line));
-    ctx.probe_whys.emit_new(&mut out, now(), (&first, &m)); // Issue #3778: re-reads.
-    let failed_before = std::mem::replace(&mut ctx.failed_live, m.failed);
-    note_home_key(ctx, &mut out, &first);
-    // Step 6: revalidate and swap under the lock, held until the swap.
-    let Some(lock) = state.try_lock(LOCK_WAIT)? else {
-        out.emit(now(), msg::LOCK_BUSY);
-        return Ok(CycleOutcome::Skipped);
-    };
-    // The external rotator may have started while this one measured.
-    prototype_guard(ctx.store.root())?;
-    let t = now();
-    let checked = revalidate::check(ctx, &state, &mut first, &m, failed_before)?;
-    if checked.reread {
-        out.emit(t, revalidate::REREAD);
-    }
-    let m = match checked.verdict {
-        Verdict::Proceed => m,
-        // Reconsideration keeps the same live probe and failure count.
-        Verdict::Reconsidered { m, fresh, line } => {
-            out.emit(t, &line);
-            first = *fresh;
-            *super::spend_blocks::credit_entry::hold(ctx, &first, m)
+    let mut next = m;
+    let mut unrecorded = Vec::new();
+    let (lock, t, m, mut l, attempt) = loop {
+        let m = fresh::gate(ctx, &first, read_again(ctx, &first, next)?, Reread::Allowed)?; // #3157
+        let m = super::spend_blocks::credit_entry::check(ctx, &first, m, &mut out)?; // #3627
+        // Issue #2909: what a later event cycle may take figures from; #3706: as measured.
+        let kept = super::observe::model_evidence::measured(ctx, &first, m.probed.as_ref());
+        ctx.stored.keep_cycle(&first, kept.as_ref(), m.measured_at);
+        ctx.stored.note_tried(&m.seen.extra, m.measured_at); // Issue #4031.
+        ctx.identity_budget.exclude_measurement(measuring.elapsed());
+        // Issues #3181, #3514: a swap the live login needs is never rejected for the budget.
+        if matches!(m.decision, Decision::Swap { reason, .. } if reason.live_needs_it()) {
+            ctx.identity_budget.waive();
         }
-        Verdict::Skip(why) => return record::skipped(ctx, &mut out, &why, m.measured_at, t),
+        if ctx.stopping() {
+            return Ok(outcome::stopped(&mut out, &m)); // #3782: a stop in the gate or a call
+        }
+        if let Some(line) = ctx.due_line(&m, &first) {
+            out.emit(now(), &line);
+        }
+        m.fresh_lines.iter().for_each(|line| out.emit(now(), line));
+        ctx.probe_whys.emit_new(&mut out, now(), (&first, &m)); // Issue #3778: re-reads.
+        let failed_before = std::mem::replace(&mut ctx.failed_live, m.failed);
+        note_home_key(ctx, &mut out, &first);
+        // Step 6: revalidate and swap under the lock, held until the swap.
+        let Some(lock) = state.try_lock(LOCK_WAIT)? else {
+            out.emit(now(), msg::LOCK_BUSY);
+            return Ok(CycleOutcome::Skipped);
+        };
+        // The external rotator may have started while this one measured.
+        prototype_guard(ctx.store.root())?;
+        let t = now();
+        let checked = revalidate::check(ctx, &state, &mut first, &m, failed_before)?;
+        if checked.reread {
+            out.emit(t, revalidate::REREAD);
+        }
+        let m = match checked.verdict {
+            Verdict::Proceed => m,
+            // Reconsideration keeps the same live probe and failure count.
+            Verdict::Reconsidered { m, fresh, line } => {
+                out.emit(t, &line);
+                first = *fresh;
+                *super::spend_blocks::credit_entry::hold(ctx, &first, m)
+            }
+            Verdict::Skip(why) => return record::skipped(ctx, &mut out, &why, m.measured_at, t),
+        };
+        let (mut l, ended) = model_check::locked(
+            ctx,
+            &mut out,
+            &first,
+            m.probed.as_ref(),
+            &m.seen.extra.model_accepted,
+            t,
+        )?;
+        unrecorded.extend(ended);
+        let attempt = attempt::run(ctx, &state, &mut first, &m, &mut out, &mut l, t);
+        if !matches!(attempt, Ok(Attempt::Claimed)) {
+            break (lock, t, m, l, attempt);
+        }
+        // Each refusal shrinks the candidate list. Resume outside the lock,
+        // then confirm, check credit entry and revalidate the new choice.
+        drop(lock);
+        ctx.failed_live = failed_before;
+        measuring = std::time::Instant::now();
+        next = claimed::again(ctx, &first, m)?;
     };
     let (_, others_shown) = shown(&m, first.live_excluded, (ctx.now)());
     let unread = overflow_record::unmeasured(&first, &m.seen, &m.unknown_plan); // Issue #3728.
@@ -228,8 +257,7 @@ fn cycle_steps(ctx: &mut Ctx, mode: Mode) -> Result<CycleOutcome, ProfileError> 
     } = m;
     ctx.note_decided(saw.why.as_ref(), &saw.credit_fallback); // For behaviour tests only.
     let (spent, kept_above) = (&saw.extra.spent, &saw.extra.kept_above[..]); // #3717, #3860.
-    let (probes, accepted) = (probed.as_ref(), &saw.extra.model_accepted);
-    let (mut l, unrecorded) = model_check::locked(ctx, &mut out, &first, probes, accepted, t)?;
+    let probes = probed.as_ref();
     key_spent
         .iter()
         .for_each(|n| out.emit(t, &msg::key_spend_limit(n)));
@@ -254,48 +282,19 @@ fn cycle_steps(ctx: &mut Ctx, mode: Mode) -> Result<CycleOutcome, ProfileError> 
     // Issue #2085: the swap record's time is when the swap finished, not the cycle's `t`,
     // taken before the swap, or the limit-resume hook judges a session stopped between stale.
     let mut swapped_at = t;
-    // Issue #2218 (S4): an excluded live login named only by evidence that
-    // may be stale is neither moved into that folder nor recorded live.
-    let unproven = unproven_live(ctx, &first);
     let outcome = match decision {
         Decision::Swap { to, reason } => 'swap: {
-            // Issue #1804: a refusal moves nothing and writes no journal.
-            let check = match target_check(ctx, &first, &to) {
-                Ok(check) => check,
-                Err(why) => {
-                    refuse_key(&mut out, &mut l, &to, &why, t);
-                    note_live(&mut l, &first, t);
+            let (from, linked, check) = match attempt {
+                Ok(Attempt::Swapped {
+                    from,
+                    linked,
+                    check,
+                }) => (from, linked, check),
+                Ok(Attempt::Blocked) => {
                     tag = None;
                     break 'swap CycleOutcome::Alerted;
                 }
-            };
-            // Issue #2218 (S4): an excluded login moves into its folder only
-            // on proof that it is that profile's; otherwise nothing moves.
-            if let Some(n) = unproven {
-                let key = alert_key("excluded_unproven", Some(n));
-                alert_once(&mut out, &mut l, &key, t, &msg::alert_excluded_unproven(n));
-                tag = None;
-                break 'swap CycleOutcome::Alerted;
-            }
-            let source = match &first.live {
-                LiveId::Known(n) => Source::Profile(n.clone()),
-                _ => Source::Adopt,
-            };
-            let linked = words::standing(&ctx.rs); // Issue #3988, point 7.
-            let from = match swap::swap_with(
-                &ctx.store,
-                &ctx.rs,
-                &ctx.home,
-                source,
-                &to,
-                t,
-                ctx.identity_reader(),
-                Some(&first),
-                swap::Mover::rotator(saw.may_cross, ctx.settings.approve_account_moves),
-                ctx.exchange.as_ref(),
-            ) {
-                Ok(from) => from,
-                // A refusal repeats each cycle: one ALERT per reason.
+                Ok(Attempt::NoSwap | Attempt::Claimed) => unreachable!("settled swap"),
                 Err(e @ ProfileError::RotateRefused(_)) => {
                     if is_budget_decline(&e) {
                         budget_declined(ctx, &mut out, &e, live_name(&first.live), reason, &to)?;
@@ -351,7 +350,7 @@ fn cycle_steps(ctx: &mut Ctx, mode: Mode) -> Result<CycleOutcome, ProfileError> 
             room.stay(&mut l) // Issue #1907: capacity only on a fresh reading below 100%.
         }
         Decision::Alert => {
-            if unproven.is_none() {
+            if unproven_live(ctx, &first).is_none() {
                 note_live(&mut l, &first, t);
             }
             let (s, held) = (&ctx.settings, (&key_held[..], &overflow_held[..]));

@@ -12245,9 +12245,26 @@ Immediately before exchange, both logins must still identify the full
 accounts in the accepted measurement snapshot. Logins and material ownership
 dependencies are validated under the state and refresh locks. Required
 missing, insufficient, stale or contradictory evidence causes an
-actionable refusal on each manual attempt and an ALERT on each affected
-rotation cycle, with no login movement or ledger relabeling. Reasons are redacted and name validated
-profiles only. Unrelated alert deduplication is unchanged.
+actionable refusal on each manual attempt. A refused swap moves no login
+and relabels no ledger entry. Reasons name validated profiles only.
+
+When another profile claims an incoming account that has no record in
+the target profile, rotation reports
+`ALERT: trusted login identity: incoming login is claimed by another profile`.
+It names the target and all profiles that claim the account by login or
+record. Keep the account in one profile and sign the others in to their
+own accounts. Rotation counts the refused target and its unrecorded copies
+as having no room. It continues the same cycle with the remaining plans
+and the usual credit rules. A target with a matching record still follows
+the recorded-account check.
+
+The alert appears once while the named login files and account records
+are unchanged. The private rotate file `claimed-targets.json` keeps their
+profile names and file metadata. A change or removal invalidates the entry
+without a timer. Subsequent cycle lines and `rotate status` show the reason
+for skipping the group. `rotate --dry-run` also checks the accounts and
+records visible in its snapshot and writes nothing. Every replacement
+target still passes the full swap checks.
 
 Refresh-lock ownership is journalled in the `checking` preflight phase
 before final identity requests. Recovery of that phase releases only the
@@ -14899,7 +14916,8 @@ run and prints their `reread:` lines; see
 | `seeded: recorded account for live profile <L>` | A cycle [seeded](#seeding-a-record) the live profile's record. |
 | `note: no record for live profile <L>: <reason>; nothing moved; run: amplihack profile seed-record <L>` | A cycle could not seed. Written once per process. |
 | `seed-record: recorded account for profile <name>` | [`profile seed-record --write`](#profile-seed-record) wrote a record. |
-| `ALERT: swap refused: <reason>` | A [pre-swap check](#rotate-swap) failed. Missing, uncertain or conflicting required trusted identity produces an ALERT on every affected cycle; other refusals are written once per reason. The one-shot command also prints it and exits with `RotateRefused`. |
+| `ALERT: trusted login identity: incoming login is claimed by another profile` | Rotation names the target and the profiles claiming it, then tries the remaining logins in the same cycle. The alert repeats only after a relevant login or record changes. See [Rotation login identity](#rotation-login-identity). |
+| `ALERT: swap refused: <reason>` | A [pre-swap check](#rotate-swap) stopped the cycle. Missing, uncertain or conflicting required trusted identity produces an ALERT on every affected cycle. Other refusals are written once per reason. The one-shot command also prints it and exits with `RotateRefused`. |
 | `ALERT: swap refused: the login in ~/.claude is not the account recorded for profile <from>` | The trusted live login conflicts with `<from>`'s recorded account. Nothing moves or relabels. Reported on every affected cycle and manual attempt until resolved. The persisted alert key is `account_mismatch:<from>`. Session JSON cannot cause or clear this refusal. See [Recorded account](#recorded-account) and [Rotation login identity](#rotation-login-identity). |
 | `ALERT: rotate recovery is inconsistent: <reason>; no swap until it is resolved` | See [Rotate recovery](#rotate-recovery). |
 | `ALERT: auto-switch recovery is inconsistent; no swap` | Auto-switch state needs `auto-switch repair`. |
@@ -14960,8 +14978,9 @@ run and prints their `reread:` lines; see
 | `skip: rotator record not updated (<error>)` | After a failed check or exec, the follow claim could not be removed from `rotator.json`; `rotate status` may still say the rotator switches. |
 | `would refresh: expired login in ~/.claude` / `would seed: record for live profile <L> from a fresh reading` / `would note: no record for live profile <L>: <reason>; nothing moved; run: amplihack profile seed-record <L>` / `would swap ...` / `would adopt ~/.claude as <name>` / `would stay` / `would stay (live probe failed (1/3))` / `would stay (held by switch to <name>)` / `would stay (pin unreadable)` / `would alert: ...` / `would recover an interrupted swap (phase <phase>)` / `would alert: rotate recovery is inconsistent` / `would alert: the rotate journal is damaged` / `would recover: <recovered line>` / `would_refuse <name>: <reason>` | `--dry-run` only. A dry run also prints the `limit: API-key profile <name> hit its spend limit; no room this cycle` line a cycle would write. `would_refuse` is printed in place of `would swap` when the target is an API-key profile that fails its [login check](#api-key-login-check). |
 
-Identity refusals write an ALERT on every affected rotation cycle;
-manual switches report the refusal on every attempt. Other ALERTs are
+Rotation reports a claimed incoming login once while the named files
+stay unchanged. Other identity refusals write an ALERT on every affected
+cycle. Manual switches report the refusal on every attempt. Other ALERTs are
 written only when their key (`no-capacity`, `no-capacity/known`,
 `no-capacity/stay`, `no-capacity/held`, `no-capacity/unconfirmed`,
 `no-capacity/session-room`, `no-capacity/session-room-unknown`, `no-login`, `hand-change`, `home-unreadable`, `ambiguous`, `inconsistent`, `auto-switch` or `refused <reason>`

@@ -1,6 +1,6 @@
 //! An unrecorded login held by two folders must not strand a full live login.
 //! Real cycle, authorization and placement, with synthetic identities and usage.
-use super::super::cycle::{Ctx, CycleOutcome, Mode, run_cycle};
+use super::super::cycle::{Ctx, CycleOutcome, Mode, claimed, run_cycle};
 use super::super::decide::Decision;
 use super::super::tests_issue_1804_cycle::{CREDS, Fx, WORK, n};
 use super::super::tests_swap::{ino_at, login, private};
@@ -49,10 +49,20 @@ fn the_next_cycle_passes_over_both_until_one_login_is_removed() {
     assert_eq!(f.home_login(), Some(f.live));
     assert_eq!(ino_at(&f.root.join(OTHER).join(CREDS)), Some(other));
     assert_eq!(ino_at(&f.root.join(SPARE).join(CREDS)), Some(spare));
-    run_cycle(&mut c, Mode::Watch).unwrap();
+    // A change to an unrelated login must leave the refusal in effect,
+    // including for a fresh process reading the state for status.
+    login(&f.root.join(RESERVE).join(CREDS));
+    let status = || claimed::current(&f.store, &f.rs);
+    assert!(!status().is_empty());
+    let mut restarted = f.ctx(|_| Ok("fake"));
+    restarted.settings = c.settings;
+    restarted.measure = c.measure;
+    restarted.reread = c.reread;
+    run_cycle(&mut restarted, Mode::Watch).unwrap();
     assert_eq!(decided().0, Decision::Alert, "{:?}", f.logged());
     assert_eq!(live_after(&f).as_deref(), Some(WORK));
     std::fs::remove_file(f.root.join(OTHER).join(CREDS)).unwrap();
+    assert!(status().is_empty());
     assert_eq!(
         run_cycle(&mut c, Mode::Watch).unwrap(),
         CycleOutcome::Swapped
@@ -118,10 +128,13 @@ fn preview_and_watch_respect_a_new_target_record() {
         CycleOutcome::Alerted
     );
     assert_eq!(std::fs::read(&f.rs.ledger).unwrap(), ledger);
+    assert!(claimed::current(&f.store, &f.rs).is_empty());
     assert_eq!(f.home_login(), Some(f.live));
     run_cycle(&mut c, Mode::Watch).unwrap();
     assert_eq!(f.home_login(), Some(f.live));
+    assert!(!claimed::current(&f.store, &f.rs).is_empty());
     expected::record(&State::new(&f.root).unwrap(), &n(SPARE), &spare_account()).unwrap();
+    assert!(claimed::current(&f.store, &f.rs).is_empty());
     assert_eq!(
         run_cycle(&mut c, Mode::DryRun).unwrap(),
         CycleOutcome::Swapped

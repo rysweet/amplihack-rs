@@ -160,6 +160,8 @@ pub(super) fn trusted_token_present(dir: &Path) -> Result<(), &'static str> {
 /// Shared identity-work budget; unrelated usage measurement is excluded.
 /// Holds this cycle's local-only folders: [`Reader::bound`] reads their local identity.
 pub struct Budget {
+    /// The incoming refusal from this swap's own scan, for the cycle alone.
+    pub(super) claimed: RefCell<Option<Box<(Bound, super::identity_claims::Claims)>>>,
     started: Cell<Instant>,
     now: fn() -> Instant,
     /// Issue #3181: set for the rest of a cycle that has decided on a swap
@@ -181,6 +183,7 @@ impl Budget {
     /// Start a new identity-work budget, with no local-only folder.
     pub fn new() -> Self {
         Self {
+            claimed: RefCell::new(None),
             started: Cell::new(Instant::now()),
             now: Instant::now,
             waived: Cell::new(false),
@@ -217,6 +220,7 @@ impl Budget {
         self.started.set((self.now)());
         self.waived.set(false);
         self.renewed.borrow_mut().clear();
+        self.claimed.take();
     }
     /// Issue #3181: the rest of this cycle's identity reads are not bound
     /// by the allowance. Each read stays bound by its own timeout, and every

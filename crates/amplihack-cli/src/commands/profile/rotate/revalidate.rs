@@ -213,7 +213,9 @@ fn compare(
     decision: &Decision,
 ) -> Result<(Snap, Vec<Changed>), ProfileError> {
     let journal = exists(&ctx.rs.journal);
-    let fresh = snapshot(ctx, state)?;
+    let mut fresh = snapshot(ctx, state)?;
+    let groups = super::cycle::claimed::current(&ctx.store, &ctx.rs);
+    super::cycle::claimed::omit(&mut fresh, &groups);
     let why = changed(first, &fresh, decision, journal);
     Ok((fresh, why))
 }
