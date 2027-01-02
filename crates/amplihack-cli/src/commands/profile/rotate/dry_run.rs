@@ -88,7 +88,7 @@ pub fn dry_run(ctx: &mut Ctx) -> Result<CycleOutcome, ProfileError> {
     if handfix::dry_run_stops(&lines) {
         return Ok(CycleOutcome::Alerted);
     }
-    let snap = snapshot(ctx, &state)?;
+    let mut snap = snapshot(ctx, &state)?;
     if !ctx.home_local_only() && seed::preview(ctx, &state, &snap, &mut out) {
         return Ok(CycleOutcome::Alerted);
     }
@@ -120,6 +120,7 @@ pub fn dry_run(ctx: &mut Ctx) -> Result<CycleOutcome, ProfileError> {
         out.emit(0, &format!("would alert: {alert}"));
         return Ok(CycleOutcome::Alerted);
     }
+    let claims = super::cycle::claimed::preview(ctx, &state, &mut snap);
     // Tests stub the measurement as for a real cycle.
     ctx.live_outlook = None;
     let m = match ctx.measure {
@@ -133,6 +134,7 @@ pub fn dry_run(ctx: &mut Ctx) -> Result<CycleOutcome, ProfileError> {
     let name = live_name(&snap.live);
     let (cycle_live, others_shown) = super::log::cycle_shown(ctx, &snap, &m, (ctx.now)());
     let line = msg::cycle(name, &cycle_live, &others_shown, snap.shown_platform())
+        + &claims
         + &super::sign_in_end::cycle_entries(&snap); // Issue #3750.
     ctx.probe_whys.emit(&mut out, 0, (&snap, &m), &line); // Issue #3778.
     let m = fresh::gate(ctx, &snap, m, Reread::Allowed)?;
