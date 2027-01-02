@@ -23,7 +23,8 @@ use std::process::Command;
 /// The stand-in `codex`. It answers the launcher's probes; otherwise it
 /// counts its calls in `$RECORD_DIR/codex.count`, records its argv one per
 /// line in `codex.argv.<n>` and its stdin in `codex.stdin.<n>`, then either
-/// prints `$CODEX_LIMIT_MESSAGE` on stderr and exits 1, or writes
+/// prints `$CODEX_LIMIT_MESSAGE` on stderr and exits 1 (or takes SIGTERM
+/// with `$CODEX_TERM` set), or writes
 /// `codex final <n>` to the `--output-last-message` file, prints a
 /// transcript line on stdout and exits 0. With `$CODEX_FINAL` set it exits 0
 /// without writing the final message: `skip` leaves the file as it found it,
@@ -56,6 +57,7 @@ if [ -n "$CODEX_EXIT" ]; then
 fi
 if [ -n "$CODEX_LIMIT_MESSAGE" ]; then
   printf '%s\n' "$CODEX_LIMIT_MESSAGE" >&2
+  if [ -n "$CODEX_TERM" ]; then kill -TERM "$$"; fi
   exit 1
 fi
 case "${CODEX_FINAL:-}" in
@@ -474,6 +476,64 @@ fn a_rejected_login_runs_on_codex_only_with_the_switch_set() {
     let records = r.records();
     assert_eq!(records[0]["harness"], "codex");
     assert_eq!(records[0]["overflow_reason"], "login_rejected");
+}
+
+#[test]
+fn a_rejected_login_beside_a_work_failure_still_moves_the_step() {
+    let r = Run::new();
+    r.fx.write_config("[agent]\noverflow_harnesses = [\"codex\"]\n");
+    let message = format!("{NOT_LOGGED_IN}\ntest result: FAILED");
+    let mut c = r.step("1");
+    c.env("LIMIT_MESSAGE", &message).env("LIMIT_EXIT", "7");
+    let out = r.fx.run(&mut c);
+    assert!(out.status.success(), "{}", describe(&out));
+    assert_eq!(r.records()[0]["overflow_reason"], "login_rejected");
+    assert_eq!(r.codex_stdin(1), expected_envelope());
+    assert!(r.state_exists());
+
+    // The same rejection on the saved overflow program returns the task to Claude.
+    let mut c = r.step("2");
+    c.env("CODEX_LIMIT_MESSAGE", message)
+        .env("LIMIT_CALLS", "0");
+    let out = r.fx.run(&mut c);
+    assert!(out.status.success(), "{}", describe(&out));
+    assert!(has(
+        &r.log_lines(),
+        &[("event", "overflow_ended"), ("reason", "login_rejected")]
+    ));
+    assert_eq!(r.records()[1]["harness"], "claude");
+    assert_eq!(
+        r.fx.call("2", 1)["STDIN"],
+        crate::issue_1618_fixture::sha256_hex(TASK)
+    );
+    assert!(!r.state_exists());
+}
+
+#[test]
+fn a_client_signal_after_a_limit_on_codex_still_ends_overflow() {
+    // With no limit the step reports the signal. With a limit it returns
+    // the original rejection because the overflow program was spent.
+    for (message, status) in [("ordinary failure", 143), (CODEX_CREDITS, 7)] {
+        let r = Run::new();
+        let mut c = r.step("1");
+        c.env("AMPLIHACK_OVERFLOW_HARNESSES", "codex")
+            .env("LIMIT_MESSAGE", NOT_LOGGED_IN)
+            .env("LIMIT_EXIT", "7")
+            .env("CODEX_LIMIT_MESSAGE", message)
+            .env("CODEX_TERM", "1");
+        let out = r.fx.run(&mut c);
+        assert_eq!(out.status.code(), Some(status), "{}", describe(&out));
+        assert_eq!(r.state_exists(), status == 143, "{}", describe(&out));
+        assert_eq!(
+            has(
+                &r.log_lines(),
+                &[("event", "overflow_ended"), ("reason", "usage_limit")]
+            ),
+            status == 7,
+            "{}",
+            describe(&out)
+        );
+    }
 }
 
 #[test]

@@ -201,11 +201,20 @@ fn assert_first_wait_woke_on_the_rotator(ev: &[String]) {
 
 #[test]
 fn a_429_on_the_retry_a_rotator_wake_earned_waits_again_and_says_so_once() {
+    assert_waits_again(RATE_429);
+}
+
+#[test]
+fn a_429_after_a_rotator_wake_still_waits_beside_a_work_failure() {
+    assert_waits_again(&format!("test result: FAILED\n{RATE_429}"));
+}
+
+fn assert_waits_again(message: &str) {
     let f = with_profiles();
     let _rotator = rotator_running(&f);
     let mut c = home_step(&f);
     c.env("LIMIT_CALLS", "2")
-        .env("LIMIT_MESSAGE_2", RATE_429)
+        .env("LIMIT_MESSAGE_2", message)
         // Call 1 records capacity with room as the limit hits; call 2 records
         // a newer one as the 429 hits, which is what the second wait wakes on.
         .env(

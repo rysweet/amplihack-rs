@@ -251,6 +251,17 @@ fn a_failure_beside_a_usage_limit_keeps_its_own_status() {
     }
 }
 
+/// An earlier failed test still rules out a wait when the limit comes last.
+#[test]
+fn a_usage_limit_after_a_work_failure_starts_no_wait() {
+    let f = Fixture::new();
+    let message = format!("test result: FAILED\n{LIMIT_TEXT}");
+    let out = step(&f, &message, "1", "7");
+    assert_own_status(&f, &out, 7);
+    assert!(wait_lines(&out).is_empty(), "{}", describe(&out));
+    assert_eq!(claude_stdout(&out), "attempt 1 output\n");
+}
+
 /// A client stopped by a signal was stopped, not turned away.
 #[test]
 fn a_client_killed_by_a_signal_keeps_its_signal_status() {
