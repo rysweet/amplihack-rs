@@ -120,7 +120,7 @@ pub fn dry_run(ctx: &mut Ctx) -> Result<CycleOutcome, ProfileError> {
         out.emit(0, &format!("would alert: {alert}"));
         return Ok(CycleOutcome::Alerted);
     }
-    let claims = super::cycle::claimed::preview(ctx, &state, &mut snap);
+    let (claims, unused) = super::cycle::claimed::preview(ctx, &state, &mut snap);
     // Tests stub the measurement as for a real cycle.
     ctx.live_outlook = None;
     let m = match ctx.measure {
@@ -137,6 +137,9 @@ pub fn dry_run(ctx: &mut Ctx) -> Result<CycleOutcome, ProfileError> {
         + &claims
         + &super::sign_in_end::cycle_entries(&snap); // Issue #3750.
     ctx.probe_whys.emit(&mut out, 0, (&snap, &m), &line); // Issue #3778.
+    for line in &unused {
+        out.emit(0, &format!("would skip: {line}"));
+    }
     let m = fresh::gate(ctx, &snap, m, Reread::Allowed)?;
     for line in &m.fresh_lines {
         out.emit(0, line);

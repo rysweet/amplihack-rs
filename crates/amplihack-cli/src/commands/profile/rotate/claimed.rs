@@ -86,19 +86,49 @@ impl Group {
             .is_some_and(|f| f.record.is_none())
     }
 
-    pub(in crate::commands::profile::rotate) fn line(&self) -> String {
+    /// The profiles without a record, the target first, then by name.
+    fn left_out(&self) -> Vec<&str> {
         let others = self
             .profiles
-            .keys()
-            .filter(|n| *n != &self.target)
-            .map(String::as_str)
-            .collect::<Vec<_>>();
-        description(&self.target, &others)
+            .iter()
+            .filter(|(n, f)| **n != self.target && f.record.is_none());
+        std::iter::once(self.target.as_str())
+            .chain(others.map(|(n, _)| n.as_str()))
+            .collect()
+    }
+
+    /// One description for each profile left out.
+    pub(in crate::commands::profile::rotate) fn lines(&self) -> Vec<String> {
+        let all: Vec<_> = self.profiles.keys().map(String::as_str).collect();
+        self.left_out()
+            .into_iter()
+            .map(|name| description(name, &all))
+            .collect()
+    }
+
+    /// What to do when every profile of the account is left out.
+    pub(in crate::commands::profile::rotate) fn unused(&self) -> Option<String> {
+        let names = self.left_out();
+        (names.len() == self.profiles.len()).then(|| unused_line(&names))
     }
 }
 
-fn description(target: &str, others: &[&str]) -> String {
-    format!("{target} (account claimed by {})", others.join(", "))
+/// `all` may include `name` itself.
+fn description(name: &str, all: &[&str]) -> String {
+    let others: Vec<_> = all.iter().copied().filter(|n| *n != name).collect();
+    format!("{name} (account claimed by {})", others.join(", "))
+}
+
+/// Without a record nothing says which profile is meant to hold the account,
+/// so this names no profile to keep.
+fn unused_line(names: &[&str]) -> String {
+    format!(
+        "{} hold one account and none has an account record, so the account's room is not \
+         used on this host; amplihack cannot tell which of them should keep it; fix: run \
+         'amplihack profile login <name>' for each one that should hold a different account, \
+         with the browser signed out of claude.ai or in a private window.",
+        names.join(", ")
+    )
 }
 
 pub(in crate::commands::profile::rotate) fn current(
@@ -127,8 +157,13 @@ pub(in crate::commands::profile::rotate) fn omit(snap: &mut Snap, groups: &[Grou
 pub(in crate::commands::profile::rotate) fn entries(groups: &[Group]) -> String {
     groups
         .iter()
-        .map(|g| format!("; skipped {}", g.line()))
+        .flat_map(Group::lines)
+        .map(|line| skipped(&line))
         .collect()
+}
+
+fn skipped(line: &str) -> String {
+    format!("; skipped {line}")
 }
 
 /// The scan belongs to the refused swap. Capture the file versions before
@@ -143,29 +178,32 @@ pub(super) fn remember(
     t: i64,
 ) {
     let mut groups = current(&ctx.store, &ctx.rs);
+    let group = std::iter::once(to)
+        .chain(&scan.claimers)
+        .map(|n| Some((n.to_string(), Files::at(&ctx.store, state, n.as_str())?)))
+        .collect::<Option<BTreeMap<_, _>>>()
+        .map(|profiles| Group {
+            target: to.to_string(),
+            profiles,
+        });
     if !groups.iter().any(|g| g.applies(to)) {
         let others: Vec<_> = scan.claimers.iter().map(ProfileName::as_str).collect();
+        let advice = group.as_ref().and_then(Group::unused).unwrap_or_else(|| {
+            "Keep the account in one profile and sign in to a different account in the others."
+                .to_string()
+        });
         out.emit(
             t,
             &format!(
                 "ALERT: trusted login identity: incoming login is claimed by another profile. \
-             Target {to}, claimed by {}. Keep the account in one profile and sign in to a \
-             different account in the others.",
+                 Target {to}, claimed by {}. {advice}",
                 others.join(", ")
             ),
         );
     }
-    let profiles = std::iter::once(to)
-        .chain(&scan.claimers)
-        .map(|n| Some((n.to_string(), Files::at(&ctx.store, state, n.as_str())?)))
-        .collect::<Option<BTreeMap<_, _>>>();
     // Always make progress this cycle, even if a file changed during the scan.
     snap.candidates.retain(|n| n != to);
-    let Some(profiles) = profiles else { return };
-    let group = Group {
-        target: to.to_string(),
-        profiles,
-    };
+    let Some(group) = group else { return };
     if !incoming.current()
         || !scan.current_ignoring(&ctx.store, state, None)
         || !group.current(&ctx.store, state)
@@ -208,15 +246,17 @@ pub(super) fn again(
 }
 
 /// A first preview has no swap scan. Use only the trusted accounts its
-/// snapshot already read and the same expected-record comparisons.
+/// snapshot already read and the same expected-record comparisons. Returns
+/// the cycle line's entries and a sentence for each account left unused.
 pub(in crate::commands::profile::rotate) fn preview(
     ctx: &Ctx,
     state: &State,
     snap: &mut Snap,
-) -> String {
+) -> (String, Vec<String>) {
     let groups = current(&ctx.store, &ctx.rs);
     omit(snap, &groups);
     let mut lines = entries(&groups);
+    let mut unused: Vec<_> = groups.iter().filter_map(Group::unused).collect();
     let records: BTreeMap<_, _> = ctx
         .store
         .list()
@@ -244,6 +284,7 @@ pub(in crate::commands::profile::rotate) fn preview(
         if !matches!(records.get(to), Some(Ok(None))) {
             return true;
         }
+        let mut left_out = vec![to];
         let others: Vec<_> = records
             .iter()
             .filter_map(|(n, rec)| {
@@ -256,6 +297,7 @@ pub(in crate::commands::profile::rotate) fn preview(
                 }
                 if matches!(rec, Ok(None)) {
                     omitted.insert(n.clone());
+                    left_out.push(n);
                 }
                 Some(n.as_str())
             })
@@ -263,8 +305,18 @@ pub(in crate::commands::profile::rotate) fn preview(
         if others.is_empty() {
             return true;
         }
-        lines.push_str(&format!("; skipped {}", description(to.as_str(), &others)));
+        let all: Vec<_> = std::iter::once(to.as_str()).chain(others).collect();
+        // A saved group has already given its profiles an entry.
+        for n in left_out
+            .iter()
+            .filter(|n| !groups.iter().any(|g| g.applies(n)))
+        {
+            lines.push_str(&skipped(&description(n.as_str(), &all)));
+        }
+        if left_out.len() == all.len() {
+            unused.push(unused_line(&all));
+        }
         false
     });
-    lines
+    (lines, unused)
 }

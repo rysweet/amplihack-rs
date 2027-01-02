@@ -3882,10 +3882,39 @@ an account record, and does not repeat the alert, while the named login files
 and account records stay unchanged. A claiming profile with a matching record
 can still be chosen, even in the same cycle. Later cycle lines,
 `amplihack profile rotate status` and `amplihack profile rotate --dry-run`
-show which login rotation skips and why. Changing any of the named files makes
+show each login rotation skips and why. Changing any of the named files makes
 the skipped logins eligible again without a waiting period. A routine token
 renewal rewrites a login file, so you can see the alert again for the same
 conflict.
+
+#### No profile of the account has a record
+
+When none of the profiles that hold an account has an account record, rotation
+skips all of them, and the account's room is not used on this host. Nothing
+then says which profile is meant to hold the account, and one of the logins may
+be a copy of another, so rotation does not choose. The alert, `amplihack
+profile rotate status` (`account not used`) and `amplihack profile rotate
+--dry-run` (`would skip`) name the profiles and give the command that ends it.
+
+1. Choose the profile that keeps the account. If one of them is your credit
+   fallback, keep that one. Do not keep a profile on the auto-switch `exclude`
+   list, because rotation never moves to it.
+2. For each of the others, run `amplihack profile login <name>` and sign in to
+   a different account. This keeps the earlier login aside and records the new
+   account.
+3. If the kept profile later needs sign-in, run `amplihack profile login` for
+   it too. This is accepted once no other profile holds the account.
+4. If you have no other account for a profile, run `amplihack profile remove
+   <name> --yes` in place of step 2. This deletes its folder with the login in
+   it, so first make sure that the kept profile works.
+
+Rotation can use the kept profile from the next cycle, without a record. To
+record its account at once, run `amplihack profile seed-record <name> --write`
+while the profile is not live. The command refuses while another profile still
+claims the account.
+
+Adding one of the profiles to the `exclude` list does not end this state: an
+excluded profile still claims its account.
 
 For example, if `work`'s login is live while a running session writes
 `personal` into `~/.claude.json`, a switch to `spare` still succeeds when
