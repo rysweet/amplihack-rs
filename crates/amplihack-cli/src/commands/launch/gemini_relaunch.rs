@@ -27,7 +27,7 @@
 //! a quota, the limit line.
 //!
 //! Stdin does not turn the relaunch off, and no timer decides what a step
-//! is given. The runner (recipe-runner-rs `430a09ed`,
+//! is given. The runner (recipe-runner-rs `bff77ab6`,
 //! `src/adapters/cli_subprocess.rs`) pipes stdin only to `claude`, `launch`
 //! and RustyClawd steps, so a `gemini` step inherits the stdin of whoever
 //! started `amplihack recipe run`: input the runner never meant for the step.

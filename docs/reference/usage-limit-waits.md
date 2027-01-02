@@ -183,6 +183,13 @@ A client that exits `83` by itself keeps that status and no line is written.
 The launcher that the supervisor starts for an attempt confirms its own refusal
 in a file that the supervisor names, which its client is not told of.
 
+So a caller reads status `83` together with the reason line on standard error:
+the status alone can be the client's own. The pinned recipe runner does this
+for a step with
+[`stand_ins`](../recipes/README.md#stand-ins-for-a-step-agent_binary-and-stand_ins).
+With both, the next entry takes the step, whatever the reason. With the status
+alone, and no limit sentence in the output, the step fails.
+
 With the wait on, a usage limit is waited for, and a 429 is passed up with the
 client's own status. The one exception is the retry that a signalled wait
 earned: there a 429 starts a

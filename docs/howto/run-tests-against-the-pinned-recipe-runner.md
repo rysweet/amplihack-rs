@@ -82,7 +82,7 @@ The first run on a clean target directory builds the runner. With
 `--nocapture` it prints one line to stderr:
 
 ```text
-building pinned recipe-runner-rs 430a09ed9e0f2fa6d11ae05f639223429c4f3cad into <target-dir>/tmp/pinned-recipe-runner
+building pinned recipe-runner-rs bff77ab62e607bca981f279730565d3442ef3661 into <target-dir>/tmp/pinned-recipe-runner
 ```
 
 `<target-dir>` is the absolute path of the cargo target directory.

@@ -248,6 +248,10 @@ installed to the pinned revision (`claude-plugin/recipe-runner.rev`). An
 interactive launch such as `amplihack claude` tries the same, unless freshness
 checks are off.
 
+The launcher's report of a turned-away launch is read from v0.8.8. With v0.8.7
+only a limit sentence hands a step to a stand-in, so a missing program or a
+rejected sign-in ends the step.
+
 Three runners can stay as they are: one named by `RECIPE_RUNNER_RS_PATH`, one
 that the [downgrade guard](../reference/recipe-runner-validation.md#installer-downgrade-guard)
 keeps, and one that you installed yourself and that amplihack has no record of.
@@ -256,7 +260,8 @@ Update such a runner yourself.
 ### Stand-ins for a step (`agent_binary` and `stand_ins`)
 
 An agent step can name the program that runs it, and the entries that take the
-step when a usage or rate limit turns it away:
+step when its launch is turned away, by a usage limit, a rate limit, a rejected
+sign-in or a program that is not installed:
 
 ```yaml
 steps:
@@ -270,10 +275,24 @@ steps:
 Such a step is not moved by `agent.overflow_harnesses`. Each turn that another
 entry can follow runs with the
 [usage-limit wait](../reference/usage-limit-waits.md#turning-the-wait-off) off,
-so that a limit passes the step on at once. The runner reads the
+so that a limit passes the step on at once.
+
+The runner first reads the launcher's report: exit status `83` together with
+[the reason line](../reference/usage-limit-waits.md#a-launch-that-was-turned-away)
+on standard error. The next entry takes the step for every reason. Status `83`
+without that line can be the client's own and hands nothing over.
+
+Without a report the runner reads the limit sentences. It reads the
 limit sentences of Claude Code and the usage limit sentence of Codex as usage
 limits; another program's limit is taken over only if the runner reads it as a
-rate limit. See the runner's
+rate limit. Codex, Copilot, Gemini and agy launches report only a missing
+program: their limits pass the step on by these sentences, and a rejected
+sign-in of theirs ends the step.
+
+In the step record, the stand-in's entry in `turns` holds the `reason` it was
+taken for, and `kind` and `reset` where the launcher gave them.
+
+See the runner's
 [Program of a Step](https://github.com/rysweet/amplihack-recipe-runner/blob/main/docs/src/yaml-format.md#program-of-a-step-agent_binary)
 and
 [Stand-ins for a Step](https://github.com/rysweet/amplihack-recipe-runner/blob/main/docs/src/yaml-format.md#stand-ins-for-a-step-stand_ins).
