@@ -2,9 +2,11 @@
 //! manifest. Every file here is opened without following a final symlink
 //! and created with mode `0600`; every directory is created `0700`.
 
+use super::fmt::{esc, kind_word};
 use amplihack_utils::secure_files::{euid, fsync_dir};
 use fs4::fs_std::FileExt;
 use serde::{Deserialize, Serialize};
+use std::fmt;
 use std::fs;
 use std::io::{self, BufRead, Write};
 use std::os::unix::fs::{DirBuilderExt, FileExt as _, MetadataExt, OpenOptionsExt};
@@ -76,6 +78,26 @@ fn own_regular(f: &fs::File) -> io::Result<()> {
     Ok(())
 }
 
+/// Why a DEST that is a link cannot be followed, as the words that go in
+/// `cannot prepare <DEST> (…)`.
+#[derive(Debug)]
+pub enum LinkFault {
+    /// The target, as stored in the link.
+    MissingTarget(PathBuf),
+    Other(io::ErrorKind),
+}
+
+impl fmt::Display for LinkFault {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::MissingTarget(t) => write!(f, "a link whose target is missing: {}", esc(t)),
+            // The target runs through a plain file.
+            Self::Other(io::ErrorKind::NotADirectory) => f.write_str("not a directory"),
+            Self::Other(k) => f.write_str(kind_word(*k)),
+        }
+    }
+}
+
 impl Dest {
     pub fn new(root: PathBuf) -> Self {
         Self { root }
@@ -97,15 +119,15 @@ impl Dest {
             .create(&self.root)
     }
 
-    /// The target of DEST when DEST is a link that leads nowhere.
-    pub fn missing_target(&self) -> Option<PathBuf> {
+    /// Why DEST cannot be followed, when it is a link that cannot be.
+    pub fn link_fault(&self) -> Option<LinkFault> {
         // With a trailing slash, `read_link` would follow the link.
         let link: PathBuf = self.root.components().collect();
         let target = fs::read_link(&link).ok()?;
-        match fs::metadata(&link) {
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Some(target),
-            _ => None,
-        }
+        Some(match fs::metadata(&link).err()?.kind() {
+            io::ErrorKind::NotFound => LinkFault::MissingTarget(target),
+            kind => LinkFault::Other(kind),
+        })
     }
 
     /// A directory owned by the effective user, with no group or other

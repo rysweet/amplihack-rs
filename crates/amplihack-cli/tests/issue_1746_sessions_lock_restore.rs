@@ -259,6 +259,25 @@ fn restore_never_creates_a_missing_dest() {
 }
 
 #[test]
+fn restore_names_a_dest_link_with_a_missing_target() {
+    let fx = Fx::new();
+    let target = fx.base.join("not-mounted");
+    std::os::unix::fs::symlink(&target, &fx.dest).unwrap();
+    let slashed = format!("{}/", fx.dest.display());
+    for dest in [fx.dest.to_str().unwrap(), &slashed] {
+        let out = fx.run_unguarded(&["sessions", "restore", ID, "--dest", dest]);
+        let err = text(&out.stderr);
+        assert_eq!(exit_code(&out), 1, "{err}");
+        // The path is printed as it was given, so a slash stays.
+        assert!(err.contains(dest), "{err}");
+        assert!(err.contains(target.to_str().unwrap()), "{err}");
+        assert!(!err.contains("not found"), "{err}");
+        assert!(!target.exists(), "created through the link");
+        assert!(fs::symlink_metadata(&fx.dest).unwrap().is_symlink());
+    }
+}
+
+#[test]
 fn restore_missing_archive_file() {
     let fx = Fx::new();
     archived(&fx);
