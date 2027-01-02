@@ -1,0 +1,133 @@
+//! The credit fallback still competes for plan work. Above the ceiling it
+//! takes that work only if no other plan login can.
+use super::*;
+use crate::commands::profile::rotate::settings::CreditFallback;
+
+fn fallback(who: &'static str) -> Settings {
+    Settings {
+        credit_fallback: CreditFallback::of(who),
+        ..credit_settings()
+    }
+}
+
+#[test]
+fn above_the_ceiling_the_fallback_loses_even_with_the_most_room() {
+    for overflow in [false, true] {
+        let f = fleet(&["third"], &[]);
+        if overflow {
+            f.mark_overflow("work");
+        }
+        let out = run_with(
+            &f,
+            fallback("spare"),
+            exh(100.0, 99.0),
+            &[
+                ("spare", rd(1.0, 96.0, None)),
+                ("third", rd(20.0, 99.0, None)),
+            ],
+            Mode::Watch,
+        );
+        assert_eq!(out, CycleOutcome::Swapped, "{}", f.log());
+        assert!(f.live_is("third"), "{}", f.log());
+        assert_eq!(decided().1, Some(name("third")));
+    }
+}
+
+#[test]
+fn a_reachable_plan_login_beats_the_above_ceiling_fallback_in_the_live_organisation() {
+    let f = fleet(
+        &["third"],
+        &[("work", "org-a"), ("spare", "org-a"), ("third", "org-b")],
+    );
+    let out = run_with(
+        &f,
+        fallback("spare"),
+        exh(100.0, 99.0),
+        &[
+            ("spare", rd(1.0, 96.0, None)),
+            ("third", rd(20.0, 99.0, None)),
+        ],
+        Mode::Watch,
+    );
+    assert_eq!(out, CycleOutcome::Swapped, "{}", f.log());
+    assert!(f.live_is("third"), "{}", f.log());
+}
+
+#[test]
+fn the_last_plan_room_above_the_ceiling_still_beats_credits() {
+    let f = fleet(&["third", "credits"], &[]);
+    f.mark_overflow("credits");
+    let out = run_with(
+        &f,
+        fallback("spare"),
+        exh(100.0, 99.0),
+        &[
+            ("spare", rd(10.0, 99.0, None)),
+            ("third", rd(84.0, 96.0, None)),
+            ("credits", rd(1.0, 1.0, None)),
+        ],
+        Mode::Watch,
+    );
+    assert_eq!(out, CycleOutcome::Swapped, "{}", f.log());
+    assert!(f.live_is("spare"), "{}", f.log());
+    assert_eq!(decided().1, Some(name("spare")));
+}
+
+#[test]
+fn the_live_fallback_leaves_at_the_ceiling_even_before_the_week_threshold() {
+    for (week, other) in [(95.0, 94.0), (95.0, 97.0), (98.0, 99.0)] {
+        let f = fleet(&[], &[]);
+        let s = Settings {
+            week_at: 98,
+            ..fallback("work")
+        };
+        let out = run_with(
+            &f,
+            s,
+            rd(10.0, week, None),
+            &[("spare", rd(20.0, other, None))],
+            Mode::Watch,
+        );
+        assert_eq!(out, CycleOutcome::Swapped, "{}", f.log());
+        assert!(f.live_is("spare"), "{}", f.log());
+        assert_eq!(decided().1, (other > 95.0).then(|| name("spare")));
+    }
+}
+
+#[test]
+fn the_live_fallback_keeps_its_plan_room_when_no_other_plan_can_serve() {
+    let f = fleet(&["credits"], &[]);
+    f.mark_overflow("credits");
+    let out = run_with(
+        &f,
+        fallback("work"),
+        rd(10.0, 98.0, None),
+        &[
+            ("spare", rd(84.0, 96.0, None)),
+            ("credits", rd(1.0, 1.0, None)),
+        ],
+        Mode::Watch,
+    );
+    assert_ne!(out, CycleOutcome::Swapped, "{}", f.log());
+    assert!(f.live_is("work"), "{}", f.log());
+}
+
+#[test]
+fn the_fallback_competes_normally_up_to_the_inclusive_target_ceiling() {
+    for week in [94.0, 95.0] {
+        let f = fleet(&["third"], &[]);
+        let out = run_with(
+            &f,
+            fallback("spare"),
+            exh(100.0, 99.0),
+            &[
+                ("spare", rd(1.0, week, None)),
+                ("third", rd(20.0, 95.0, None)),
+            ],
+            Mode::Watch,
+        );
+        assert_eq!(out, CycleOutcome::Swapped, "{}", f.log());
+        assert!(f.live_is("spare"), "{}", f.log());
+        assert_eq!(decided().1, None);
+    }
+}
