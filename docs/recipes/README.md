@@ -280,14 +280,15 @@ so that a limit passes the step on at once.
 The runner first reads the launcher's report: exit status `83` together with
 [the reason line](../reference/usage-limit-waits.md#a-launch-that-was-turned-away)
 on standard error. The next entry takes the step for every reason. Status `83`
-without that line can be the client's own and hands nothing over.
+without that line can be the client's own, so by itself it hands nothing over.
 
 Without a report the runner reads the limit sentences. It reads the
 limit sentences of Claude Code and the usage limit sentence of Codex as usage
 limits; another program's limit is taken over only if the runner reads it as a
 rate limit. Codex, Copilot, Gemini and agy launches report only a missing
-program: their limits pass the step on by these sentences, and a rejected
-sign-in of theirs ends the step.
+program. A limit of theirs passes the step on only where the runner reads it as
+above. A Codex workspace that is out of credits, for example, ends the step, and
+so does a rejected sign-in of theirs.
 
 In the step record, the stand-in's entry in `turns` holds the `reason` it was
 taken for, and `kind` and `reset` where the launcher gave them.
