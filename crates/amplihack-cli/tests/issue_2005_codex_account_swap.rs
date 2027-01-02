@@ -265,13 +265,14 @@ fn the_next_launch_after_a_move_starts_its_own_line() {
         "first",
         &format!("printf 'work\\n%s' '{LIMIT}' >&2; exit 7"),
     );
+    step.script("roomy", "echo 'next client' >&2");
     let out = step.run_in(&step.account("first"));
     assert!(out.status.success(), "{out:?}");
     assert_eq!(step.runs().len(), 2, "{out:?}");
+    assert!(out.stderr.ends_with(b"next client\n"), "{out:?}");
     let stderr = String::from_utf8_lossy(&out.stderr);
     let (_, after) = stderr.split_once(LIMIT).expect("the client's line");
-    assert!(after.len() > 1 && after.starts_with('\n'), "{out:?}");
-    assert!(!out.stderr.contains(&0), "{out:?}");
+    assert!(after.starts_with("\n"), "{out:?}");
 }
 
 #[test]

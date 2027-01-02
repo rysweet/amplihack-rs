@@ -1129,16 +1129,8 @@ fn run_launch_core(
             }
             held => held?,
         };
-        // The last thing written before the client can write.
-        #[cfg(unix)]
-        let marked = crate::commands::profile::mark_client_start();
         let spawned = ManagedChild::spawn(cmd);
         drop(launch_hold);
-        // No client started, so the supervisor's open line is still to end.
-        #[cfg(unix)]
-        if marked && spawned.is_err() {
-            eprintln!();
-        }
         let mut child = match spawned {
             Ok(child) => child,
             Err(err) => {
