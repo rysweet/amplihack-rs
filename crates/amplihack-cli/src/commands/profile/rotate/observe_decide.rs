@@ -68,9 +68,8 @@ pub(in crate::commands::profile::rotate) fn decide_with(
     if live_name.is_none() {
         probe.reading = probe.for_models(s.models).reading;
     }
-    // Raise the aggregate windows before omitting model weeks (#3181, #4153).
-    // With the last model removed, floor raises only the reading, leaving
-    // the window used for ranking below its remembered peak.
+    // Raise the aggregate windows before omitting model weeks (#3181, #4153):
+    // floor would otherwise leave the ranking window below its remembered peak.
     let high = ledger.as_ref().map(|l| &l.high_water);
     let floor = |n: Option<&ProfileName>, p: Probed| {
         let raised = match high.zip(n) {
@@ -191,9 +190,10 @@ pub(in crate::commands::profile::rotate) fn decide_with(
     };
     let short =
         |c: &Measured| !is_overflow(&c.name) && ctx.live_series.runs_out(live_name, c, s, t);
-    let fallback_room = uncounted_room.unless_short(live_m.as_ref().is_some_and(short));
-    let before_fallback = affinity::above_ceiling::before_fallback(&input, fallback_room);
-    let short_target = |c: &Measured| short(c) && !(before_fallback && near::above_room(s, c));
+    let live_short = live_m.as_ref().is_some_and(short);
+    let before_fallback =
+        affinity::above_ceiling::before_fallback(&input, uncounted_room.unless_short(live_short));
+    let short_target = |c: &Measured| short(c) && !(before_fallback && near::weekly_room(s, c));
     let no_target = |c: &Measured, due: &[String]| {
         let spent =
             (c.spend_limit && !credit(&c.name)) || week::sideways(s, due, c) || short_target(c);
@@ -237,7 +237,8 @@ pub(in crate::commands::profile::rotate) fn decide_with(
     let cy = fallback::Cycle {
         live: live_name,
         live_marked: on_overflow || live_over,
-        live_room: fallback_room,
+        live_room: uncounted_room,
+        forecast_move: live_short && affinity::above_ceiling::fallback_keeps(snap, &input),
         live_evidence: passes::live_evidence(ctx, live_name, uncounted_room, limits, &probe, t),
         live_spend_limit: probe.spend_limit,
         live_ended: snap.ended_owner.is_some(),

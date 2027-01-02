@@ -35,6 +35,7 @@ fn decide(evidence: Option<Evidence>, spare_read: Read) -> Decision {
         live: Some(&live),
         live_marked: false,
         live_room: LiveRoom::Failed,
+        forecast_move: false,
         live_evidence: evidence,
         live_spend_limit: false,
         live_ended: false,

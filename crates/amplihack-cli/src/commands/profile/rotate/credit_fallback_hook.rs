@@ -4,10 +4,13 @@
 //! The order is: plan logins under `--target-week-max`, then plan logins
 //! above it that still have session room (issue #3864), then credits. So
 //! [`apply`] moves the host onto the fallback, even with its reading full,
-//! only when the cycle ends in an ALERT, the live login has no room now (or,
-//! issue #3977, cannot last to the next move, `LiveRoom::unless_short`; or,
-//! issue #3987, its read failed and its last good reading or a standing limit
-//! record shows no room, `live_no_room`), and no other plan login has room. A plan login has room when the cycle's own
+//! only when the cycle ends in an ALERT, the live login has no room now (as
+//! measured, or, issue #3987, its read failed and its last good reading or a
+//! standing limit record shows no room, `live_no_room`), and no other plan
+//! login has room. A live login that only cannot last to the next move (issue
+//! #3977) is left for the fallback only when the fallback has plan room that
+//! would keep the work (issue #4237): a forecast alone never spends credits.
+//! A plan login has room when the cycle's own
 //! target rules would take it, apart from the week ceiling: its session is
 //! below `--session-at` and at or below `--session-at` minus `--margin`
 //! (rule 1 of #1906, `session_room::session_fits`), no window is at 100%, it
@@ -52,8 +55,9 @@
 //! With plan room of its own the fallback is the cycle's choice, recorded
 //! as a plan move here. The plan decision (`above_ceiling.rs`) ranks it
 //! last above the ceiling and avoids a move it would immediately reverse
-//! at equality. When a measured move is due and the live login cannot
-//! last, that decision tries above-ceiling plan room before this hook.
+//! at equality. This hook judges the live login on the same measured
+//! figures. When a measured move is due and the live login cannot last, that
+//! decision tries plan room before this hook.
 //!
 //! While the host is on the fallback for want of plan room, it is on
 //! credits, as on a marked credit login (#3484, #3754): the move and each
@@ -92,8 +96,12 @@ pub struct Cycle<'a> {
     pub live: Option<&'a ProfileName>,
     /// The live login is a marked overflow profile.
     pub live_marked: bool,
-    /// The live login's room now (no room with a limit event this cycle, E11).
+    /// The live login's room now as measured (no room with a limit event this
+    /// cycle, E11). A forecast never changes it.
     pub live_room: LiveRoom,
+    /// The live login cannot last to the next move, and the fallback has plan
+    /// room that would keep the work (`above_ceiling::fallback_keeps`).
+    pub forecast_move: bool,
     /// Issue #3987: why the live login has no room though its read failed.
     pub live_evidence: Option<Evidence>,
     /// The live login's probe reported the spend limit this cycle.
@@ -177,12 +185,13 @@ fn plan_room(s: &Settings, cy: &Cycle<'_>, c: &Measured) -> Option<bool> {
     }
 }
 
-/// The live login has no room now: measured, or on #3987's evidence.
+/// The live login has no room now (measured, or on #3987's evidence), or a
+/// forecast moves its work onto the fallback's plan room.
 fn live_none(cy: &Cycle<'_>) -> bool {
     match cy.live_room {
         LiveRoom::NoRoom => true,
         LiveRoom::Failed => cy.live_evidence.is_some(),
-        LiveRoom::Room(_) => false,
+        LiveRoom::Room(_) => cy.forecast_move,
     }
 }
 
@@ -295,10 +304,12 @@ pub fn apply(decision: &mut Decision, s: &Settings, cy: &Cycle<'_>) -> Outcome {
         return not_taken("the live login is an overflow profile".into());
     }
     let because = match (cy.live_room, cy.live_evidence) {
-        (LiveRoom::Room(_), _) => return not_taken("the live login still has room".into()),
+        (LiveRoom::Room(_), _) if !cy.forecast_move => {
+            return not_taken("the live login still has room".into());
+        }
         (LiveRoom::Failed, None) => return not_taken("the live login's room is unknown".into()),
         (LiveRoom::Failed, Some(e)) => e.clause(), // Issue #3987.
-        (LiveRoom::NoRoom, _) => String::new(),
+        (LiveRoom::Room(_) | LiveRoom::NoRoom, _) => String::new(),
     };
     if let Some(held) = other_room(s, cy) {
         return not_taken(held.text());

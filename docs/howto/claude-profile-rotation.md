@@ -3333,11 +3333,12 @@ so the rotator never moves onto them while a measured plan profile has room
 with its session below `--session-at`, and it moves back as soon as one is a
 target below it. [Weekly room above the ceiling](../reference/profile-command.md#weekly-room-above-the-ceiling)
 also counts before credits. The named credit fallback ranks last in that
-group, including on the way off overflow. When a move is due on the
-measured reading and the live login cannot last until the next move,
-the rotator checks plan room above the ceiling before using the named
-fallback on credits. Even if the live rate predicts a full week soon,
-a stored target gets the usual confirmation. Check the `reread:` line
+group, including on the way off overflow. A forecast alone never
+spends credits: while the live login has room as measured, the host does
+not leave it for the fallback's credits. When a move is due on the measured
+reading and the live login has no room or cannot last until the next move,
+the rotator checks the other plan logins first. Even if the live rate
+predicts a full week soon, a stored target gets the usual confirmation. Check the `reread:` line
 for the fresh figures and the `credit fallback` line for the login
 chosen instead.
 

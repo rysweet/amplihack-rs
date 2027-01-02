@@ -24,10 +24,14 @@
 //! it yields to another plan login with room on either side of the ceiling.
 //! At equality, avoid moving onto it from a login it would yield back to.
 //!
-//! When the measured move is due and the named fallback counts the live
-//! login out of room, try plan room above the ceiling before the fallback
-//! hook, even without a marked tier. A forecast alone cannot rule out
-//! these targets. The gate still checks the chosen reading.
+//! The fallback hook judges the live login on its measured figures, as this
+//! pass does, so a forecast alone never spends credits. It may move only onto
+//! fallback plan room that would keep the work ([`fallback_keeps`]).
+//!
+//! When the measured move is due and the live login has no room or cannot
+//! last, try plan room before the fallback hook, above the ceiling too and
+//! without a marked tier. A forecast alone cannot rule out these targets.
+//! The gate still checks the chosen reading.
 //!
 //! Otherwise this pass changes a verdict only when all of these hold:
 //!
@@ -129,14 +133,8 @@ pub(super) fn defer_fallback(
                 if week >= f64::from(s.target_week_max))
     })?;
     let fallback = &input.candidates[i];
-    if let Some(live) = input.live_name.filter(|n| available_plan(input, n))
-        && (target::week_reached(s, &fallback.reading)
-            || preference_permitted(snap.org_of(&fallback.name), snap.source_org()))
-    {
-        let source = Measured::new(live.clone(), input.live);
-        if plan_room(s, &source) || above_room(s, &source) {
-            return Some(i);
-        }
+    if yields_back(snap, input, fallback) {
+        return Some(i);
     }
     if !above_room(s, fallback) {
         return None;
@@ -148,6 +146,37 @@ pub(super) fn defer_fallback(
             && (may_cross || preference_permitted(snap.source_org(), snap.org_of(&c.name)))
     });
     other.then_some(i)
+}
+
+/// Whether `fallback`, once live, would hand the work straight back to the
+/// live login on the same readings: it is at or above the ceiling, and the
+/// live login has plan room it may leave for.
+fn yields_back(snap: &Snap, input: &OverflowInput<'_>, fallback: &Measured) -> bool {
+    let s = input.settings;
+    let at_ceiling = matches!(fallback.reading, Reading::Measured { week, .. }
+        if week >= f64::from(s.target_week_max));
+    let Some(live) = input.live_name.filter(|n| available_plan(input, n)) else {
+        return false;
+    };
+    let source = Measured::new(live.clone(), input.live);
+    at_ceiling
+        && (target::week_reached(s, &fallback.reading)
+            || preference_permitted(snap.org_of(&fallback.name), snap.source_org()))
+        && (plan_room(s, &source) || above_room(s, &source))
+}
+
+/// Whether the named fallback has plan room that would keep the work: the
+/// only move onto it that a forecast alone may make.
+pub(in crate::commands::profile::rotate) fn fallback_keeps(
+    snap: &Snap,
+    input: &OverflowInput<'_>,
+) -> bool {
+    let s = input.settings;
+    input
+        .candidates
+        .iter()
+        .find(|c| s.credit_fallback.is(&c.name))
+        .is_some_and(|c| (plan_room(s, c) || above_room(s, c)) && !yields_back(snap, input, c))
 }
 
 /// A live fallback on plan room yields at the ceiling itself, even when

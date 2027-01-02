@@ -7777,16 +7777,17 @@ first of kind 1, then of kind 2. The target still needs session room by
 does not wait for `--week-at` or a pending move onto credits. With no such
 target the fallback keeps its plan room. At equality the fallback still
 qualifies as a target, except when the current login could take the work
-straight back. The rotator skips that move to avoid alternating between
-the two on every cycle.
+straight back. The rotator skips that move, a forecast's `projected` move
+included, to avoid alternating between the two on every cycle.
 
-When a move is due on the measured reading and the live plan login cannot
-last until the next move, the [named fallback](#rotate-credit-fallback)
-counts it as out of room. Before using credits, the rotator tries a login
-of kind 2 if no eligible login of kind 1 has room. This works even without
-a marked overflow profile. The live login's rate can predict that the
-target will soon fill, but the target's own reading decides whether it
-still has room. The usual organisation and confirmation rules apply.
+A forecast alone never spends credits on the
+[named fallback](#rotate-credit-fallback): the live login is judged on its
+measured reading. When a move is due on that reading and the live plan login
+has no room or cannot last until the next move, the rotator tries the other
+plan logins first, kind 1 and then kind 2. This works even without a marked
+overflow profile. The live login's rate can predict that the target will
+soon fill, but the target's own reading decides whether it still has room.
+The usual organisation and confirmation rules apply.
 
 In other cases the cycle takes a login of kind 2 when all of these hold:
 
@@ -10000,10 +10001,10 @@ window of the target that the rules read (the session, the all-models week,
 and each counted model week that `--overflow-ignores-model-week` does not name),
 the rotator adds the live login's rate for that figure over the same
 `ahead` to the target's figure. When any of them reaches 99%, the rotator
-passes over the target with one exception. When the measured move is due
-and the [named fallback](#rotate-credit-fallback) counts the live login
-out of room, the rotator still checks [weekly room above the ceiling](#weekly-room-above-the-ceiling)
-on the target's own reading before spending credits. The rate is the
+passes over the target with one exception. When the measured move is due,
+a [named fallback](#rotate-credit-fallback) is set and the live login has no
+room or cannot last, the rotator judges every plan target, below the ceiling
+or [above it](#weekly-room-above-the-ceiling), on the target's own reading. The rate is the
 live login's: the work moves with the swap, and the series holds no other
 login. A window whose stated reset falls within `ahead` is not judged, as it
 is back to 0 before the next move. With no rate, no target is passed over
@@ -12367,6 +12368,7 @@ starts no rotator.
   overflow. As a target at or below `--target-week-max`, it follows the
   ordinary [ranking](#ranking). At equality the rotator skips a move
   the fallback would immediately reverse on the same readings.
+  A forecast's `projected` move is skipped in the same way.
   Above the ceiling it comes last among
   [plan logins with room](#weekly-room-above-the-ceiling), before credits.
 - When the fallback is live on plan room and its week reaches or exceeds
@@ -12379,16 +12381,21 @@ starts no rotator.
   usage reading is full, only when all of these hold:
   - the cycle ends in an ALERT (no plan login qualifies and no
     [overflow](#rotate-overflow) move was chosen),
-  - the live login has no room now (a full window, or a limit event this
-    cycle), or it cannot last to the next move: a window it reports reaches
-    99% at its measured rate over the projection's `ahead`, as for a [plan
-    target that cannot last](#projected-swap), or its read in this cycle
-    failed (for example with HTTP 429) and what the rotator
-    already knows of it shows no room (see below), and
+    - the live login has no room now (a full window, or a limit event this
+    cycle), or its read in this cycle failed (for example with HTTP 429) and
+    what the rotator already knows of it shows no room (see below), and
   - no other plan login has room. The rotator normally passes over a
     target that cannot last. When the move is due on the reading itself or
-    a limit event, a forecast alone cannot rule out a plan login above the
-    ceiling. The named profile itself can continue on credits.
+    a limit event, a forecast alone cannot rule out another plan login. The
+    named profile itself can continue on credits.
+
+  A forecast alone never spends credits. A live login that has room as
+  measured but cannot last to the next move (a window it reports reaches 99%
+  at its measured rate over the projection's `ahead`, as for a [plan target
+  that cannot last](#projected-swap)) is left for the named profile only when
+  that profile has plan room and would not hand the work straight back on the
+  same readings. Otherwise the host stays, with the line
+  `credit fallback <name> not taken: the live login still has room`.
     A plan login has room when the cycle's
     own target rules would take it, apart from the week ceiling: its
     session is below `--session-at` and at or below `--session-at` minus

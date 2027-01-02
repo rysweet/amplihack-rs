@@ -223,7 +223,12 @@ pub(in super::super) fn with_outlook(
         o.floor == 0 || room.is_ok_and(|r| u16::from(r) >= o.floor)
     };
     let pairs = measured.iter().zip(eligible);
-    let eligible: Vec<bool> = pairs.map(|(c, e)| *e && enough(c)).collect();
+    let mut eligible: Vec<bool> = pairs.map(|(c, e)| *e && enough(c)).collect();
+    // The next cycle judges the live login as measured, so a forecast moves
+    // onto no fallback that would then hand the work straight back.
+    if let Some(i) = above_ceiling::defer_fallback(snap, input, &eligible, false) {
+        eligible[i] = false;
+    }
     let (on_outlook, passed) = outlook(snap, &figured, measured, &eligible);
     // A failed reading's ALERT is the failed-probe rules' own; the outlook
     // lists no logins to read again for it.
