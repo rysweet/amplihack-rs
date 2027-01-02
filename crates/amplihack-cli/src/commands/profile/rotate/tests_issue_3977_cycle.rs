@@ -191,11 +191,10 @@ lane!(fallback);
 /// spent, named as the credit fallback. At the default `--week-at` the
 /// cycle that reads 99 per cent projects the live week to 101 per cent: the
 /// live login cannot last to the next move, and the target cannot either
-/// (part 2), so the cycle moves onto the fallback. On main the fallback
-/// was not taken while the live login's figures showed room, and the next
-/// reading was the 429.
+/// (part 2). A forecast alone spends no credits (issue #4237), so the host
+/// stays while either has room, and takes the fallback once both are full.
 #[test]
-fn the_credit_fallback_is_taken_when_no_plan_login_can_last() {
+fn the_credit_fallback_is_taken_only_once_no_plan_login_has_room() {
     use super::super::settings::CreditFallback;
     use super::super::tests_swap::{CREDS, login, private};
     use fallback as l;
@@ -224,8 +223,16 @@ fn the_credit_fallback_is_taken_when_no_plan_login_can_last() {
             break;
         }
     }
+    assert_eq!(moved, None, "{}", log_of(&e));
+    *l::OTHERS.lock().unwrap() = vec![
+        ("spare", rd(0.0, 100.0, None)),
+        ("reserve", rd(0.0, 100.0, None)),
+    ];
+    l::CLOCK.store(t0 + CYCLE * F.len() as i64, Ordering::SeqCst);
+    *l::LIVE.lock().unwrap() = vec![Live::Direct(45.0, 100.0)];
+    let out = run_cycle(&mut c, Mode::Watch).unwrap();
     let log = log_of(&e);
-    assert_eq!(moved, Some(F.len() - 1), "{log}");
+    assert_eq!(out, CycleOutcome::Swapped, "{log}");
     let swaps = swap_lines(&log);
     assert_eq!(swaps.len(), 1, "{log}");
     assert!(swaps[0].contains("work->reserve"), "{log}");

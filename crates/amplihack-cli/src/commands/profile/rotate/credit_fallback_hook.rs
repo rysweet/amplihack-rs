@@ -3,11 +3,16 @@
 //!
 //! The order is: plan logins under `--target-week-max`, then plan logins
 //! above it that still have session room (issue #3864), then credits. So
-//! [`apply`] moves the host onto the fallback, even with its reading full,
-//! only when the cycle ends in an ALERT, the live login has no room now (or,
-//! issue #3977, cannot last to the next move, `LiveRoom::unless_short`; or,
-//! issue #3987, its read failed and its last good reading or a standing limit
-//! record shows no room, `live_no_room`), and no other plan login has room. A plan login has room when the cycle's own
+//! [`apply`] moves the host onto the fallback on credits, even with its
+//! reading full, only when the cycle ends in an ALERT, the live login has no
+//! room now (as measured, or, issue #3987, its read failed and its last good
+//! reading or a standing limit record shows no room, `live_no_room`), and no
+//! other plan login has room. A live login that only cannot last to the next
+//! move (issue #3977) is left for the fallback only when the plan rules of
+//! the cycle would take the fallback as a target, apart from its rank (issue
+//! #4237, `above_ceiling::fallback_keeps`): a forecast alone never spends
+//! credits. Such a move is onto plan room, and is logged and recorded as one.
+//! A plan login has room when the cycle's own
 //! target rules would take it, apart from the week ceiling: its session is
 //! below `--session-at` and at or below `--session-at` minus `--margin`
 //! (rule 1 of #1906, `session_room::session_fits`), no window is at 100%, it
@@ -24,7 +29,9 @@
 //! read at all (skipped for the cycle) is named in the line.
 //!
 //! Issue #3965, by the maintainer's rulings on #3967: while the live login
-//! has no room now, a plan login whose own usage read in this cycle failed
+//! has no room now, or a forecast moves its work onto the fallback's plan
+//! room ([`Cycle::forecast_move`]), a plan login whose own usage read in this
+//! cycle failed
 //! ([`Read::Failed`]: refused, failed in transport, on a busy retry lock or
 //! with a probe error, whether on the server or on this host, or out of
 //! time) does not count as unknown room. A read that failed is no evidence of
@@ -47,12 +54,14 @@
 //! fills and credits are what carry it on. The rules that keep any login
 //! out this cycle (a declined call, a model it cannot serve, the organisation rule) still
 //! apply. A fallback that is also marked overflow is left to the overflow
-//! rules. It needs no rule to leave: once a plan login has room, the
-//! ordinary relief move takes the host there.
+//! rules. Once a plan login has room the ordinary relief move leaves credits.
 //!
-//! Issue #4098: with plan room of its own, the fallback is ranked like any
-//! other login, and a move onto it is the cycle's own. The line then says
-//! that it is taken on its own plan room.
+//! With plan room of its own the fallback is the cycle's choice, recorded
+//! as a plan move here. The plan decision (`above_ceiling.rs`) ranks it
+//! last above the ceiling and avoids a move it would immediately reverse
+//! at equality. This hook judges the live login on the same measured
+//! figures. When a measured move is due and the live login cannot last, that
+//! decision tries plan room before this hook.
 //!
 //! While the host is on the fallback for want of plan room, it is on
 //! credits, as on a marked credit login (#3484, #3754): the move and each
@@ -91,8 +100,12 @@ pub struct Cycle<'a> {
     pub live: Option<&'a ProfileName>,
     /// The live login is a marked overflow profile.
     pub live_marked: bool,
-    /// The live login's room now (no room with a limit event this cycle, E11).
+    /// The live login's room now as measured (no room with a limit event this
+    /// cycle, E11). A forecast never changes it.
     pub live_room: LiveRoom,
+    /// The live login cannot last to the next move, and the fallback has plan
+    /// room that would keep the work (`above_ceiling::fallback_keeps`).
+    pub forecast_move: bool,
     /// Issue #3987: why the live login has no room though its read failed.
     pub live_evidence: Option<Evidence>,
     /// The live login's probe reported the spend limit this cycle.
@@ -149,9 +162,8 @@ impl Held<'_> {
 }
 
 /// Whether the plan login `c` has room: `Some(true)` when it has, `Some(false)`
-/// when it is known to have none or, while the live login has no room now,
-/// when its own read failed in this cycle (issue #3965), `None` when that is
-/// not known.
+/// when it is known to have none or, under [`live_none`], when its own read
+/// failed in this cycle (issue #3965), `None` when that is not known.
 fn plan_room(s: &Settings, cy: &Cycle<'_>, c: &Measured) -> Option<bool> {
     if cy.limited.contains_key(&c.name) || (cy.kept_out)(c) {
         return Some(false);
@@ -176,12 +188,13 @@ fn plan_room(s: &Settings, cy: &Cycle<'_>, c: &Measured) -> Option<bool> {
     }
 }
 
-/// The live login has no room now: measured, or on #3987's evidence.
+/// The live login has no room now (measured, or on #3987's evidence), or a
+/// forecast moves its work onto the fallback's plan room.
 fn live_none(cy: &Cycle<'_>) -> bool {
     match cy.live_room {
         LiveRoom::NoRoom => true,
         LiveRoom::Failed => cy.live_evidence.is_some(),
-        LiveRoom::Room(_) => false,
+        LiveRoom::Room(_) => cy.forecast_move,
     }
 }
 
@@ -243,6 +256,8 @@ fn refused(cy: &Cycle<'_>, name: &ProfileName, spend_limit: bool) -> Option<Stri
 /// ALERT with the live login out of room, no other plan login with room and
 /// the fallback measured and not refused, the decision becomes a move onto
 /// it; on the fallback, a stay for want of plan room is a stay on credits.
+/// A forecast's move ([`Cycle::forecast_move`]) off a live login that has
+/// room is a move onto the fallback's plan room, not onto credits.
 pub fn apply(decision: &mut Decision, s: &Settings, cy: &Cycle<'_>) -> Outcome {
     let Some(name) = s.credit_fallback.name() else {
         return Outcome::default();
@@ -294,10 +309,12 @@ pub fn apply(decision: &mut Decision, s: &Settings, cy: &Cycle<'_>) -> Outcome {
         return not_taken("the live login is an overflow profile".into());
     }
     let because = match (cy.live_room, cy.live_evidence) {
-        (LiveRoom::Room(_), _) => return not_taken("the live login still has room".into()),
+        (LiveRoom::Room(_), _) if !cy.forecast_move => {
+            return not_taken("the live login still has room".into());
+        }
         (LiveRoom::Failed, None) => return not_taken("the live login's room is unknown".into()),
         (LiveRoom::Failed, Some(e)) => e.clause(), // Issue #3987.
-        (LiveRoom::NoRoom, _) => String::new(),
+        (LiveRoom::Room(_) | LiveRoom::NoRoom, _) => String::new(),
     };
     if let Some(held) = other_room(s, cy) {
         return not_taken(held.text());
@@ -326,12 +343,24 @@ pub fn apply(decision: &mut Decision, s: &Settings, cy: &Cycle<'_>) -> Outcome {
     if (cy.kept_out)(c) {
         return not_taken("another rule keeps it out this cycle".into());
     }
+    // Room now gets this far only with `forecast_move`: the move is onto the
+    // fallback's plan room, decided on a projection.
+    let on_plan = matches!(cy.live_room, LiveRoom::Room(_));
+    let (reason, line) = match on_plan {
+        true => (
+            Reason::Projected,
+            format!("credit fallback {name} taken on its own plan room"),
+        ),
+        false => (
+            Reason::CreditFallback,
+            format!("moving onto credit fallback {name}: no other plan login has room{because}"),
+        ),
+    };
     *decision = Decision::Swap {
         to: c.name.clone(),
-        reason: Reason::CreditFallback,
+        reason,
     };
-    let line = format!("moving onto credit fallback {name}: no other plan login has room{because}");
-    said(line, true, decision)
+    said(line, !on_plan, decision)
 }
 
 /// The room of a stay on the credit fallback `live` for want of plan room:

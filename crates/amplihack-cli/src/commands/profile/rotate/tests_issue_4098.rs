@@ -1,5 +1,5 @@
-//! Issue #4098: the credit fallback is ranked like any other login while its
-//! own plan has room, and comes last only for credits. Wired from
+//! Issue #4098: the credit fallback competes normally for plan work below
+//! the week ceiling. Above it, other plan logins come first. Wired from
 //! `tests_issue_3157.rs`, whose fixture it uses: the real `run_cycle` with
 //! the watch walk, over readings from the test's table.
 //!
@@ -158,13 +158,34 @@ fn a_login_under_the_relief_floor_leaves_the_fallback_to_the_ranking() {
 }
 
 /// The fallback is full, and `aa` has room in another organisation, where a
-/// move off a login with room may not go: the fallback is taken on credits.
+/// move off a login with room may not go. The forecast alone spends no
+/// credits (issue #4237). Once `work` is full the move may cross, and `aa`,
+/// which has plan room, is taken before the fallback.
 #[test]
 fn a_login_the_move_may_not_go_to_leaves_a_full_fallback_to_the_credit_rules() {
     let a = fleet(&["aa", "bb"], &[("work", "org-a"), ("aa", "org-b")]);
     let (_lock, _env, mut c) = naming(&a, "spare");
     given(with_room(), rd(10.0, 20.0, None), full(), full());
     let (out, log) = work_cannot_last(&a, &mut c);
+    assert_eq!(out, CycleOutcome::Stayed, "{log}");
+    assert!(a.live_is("work"), "{log}");
+    set("work", rd(100.0, 20.0, None));
+    let (out, log) = cycle_after(&a, &mut c, 60);
     assert_eq!(out, CycleOutcome::Swapped, "{log}");
-    assert!(a.live_is("spare"), "{log}");
+    assert!(a.live_is("aa"), "{log}");
+}
+
+/// The other rotator already uses the only alternative above the ceiling.
+/// That preference still yields to keeping the fallback last.
+#[test]
+fn a_plan_login_live_elsewhere_beats_the_fallback_above_the_ceiling() {
+    let (a, b) = pair();
+    let dir = shared();
+    b_goes_live_on_aa(&b, dir.path());
+    let (_lock, _env, mut c) = naming(&a, "spare");
+    c.settings.shared_live = SharedLive::of(Some(dir.path()));
+    given(full(), rd(20., 99., None), full(), rd(1., 96., None));
+    let (out, log) = cycle_after(&a, &mut c, 60);
+    assert_eq!(out, CycleOutcome::Swapped, "{log}");
+    assert!(a.live_is("aa"), "{log}");
 }

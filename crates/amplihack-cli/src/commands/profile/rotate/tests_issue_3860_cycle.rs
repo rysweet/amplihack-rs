@@ -630,3 +630,6 @@ fn the_same_outlook_over_a_spent_live_login_keeps_the_last_resort() {
     assert_eq!(target(&m.decision), Some("spare"));
     assert_eq!(m.seen.above_ceiling, Some(name("spare")));
 }
+
+#[path = "tests_issue_4237.rs"]
+mod tests_issue_4237;

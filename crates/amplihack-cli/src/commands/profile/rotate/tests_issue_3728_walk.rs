@@ -720,3 +720,6 @@ fn the_walk_reads_no_further_after_the_cycle_deadline() {
         assert_left_unknown(&f, &left, ProbeLabel::NotReadDeadline);
     });
 }
+
+#[path = "tests_issue_4237_watch.rs"]
+mod issue_4237;

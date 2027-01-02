@@ -897,7 +897,7 @@ the exact rules.
 |------|----------|---------|---------|
 | `--session-at N` | `AMPLIHACK_ROTATE_SESSION_AT` | `85` | Swap when the live session use reaches N%. |
 | `--week-at N` | `AMPLIHACK_ROTATE_WEEK_AT` | `90` | Swap when the live weekly use reaches N%. |
-| `--target-week-max N` | `AMPLIHACK_ROTATE_TARGET_WEEK_MAX` | `95` | Never swap to a login whose weekly use is above N%. A login at exactly N% is allowed. It is separate from `--week-at`. |
+| `--target-week-max N` | `AMPLIHACK_ROTATE_TARGET_WEEK_MAX` | `95` | The ceiling includes N%. The named fallback skips a move at N% that it would immediately reverse. Above N%, the rotator uses [remaining plan room](../reference/profile-command.md#weekly-room-above-the-ceiling) before credits, with the named fallback last. This ceiling is separate from `--week-at`. |
 | `--margin N` | `AMPLIHACK_ROTATE_MARGIN` | `5` | While the live login still has room, a swap needs a target with at least N more points of room (never less than 1). |
 | `--upgrade-margin N` | `AMPLIHACK_ROTATE_UPGRADE_MARGIN` | `30` | Swap without reaching a threshold when a target has at least N more points of headroom. |
 | `--hold SECS` | `AMPLIHACK_ROTATE_HOLD` | `3600` | No upgrade swap, and no swap onto a login at or above `--session-at` while the live login has room, for this long after the last swap, a rotator swap or a `profile switch`. `0` turns the hold off. |
@@ -905,7 +905,7 @@ the exact rules.
 | `--sign-in-end-margin DURATION` | `AMPLIHACK_ROTATE_SIGN_IN_END_MARGIN` | `2h` | Leave a login out of the choice of target from this long before its sign-in ends, and move off the live login then. A whole number with `s`, `m`, `h` or `d`; a bare number is seconds. `0` turns it off. See [Before a sign-in ends](#before-a-sign-in-ends). |
 | `--sign-in-end-alert-days N` | `AMPLIHACK_ROTATE_SIGN_IN_END_ALERT_DAYS` | `3` | Write an ALERT when a login's sign-in end comes within N days. `0` turns this ALERT off. |
 | `--models MODEL[,MODEL]` | `AMPLIHACK_ROTATE_MODELS` | none | List every model the sessions use (`Fable`, `Opus`, `Sonnet`). Only those model weeks and the all-models week count. The live login's week for them is read whenever it could matter, so the move comes before that week is spent, and the next login is chosen on its room for them. Before a move onto a login whose reading has no week for one, the rotator makes one call naming it; a record of a limit on a model not named does not keep a login out. |
-| `--credit-fallback PROFILE` | `AMPLIHACK_ROTATE_CREDIT_FALLBACK` | none | The profile the host takes, even with its usage reading full, when no plan login has room. It is ranked like any other login while its plan has room, and comes last only for credits. On credits, the host leaves it as soon as another plan login has room. When the fallback's own live read fails, HTTP 429 included, it leaves on the third failed read in a row; after a 429 it takes a target that a read of this cycle shows with room, and moves unconfirmed on a last good reading only when none is confirmed. See [Rotate credit fallback](../reference/profile-command.md#rotate-credit-fallback). |
+| `--credit-fallback PROFILE` | `AMPLIHACK_ROTATE_CREDIT_FALLBACK` | none | The profile the host takes, even with its usage reading full, when no plan login has room. It ranks normally below `--target-week-max` and last above it. At the ceiling it remains eligible unless it would immediately yield back to the current login. Once live on plan room at or above the ceiling, it yields to another plan login with room. On credits, the host leaves it as soon as another plan login has room. When the fallback's own live read fails, HTTP 429 included, it leaves on the third failed read in a row; after a 429 it takes a target that a read of this cycle shows with room, and moves unconfirmed on a last good reading only when none is confirmed. See [Rotate credit fallback](../reference/profile-command.md#rotate-credit-fallback). |
 | `--interval SECS` | `AMPLIHACK_ROTATE_INTERVAL` | `600` | Longest wait between cycles, for `start` and `watch` only. A limit record or a recorded reset runs a cycle sooner; see [Rotate wake](../reference/profile-command.md#rotate-wake). |
 
 A flag beats the variable, and the variable beats the default. For example, to
@@ -984,7 +984,21 @@ The rotator moves `~/.claude` only to a login that has room now. A login is a
   again;
 - its token has not expired.
 
-On each cycle the rotator compares the live account with the targets:
+If you set `--credit-fallback`, the named profile competes normally for
+plan work below the ceiling. At the ceiling it remains eligible unless it
+would move straight back to the current login on the same readings.
+Above it, the rotator takes that profile only when no other plan login
+can take the work. A live fallback
+can start spending credits between readings when its week fills. So once
+its week reaches the ceiling, the rotator moves to another plan login
+with room, even if the target has less headroom. It tries targets at or
+below the ceiling first, then those above it. The session margin still
+applies. With no such target, it stays. The move off the fallback is
+[confirmed](../reference/profile-command.md#rotate-confirmation) like any
+other, so while the live session is below `--session-at`, a first target that
+has filled up can put it off to a later cycle.
+
+Otherwise the rotator compares the live account with the targets as follows.
 
 1. **The live login has no room.** A limit event this cycle, a session or
    all-models week at 100%, a full week for a model named by `--models`,
@@ -1896,7 +1910,8 @@ that kind in that group has room. The kinds are the order of
 [weekly room above the
 ceiling](../reference/profile-command.md#weekly-room-above-the-ceiling): a
 login under `--target-week-max` that is live elsewhere and has room is taken
-before a free login above it. It is
+before a free login above it. Above the ceiling a plan login live elsewhere
+still comes before the named credit fallback. A login live elsewhere is
 never left out. Room here means model room and a session below
 `--session-at`. When choosing an upgrade while its own login still has
 room, the rotator stays if the best candidate is already live elsewhere.
@@ -3327,12 +3342,18 @@ it has room, its week is at or below `--target-week-max`, no limit on it was
 handed to the current cycle, and it qualifies against the live login. Credits are billed,
 so the rotator never moves onto them while a measured plan profile has room
 with its session below `--session-at`, and it moves back as soon as one is a
-target below it. A plan profile
-with room that is not a target, because its week is above the ceiling or it
-has too little more room than the live login, keeps the rotator off
-credits without being moved onto: the rotator stays where it is, and writes
-the `stay:` line or the ALERT. It does not bounce: from the plan login it
-moves to, it returns to credits only once no plan login has room again.
+target below it. [Weekly room above the ceiling](../reference/profile-command.md#weekly-room-above-the-ceiling)
+also counts before credits. The named credit fallback ranks last in that
+group, including on the way off overflow. A forecast alone never
+spends credits: while the live login has room as measured, the host does
+not leave it for the fallback's credits. It leaves such a login for the
+fallback's plan room only when the plan rules would take the fallback as a
+target, and logs `credit fallback <name> taken on its own plan room`. When a
+move is due on the measured reading and the live login has no room or cannot
+last until the next move, the rotator checks the other plan logins first.
+Even if the live rate predicts a full week soon, a stored target gets the
+usual confirmation. Check the `reread:` line for the fresh figures and the
+`credit fallback` line for the login chosen instead.
 
 Not every plan login is measured. One with a session on it, or leased,
 hosting, parked or with no account, is skipped; one whose probe failed gave
@@ -3346,8 +3367,8 @@ all of these: see [The order the rotator follows](#the-order-the-rotator-follows
 A plan login whose session is at or above `--session-at` has little room
 left: a move onto it is soon followed by another. So it does not keep a
 credit profile unused. When the live login is at or above the threshold and
-every other plan login is either at or above it too or has its week above
-`--target-week-max`, the rotator moves onto the credit profile rather than
+no other plan login has session room even above `--target-week-max`,
+the rotator can move onto the credit profile rather than
 from one nearly full login to the next. It does not move from a login at
 100% onto one at 98% while a credit profile can be used. Such a login still
 keeps the API key unused, and with no usable credit profile the rotator
@@ -4542,9 +4563,10 @@ API-key profile. See
    the most room and the lowest weekly use. [The same rounding and unknown end
    rules apply](#when-a-swap-happens). A login at or above `--session-at` is
    a target too, but ranks after every login below it.
-3. Only when no measured plan login is below 100% on both windows: marked
-   credit overflow profiles, tiers 1 to 9.
-4. The marked API-key profile, tier 10, only with every plan login measured.
+3. Plan logins with [weekly room above the ceiling](../reference/profile-command.md#weekly-room-above-the-ceiling),
+   with the named credit fallback last on its plan room.
+4. Marked credit overflow profiles, tiers 1 to 9, when no plan login has room.
+5. The marked API-key profile, tier 10, only with every plan login measured.
 
 The rotator moves onto the API key only when it is marked, every plan login
 was measured and is at 100% of its session or week, no credit overflow profile can be used,
