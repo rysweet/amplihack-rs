@@ -258,6 +258,9 @@ pub(super) fn fixture() -> (Fixture, Endpoint) {
     (f, Endpoint::new())
 }
 
+/// Commands here run under the 120 s probe deadline a user gets. A test can
+/// set it (`AMPLIHACK_PROFILE_USAGE_TIMEOUT_SECS`); no case asserts it, so
+/// none does.
 pub(super) fn run(f: &Fixture, ep: &Endpoint, args: &[&str]) -> std::process::Output {
     let out = f
         .cmd(args)
@@ -765,6 +768,15 @@ fn shared_default_fixture_trusts_the_moving_login_despite_stale_session_json() {
     assert_eq!(f.ledger().unwrap()["account"], "uuid-extra");
     assert!(!f.root.join(".rejected-logins").exists());
     assert!(!text(&out.stderr).contains("fake-default1753"));
+}
+
+#[test]
+fn shared_default_fixture_stand_in_answers_a_late_request() {
+    let identities = crate::support::profile_default::LoginIdentities::new(&["work"]);
+    crate::support::late_client::assert_answers_past_a_late_client(
+        identities.base(),
+        "fake-default1753-work",
+    );
 }
 
 #[test]

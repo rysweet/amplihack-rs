@@ -18,6 +18,7 @@ pub mod fake_proc;
 /// Issue #2582 — hold a process tree live on a FIFO while a test walks it.
 pub mod fifo_release;
 pub mod git_fixture;
+pub mod late_client;
 pub mod ls_mode;
 pub mod non_utf8_name;
 pub mod proc_root_scan;

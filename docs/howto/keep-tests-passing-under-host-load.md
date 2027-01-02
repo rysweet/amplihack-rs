@@ -24,6 +24,7 @@ helpers and test knobs to use, and how to validate the changed behavior.
 - [Inject a clock](#inject-a-clock)
 - [Run a private copy of the binary](#run-a-private-copy-of-the-binary)
 - [Use a debug-only knob](#use-a-debug-only-knob)
+- [Product waits that stay fixed](#product-waits-that-stay-fixed)
 - [Wait for the version probe to exit](#wait-for-the-version-probe-to-exit)
 - [Recipe runner tests](#recipe-runner-tests)
 - [Fleet TUI tests](#fleet-tui-tests)
@@ -62,13 +63,29 @@ the identity knobs at 600 s in `Fixture::base`, and
 `AMPLIHACK_TEST_AGENT_CHILD_TIMEOUT_SECS` at 600 s in `issue_1760_fixture`.
 They are exceptions, described in [Knobs](#knobs). Do not copy them.
 
-A third exception uses a product variable:
-`AMPLIHACK_PROFILE_USAGE_TIMEOUT_SECS` at 600 s, the largest value the
-product takes, in `usage_command` and in
-`a_refresh_that_gets_no_answer_warns` of `profile_usage_direct`. No assertion
-there is about the 120 s default: the cases expect the stand-ins to answer or
-to close the connection, and a slow host must not end them first. A case there
+A third exception uses a product setting,
+`AMPLIHACK_PROFILE_USAGE_TIMEOUT_SECS` or `--timeout-secs`, at 600 s, the
+largest value the product takes: in `usage_command` and in
+`a_refresh_that_gets_no_answer_warns` of `profile_usage_direct`, and in
+`a_slow_request_inside_the_deadline_is_used` of `issue_1578_profile_usage`,
+whose stand-in holds its answer until the test has seen it waiting. No
+assertion there is about the 120 s default: the cases expect the stand-ins to
+answer or to close the connection, and a slow host must not end them first. A case there
 that expects a timeout gives its own `--timeout-secs`, which wins.
+
+These rules are about waits and deadlines. A fixture dated from the real clock is
+neither. `issue_1578_profile_usage` is an example. Its cases date reset times, a
+stored reading and a login's expiry time from the real clock, and the command
+compares each of these with its clock. One case also takes the time before the
+run, and the test compares that with the time the command stamped on a reading.
+The ledger's swap times are dated the same way because other commands read them;
+`profile usage` compares them with no clock. In
+`a_slow_profile_times_out_without_holding_up_the_others` the stored reading has
+a margin of 600 s (`AMPLIHACK_PROFILE_USAGE_PASSIVE_MAX_AGE_SECS`, as the case
+sets it). The comparison of a reading's age (`fresh_reading`) is tested where
+the evaluation time is supplied, in
+`the_age_limit_is_inclusive_and_a_stale_reading_is_none` of
+`tests_usage_passive`.
 
 Wall-clock dependencies to look for:
 
@@ -868,6 +885,18 @@ strings target/release/amplihack \
 The full list of test-only variables is in the
 [environment variable reference](../reference/amplihack-env-vars.md).
 
+## Product waits that stay fixed
+
+No test sets these two, and none needs to:
+
+| Wait | Why it is fixed |
+|------|-----------------|
+| 2 s for a probe's pipes after its exit (`READ_GRACE`) | The probe's process group is killed first. A host too slow to drain the pipes has a failed read: a `/usage` row then says the output could not be read, and a usage request takes a complete answer from what was read, or times out. Otherwise it falls back to `/usage` under automatic probing, while a request that may use the usage request alone gives no reading and starts no `/usage`. No figure comes from cut-short `/usage` output. |
+| 10 s for a renewal of an expired login (`LIVE_REFRESH_TIMEOUT`) | It bounds how long an unanswering token server holds a cycle and the login's lock. Unit tests of the refresh pass their own limit and clock. |
+
+The probe deadline (120 s) is not one of them: a test sets it with
+`AMPLIHACK_PROFILE_USAGE_TIMEOUT_SECS`.
+
 ## Wait for the version probe to exit
 
 `amplihack_utils::launch_target` picks a launch target by running each
@@ -1109,6 +1138,14 @@ own thread. A read error or early EOF ends that connection only, so a slow
 client no longer panics the server's single worker and breaks every later
 read. It never echoes request data. Dropping the endpoint stops and joins the
 acceptor.
+
+The stand-ins of `support/profile_default.rs`, `support/profile_1962.rs` and
+`issue_1753_login_identity.rs` follow the same pattern: one thread per
+connection, a read limit of `CEILING`, no lifetime of their own, and a drop
+that does not panic during an unwind. A stand-in that serves one connection at
+a time lets a silent client hold every other one;
+`support/late_client.rs` is the case that shows it. An accept that fails with
+`ConnectionAborted` concerns that client only, so the listener goes on.
 
 ### `stop_until_gone`
 

@@ -75,7 +75,7 @@ pub struct Fake {
 }
 
 impl Fake {
-    fn new() -> Self {
+    pub fn new() -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         listener.set_nonblocking(true).unwrap();
         let base = format!("http://{}", listener.local_addr().unwrap());
@@ -93,6 +93,9 @@ impl Fake {
                     Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
                         std::thread::sleep(Duration::from_millis(5));
                     }
+                    // A connection that failed before it was accepted (for
+                    // example reset by its client) concerns that client only.
+                    Err(e) if e.kind() == std::io::ErrorKind::ConnectionAborted => {}
                     Err(e) => panic!("fake endpoint: {e}"),
                 }
             }
@@ -148,7 +151,7 @@ impl Fake {
             .count()
     }
 
-    fn base(&self) -> &str {
+    pub fn base(&self) -> &str {
         &self.base
     }
 }
@@ -156,15 +159,19 @@ impl Fake {
 impl Drop for Fake {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
-        self.acceptor.take().unwrap().join().unwrap();
+        // A second panic while a failed test unwinds would abort the whole
+        // test binary.
+        if let Err(panic) = self.acceptor.take().unwrap().join()
+            && !std::thread::panicking()
+        {
+            std::panic::resume_unwind(panic);
+        }
     }
 }
 
 fn serve(mut stream: TcpStream, script: &Mutex<Script>, stop: &AtomicBool) {
     stream.set_nonblocking(false).unwrap();
-    stream
-        .set_read_timeout(Some(Duration::from_secs(5)))
-        .unwrap();
+    stream.set_read_timeout(Some(CEILING)).unwrap();
     let mut reader = BufReader::new(stream.try_clone().unwrap());
     let mut first = String::new();
     if reader.read_line(&mut first).is_err() {

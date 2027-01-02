@@ -4,6 +4,8 @@
 
 #![allow(dead_code)]
 
+#[cfg(unix)]
+use super::wait::CEILING;
 use std::fs;
 use std::path::Path;
 
@@ -98,6 +100,10 @@ pub struct LoginIdentities {
 
 #[cfg(unix)]
 impl LoginIdentities {
+    pub fn base(&self) -> &str {
+        &self.base
+    }
+
     pub fn configure(&self, command: &mut std::process::Command) {
         command
             .env("AMPLIHACK_PROFILE_USAGE_API_BASE", &self.base)
@@ -107,10 +113,9 @@ impl LoginIdentities {
             );
     }
 
-    fn new(names: &[&str]) -> Self {
-        use std::io::{BufRead, Read, Write};
+    pub fn new(names: &[&str]) -> Self {
         use std::sync::atomic::{AtomicBool, Ordering};
-        use std::time::{Duration, Instant};
+        use std::time::Duration;
         let answers: std::collections::HashMap<_, _> = names
             .iter()
             .map(|name| {
@@ -122,65 +127,28 @@ impl LoginIdentities {
                 )
             })
             .collect();
+        let answers = std::sync::Arc::new(answers);
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         listener.set_nonblocking(true).unwrap();
         let base = format!("http://{}", listener.local_addr().unwrap());
         let stop = std::sync::Arc::new(AtomicBool::new(false));
         let stopping = stop.clone();
         let worker = std::thread::spawn(move || {
-            let until = Instant::now() + Duration::from_secs(120);
-            while !stopping.load(Ordering::Relaxed) && Instant::now() < until {
-                let (mut stream, _) = match listener.accept() {
-                    Ok(found) => found,
+            while !stopping.load(Ordering::Relaxed) {
+                match listener.accept() {
+                    Ok((stream, _)) => {
+                        let answers = answers.clone();
+                        // Its own thread, so a silent client holds no other.
+                        std::thread::spawn(move || serve(stream, &answers));
+                    }
                     Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
                         std::thread::sleep(Duration::from_millis(5));
-                        continue;
                     }
+                    // A connection that failed before it was accepted (for
+                    // example reset by its client) concerns that client only.
+                    Err(e) if e.kind() == std::io::ErrorKind::ConnectionAborted => {}
                     Err(e) => panic!("owned fake identity listener: {e}"),
-                };
-                // On macOS and the BSDs an accepted connection inherits the
-                // listener's non-blocking mode (Linux does not pass it on). A
-                // read that arrives before the request would then fail with
-                // `WouldBlock`, and the request would go unanswered.
-                stream.set_nonblocking(false).unwrap();
-                stream
-                    .set_read_timeout(Some(Duration::from_secs(1)))
-                    .unwrap();
-                stream
-                    .set_write_timeout(Some(Duration::from_secs(1)))
-                    .unwrap();
-                let mut reader = std::io::BufReader::new(stream.try_clone().unwrap()).take(65_536);
-                let mut first = String::new();
-                if reader.read_line(&mut first).is_err() {
-                    continue;
                 }
-                let mut token = String::new();
-                loop {
-                    let mut line = String::new();
-                    match reader.read_line(&mut line) {
-                        Ok(0) | Err(_) => break,
-                        _ if line == "\r\n" => break,
-                        _ => {}
-                    }
-                    if let Some((key, value)) = line.split_once(':')
-                        && key.eq_ignore_ascii_case("authorization")
-                    {
-                        token = value.trim().to_string();
-                    }
-                }
-                let answer = answers
-                    .get(&token)
-                    .filter(|_| first.starts_with("GET /api/oauth/profile "));
-                let (status, body) = answer.map_or_else(
-                    || ("401 Unauthorized", serde_json::json!({"error":"fake-only"})),
-                    |body| ("200 OK", body.clone()),
-                );
-                let body = body.to_string();
-                let _ = write!(
-                    stream,
-                    "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                    body.len()
-                );
             }
         });
         Self {
@@ -191,10 +159,68 @@ impl LoginIdentities {
     }
 }
 
+/// Answers one request on a connection of its own. A read error, a timeout or
+/// an early end of input ends this connection without an answer; a failed
+/// write is the client's concern.
+#[cfg(unix)]
+fn serve(
+    mut stream: std::net::TcpStream,
+    answers: &std::collections::HashMap<String, serde_json::Value>,
+) {
+    use std::io::{BufRead, Read, Write};
+    // On macOS and the BSDs an accepted connection inherits the listener's
+    // non-blocking mode (Linux does not pass it on). A read that arrives
+    // before the request would then fail with `WouldBlock`.
+    if stream.set_nonblocking(false).is_err() || stream.set_read_timeout(Some(CEILING)).is_err() {
+        return;
+    }
+    let Ok(read_half) = stream.try_clone() else {
+        return;
+    };
+    let mut reader = std::io::BufReader::new(read_half).take(65_536);
+    let mut first = String::new();
+    if !matches!(reader.read_line(&mut first), Ok(n) if n > 0) {
+        return;
+    }
+    let mut token = String::new();
+    loop {
+        let mut line = String::new();
+        match reader.read_line(&mut line) {
+            Ok(0) | Err(_) => return,
+            Ok(_) if line == "\r\n" => break,
+            Ok(_) => {}
+        }
+        if let Some((key, value)) = line.split_once(':')
+            && key.eq_ignore_ascii_case("authorization")
+        {
+            token = value.trim().to_string();
+        }
+    }
+    let answer = answers
+        .get(&token)
+        .filter(|_| first.starts_with("GET /api/oauth/profile "));
+    let (status, body) = answer.map_or_else(
+        || ("401 Unauthorized", serde_json::json!({"error":"fake-only"})),
+        |body| ("200 OK", body.clone()),
+    );
+    let body = body.to_string();
+    let _ = write!(
+        stream,
+        "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    );
+}
+
 #[cfg(unix)]
 impl Drop for LoginIdentities {
     fn drop(&mut self) {
         self.stop.store(true, std::sync::atomic::Ordering::Relaxed);
-        self.worker.take().unwrap().join().unwrap();
+        // While a failed test unwinds, a second panic here would abort the
+        // whole test binary.
+        if let Err(panic) = self.worker.take().unwrap().join()
+            && !std::thread::panicking()
+        {
+            std::panic::resume_unwind(panic);
+        }
     }
 }

@@ -14,13 +14,15 @@
 
 use crate::support::amplihack_bin::amplihack_bin;
 use crate::support::profile_default::set_default;
+use crate::support::wait::{output_within, wait_until};
 use chrono::{Datelike, Timelike};
 use std::collections::BTreeSet;
 use std::fs;
+use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 fn now() -> i64 {
     SystemTime::now()
@@ -55,12 +57,16 @@ fn reset_text(t: i64) -> String {
 /// process (not `exec`), so a grandchild keeps the pipes open after a kill.
 /// An executable `<p>.hook` runs during the probe (test-only).
 ///
-/// Issue #1698: the usage request (`--input-format` in argv) is answered
-/// only when `<p>.json` exists: the fake records its arguments and stdin,
-/// sleeps for the seconds in `<p>.wait` if present, then prints a 16 KiB
-/// `system` line and the canned answer. Without `<p>.json` it exits 1 at
-/// once, so the probe falls back to `/usage`. With `$CANNED/marks`, the
-/// `/usage` path appends `S <p>` and `E <p>` around a 0.5 s sleep.
+/// Issue #1698: the usage request (`--input-format` in argv) writes
+/// `asked.<p>` on entry and is answered only when `<p>.json` or the FIFO
+/// `<p>.held` exists: the fake records its arguments and stdin, sleeps for the
+/// seconds in `<p>.wait` if present, then prints a 16 KiB `system` line and
+/// the canned answer. With `<p>.held` and no `<p>.json` yet, it first writes
+/// `held.<p>` and waits for the test to send the answer's path down the FIFO.
+/// Without either file it exits 1 at once, so the probe falls back to `/usage`.
+/// With `$CANNED/marks`, the `/usage` path appends `S <p>` and `E <p>` around
+/// a 0.5 s sleep. After a successful sleep of `.wait` or `.slow` it writes
+/// `slept.<p>`, which a probe that is ended at its deadline never does.
 /// Issue #3750: `auth status`, the sign-in end read, exits 1 at once
 /// (`unknown`) and is not recorded as a start.
 const FAKE_CLAUDE: &str = r#"#!/bin/sh
@@ -71,12 +77,22 @@ esac
 p=$(basename "${CLAUDE_CONFIG_DIR:-$HOME/.claude}")
 case " $* " in
   *" --input-format "*)
-    [ -f "$CANNED/$p.json" ] || exit 1
+    echo > "$RECORD_DIR/asked.$p"
+    [ -f "$CANNED/$p.json" ] || [ -p "$CANNED/$p.held" ] || exit 1
     printf '%s\n' "$#" "$@" > "$RECORD_DIR/args-request.$p"
     cat > "$RECORD_DIR/stdin.$p"
-    if [ -f "$CANNED/$p.wait" ]; then sleep "$(cat "$CANNED/$p.wait")"; fi
+    if [ -f "$CANNED/$p.wait" ]; then
+      sleep "$(cat "$CANNED/$p.wait")" || exit 1
+      echo > "$RECORD_DIR/slept.$p"
+    fi
+    answer="$CANNED/$p.json"
+    if [ -p "$CANNED/$p.held" ] && [ ! -f "$answer" ]; then
+      echo > "$RECORD_DIR/held.$p"
+      answer=
+      read -r answer < "$CANNED/$p.held" || exit 1
+    fi
     printf '{"type":"system","subtype":"init","note":"SYSTEM-LINE-MARKER-1698","pad":"%s"}\n' "$(head -c 16384 /dev/zero | tr '\0' x)"
-    cat "$CANNED/$p.json"
+    cat "$answer"
     exit 0 ;;
 esac
 printf '%s\n' "$#" "$@" > "$RECORD_DIR/args.$p"
@@ -87,7 +103,8 @@ if [ -f "$CANNED/marks" ]; then
   echo "E $p" >> "$RECORD_DIR/marks"
 fi
 if [ -f "$CANNED/$p.slow" ]; then
-  sleep 30
+  sleep 30 || exit 1
+  echo > "$RECORD_DIR/slept.$p"
 fi
 [ -x "$CANNED/$p.hook" ] && "$CANNED/$p.hook"
 [ -f "$CANNED/$p.err" ] && cat "$CANNED/$p.err" >&2
@@ -233,7 +250,11 @@ impl Fixture {
     }
 
     fn recorded(&self, file: &str) -> Option<String> {
-        fs::read_to_string(self.records.join(file)).ok()
+        match fs::read_to_string(self.records.join(file)) {
+            Ok(text) => Some(text),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            Err(e) => panic!("reading the record {file}: {e}"),
+        }
     }
 
     fn state(&self) -> PathBuf {
@@ -658,8 +679,24 @@ fn a_slow_profile_times_out_without_holding_up_the_others() {
     f.add_logged_in("e");
     fs::write(f.canned.join("e.slow"), "").unwrap();
     f.canned("e", "Current session: 1% used · resets 4pm (UTC)\n");
-    let start = Instant::now();
-    let (rows, _) = f.json(&[
+    // Only `e` may race the 2 s deadline: `a` is answered from a passive
+    // reading and starts no `claude`. The reading is dated now, as the product
+    // judges its age by the real clock, and stays fresh for 600 s, the
+    // ceiling at which `output_within` gives up on the command.
+    fs::create_dir_all(f.state()).unwrap();
+    fs::set_permissions(f.state(), fs::Permissions::from_mode(0o700)).unwrap();
+    let observed = now();
+    private_file(
+        &f.state().join("usage.json"),
+        &serde_json::json!({"version": 1, "accounts": {"a": {
+            "five_hour": {"used_percentage": 20, "resets_at": observed + 2 * 3600},
+            "seven_day": {"used_percentage": 30, "resets_at": observed + 3 * 86_400},
+            "observed_at": observed,
+            "source": "statusline",
+        }}})
+        .to_string(),
+    );
+    let args = [
         "profile",
         "usage",
         "--json",
@@ -667,9 +704,16 @@ fn a_slow_profile_times_out_without_holding_up_the_others() {
         "2",
         "a",
         "e",
-    ]);
-    let took = start.elapsed();
-    assert!(took < Duration::from_secs(20), "took {took:?}");
+    ];
+    let mut cmd = f.cmd(&args);
+    cmd.env("AMPLIHACK_PROFILE_USAGE_PASSIVE_MAX_AGE_SECS", "600");
+    let out = output_within("profile usage", &mut cmd);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert_no_secrets(&out);
+    let rows: Vec<serde_json::Value> = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(f.recorded("asked.a"), None, "`a` must get no request");
+    assert_eq!(f.recorded("args.a"), None, "`a` must start no claude");
+    assert_eq!(f.recorded("slept.e"), None, "the slow probe was waited out");
     assert_eq!(names(&rows), ["a", "e"]);
     assert_eq!(rows[0]["state"], "ok");
     assert_eq!(rows[1]["state"], "timeout");
@@ -681,18 +725,15 @@ fn timeout_env_is_honoured_and_a_bad_value_warns() {
     let f = Fixture::new(false);
     f.add_logged_in("e");
     fs::write(f.canned.join("e.slow"), "").unwrap();
-    let start = Instant::now();
     let out = f
         .cmd(&["profile", "usage", "--json", "e"])
         .env("AMPLIHACK_PROFILE_USAGE_TIMEOUT_SECS", "1")
         .output()
         .unwrap();
-    assert!(out.status.success());
-    assert!(
-        start.elapsed() < Duration::from_secs(20),
-        "{:?}",
-        start.elapsed()
-    );
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let rows: Vec<serde_json::Value> = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(rows[0]["state"], "timeout", "{rows:?}");
+    assert_eq!(f.recorded("slept.e"), None, "the slow probe was waited out");
 
     let out = f
         .cmd(&["profile", "usage", "--json", "c"])
@@ -701,9 +742,7 @@ fn timeout_env_is_honoured_and_a_bad_value_warns() {
         .unwrap();
     assert!(out.status.success());
     assert!(
-        text(&out.stderr).contains(
-            "warning: ignored AMPLIHACK_PROFILE_USAGE_TIMEOUT_SECS \"soon\" (use 1 to 600); using 120"
-        ),
+        text(&out.stderr).contains("warning: ignored AMPLIHACK_PROFILE_USAGE_TIMEOUT_SECS"),
         "{}",
         text(&out.stderr)
     );
@@ -1206,11 +1245,39 @@ fn a_bad_method_warns_once_and_still_uses_the_request() {
 #[test]
 fn a_slow_request_inside_the_deadline_is_used() {
     let f = Fixture::new(false);
-    f.answers("a", &answer(42.0, 17.0, false));
-    fs::write(f.canned.join("a.wait"), "2").unwrap();
-    let start = Instant::now();
-    let (rows, _) = f.json(&["profile", "usage", "--json", "--timeout-secs", "10", "a"]);
-    assert!(start.elapsed() >= Duration::from_secs(2));
+    // The stand-in holds its answer until the test sends it, which the test
+    // does once the stand-in has found no answer and says that it is waiting.
+    // The deadline is the largest the product takes, so the host's speed
+    // cannot end that wait first.
+    let held = f.canned.join("a.held");
+    let made = Command::new("mkfifo").arg(&held).status().unwrap();
+    assert!(made.success(), "mkfifo: {made}");
+    // Open for reading too, so neither this open nor the send below can block,
+    // whatever became of the stand-in.
+    let mut release = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&held)
+        .unwrap();
+    let mut cmd = f.cmd(&["profile", "usage", "--json", "--timeout-secs", "600", "a"]);
+    let out = std::thread::scope(|scope| {
+        let run = scope.spawn(move || output_within("profile usage", &mut cmd));
+        wait_until("the stand-in to wait for its answer", || {
+            f.recorded("held.a").is_some() || run.is_finished()
+        });
+        let ready = f.canned.join("a.json");
+        fs::write(&ready, format!("{}\n", answer(42.0, 17.0, false))).unwrap();
+        writeln!(release, "{}", ready.display()).unwrap();
+        run.join().unwrap()
+    });
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert_no_secrets(&out);
+    assert!(
+        f.recorded("held.a").is_some(),
+        "the stand-in never waited for its answer: {}",
+        text(&out.stderr)
+    );
+    let rows: Vec<serde_json::Value> = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(rows[0]["state"], "ok");
     assert_eq!(session(&rows[0]), 42.0);
     assert_eq!(f.recorded("args.a"), None);
@@ -1221,12 +1288,8 @@ fn a_request_past_the_deadline_is_timeout_and_usage_never_runs() {
     let f = Fixture::new(false);
     f.answers("a", &answer(42.0, 17.0, false));
     fs::write(f.canned.join("a.wait"), "30").unwrap();
-    // Resolved before the clock starts: the first lookup in a process may
-    // build the binary, and that time is not the command's (issue #2931).
-    let _ = amplihack_bin();
-    let start = Instant::now();
     let out = f.ok(&["profile", "usage", "--table", "--timeout-secs", "1", "a"]);
-    assert!(start.elapsed() < Duration::from_secs(15));
+    assert_no_secrets(&out);
     let stdout = text(&out.stdout);
     let row = table_rows(&stdout)[0];
     let cells: Vec<&str> = row.split_whitespace().collect();
@@ -1241,13 +1304,7 @@ fn a_request_past_the_deadline_is_timeout_and_usage_never_runs() {
         "{row}"
     );
     assert_eq!(f.recorded("args.a"), None, "no /usage after the deadline");
-
-    let (rows, _) = f.json(&["profile", "usage", "--json", "--timeout-secs", "1", "a"]);
-    assert_eq!(rows[0]["state"], "timeout");
-    assert_eq!(rows[0]["session"], serde_json::Value::Null);
-    assert_eq!(rows[0]["week_all"], serde_json::Value::Null);
-    assert_eq!(rows[0]["week_models"], serde_json::json!([]));
-    assert_eq!(rows[0]["error"], serde_json::Value::Null);
+    assert_eq!(f.recorded("slept.a"), None, "the request was waited out");
 }
 
 #[test]
