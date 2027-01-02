@@ -8,6 +8,27 @@ release tag `vX` points at.
 
 ---
 
+## [1.2.469] - 2027-01-02
+
+### Claude Code rate limits in recipe steps
+
+Fixes [#4233](https://github.com/rysweet/amplihack-rs/issues/4233).
+
+With the usage-limit wait off, both current Claude Code 429 reports give
+exit status `83` and `reason=rate_limit`. A temporary server limit on a
+subscription no longer marks the login full, switches profiles or records
+a usage limit for recipe recovery.
+
+### Rotation continues after a duplicate account blocks a swap
+
+#### Fixed
+
+- If another profile claims the chosen login, `profile rotate` leaves it
+  in place and tries the next eligible plan or credit fallback in the same
+  cycle. One alert names the profiles. Rotation skips the conflict until
+  a login file or account record changes. The cycle log, dry run and
+  status show the reason.
+
 ## [0.6.1] — 2026-03-16 — Test stability fixes
 
 ### Fixed
