@@ -70,8 +70,10 @@ and exit 1.
 ### What a session is
 
 The projects root is `~/.claude/projects`, resolved once. `CLAUDE_CONFIG_DIR`
-does not change it, and there is no option to. A missing root means zero
-sessions and exit 0.
+does not change it, and there is no option to. `archive` first checks whether
+DEST [overlaps the projects root](#destination-layout). If the check passes
+and the root is missing, `archive` reports zero sessions and exits 0 without
+preparing DEST.
 
 | Path | Treated as |
 |------|------------|
@@ -390,13 +392,16 @@ The commands check DEST as follows:
 | DEST is a directory owned by you and not writable by group or others. A DEST you named that is a symlink is checked at its target. | `archive --apply`, when the projects root exists, and `restore` | `destination <DEST> is not private (must be your own directory, not writable by group or others)` |
 | `<DEST>/<project>/` is a real directory owned by you. | `archive --apply`, for each project it archives a session of | The session fails with `archive directory not private`. |
 
+When the projects root is missing, `archive` still checks for overlap. If
+that check passes, it reports zero sessions and exits 0 without preparing
+DEST.
+
 DEST may be a symbolic link to a directory elsewhere. When the projects root
 exists, `archive --apply` creates a missing DEST with mode `0700`. If DEST is a
 link whose target is missing, for example on a drive that is not mounted,
 nothing is created through the link: `archive --apply` prints
 `cannot prepare <DEST> (a link whose target is missing: <target>)`, keeps the
-originals and exits 1. Without a projects root it reports zero sessions and
-neither creates nor checks DEST. `restore` never creates DEST. Archives are not
+originals and exits 1. `restore` never creates DEST. Archives are not
 encrypted; their privacy rests on these modes.
 
 Only DEST itself is checked, not its parent directories. Do not put DEST in
@@ -570,13 +575,14 @@ that directory for the daily run and for `restore` as well, set
 
 ## Messages
 
-Every path and name in a message has its control characters escaped. Error
-detail is reduced to one of `permission denied`, `not found`,
-`already exists`, `disk full` or `I/O error`, shown as `<kind>` below. The
-one exception is a registry that exists but cannot be loaded: then the
-reason is the agent registry's own fixed message, shown as `<reason>`.
+The messages in the table go to stderr. Control characters in paths and
+names are escaped.
 
-Every message below goes to stderr. The tests check these strings exactly.
+Where `<kind>` appears, it stands for `permission denied`, `not found`,
+`already exists`, `disk full` or `I/O error`. If the agent registry exists
+but cannot be loaded, `<reason>` gives the registry's own fixed message.
+If DEST is a link whose target is missing, `<target>` gives the path stored
+in the link.
 
 | Message | Meaning |
 |---------|---------|
