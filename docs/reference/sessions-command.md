@@ -391,10 +391,13 @@ The commands check DEST as follows:
 | `<DEST>/<project>/` is a real directory owned by you. | `archive --apply`, for each project it archives a session of | The session fails with `archive directory not private`. |
 
 DEST may be a symbolic link to a directory elsewhere. When the projects root
-exists, `archive --apply` creates a missing DEST with mode `0700`. Without a
-projects root it reports zero sessions and neither creates nor checks DEST.
-`restore` never creates DEST. Archives are not encrypted; their privacy rests
-on these modes.
+exists, `archive --apply` creates a missing DEST with mode `0700`. If DEST is a
+link whose target is missing, for example on a drive that is not mounted,
+nothing is created through the link: `archive --apply` prints
+`cannot prepare <DEST> (a link whose target is missing: <target>)`, keeps the
+originals and exits 1. Without a projects root it reports zero sessions and
+neither creates nor checks DEST. `restore` never creates DEST. Archives are not
+encrypted; their privacy rests on these modes.
 
 Only DEST itself is checked, not its parent directories. Do not put DEST in
 a world-writable directory that lacks the sticky bit, where another user
@@ -596,6 +599,7 @@ Every message below goes to stderr. The tests check these strings exactly.
 | `cannot read live sessions in <path> (<kind>); nothing archived` | The [live check](#live-sessions) failed closed. |
 | `cannot read live sessions in <path> (<reason>); nothing archived` | An agent registry exists but could not be loaded; see [Live sessions](#live-sessions). |
 | `cannot prepare <path> (<kind>)` | DEST, its lock or its manifest could not be created or opened. |
+| `cannot prepare <DEST> (a link whose target is missing: <target>)` | `archive --apply`: DEST is a symbolic link to `<target>`, which does not resolve. Nothing created; originals kept. See [Destination layout](#destination-layout). |
 | `cannot remove <path> (<kind>)` | A crash leftover could not be removed. The run goes on. |
 | `cannot read the current directory for a relative destination` | `--dest` is relative and the current directory is gone. Nothing read. |
 | `another sessions archive run is in progress (lock: <path>)` | The [lock](#lock) is held. Nothing changed. |
