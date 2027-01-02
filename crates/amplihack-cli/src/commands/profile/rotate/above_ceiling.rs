@@ -25,8 +25,9 @@
 //! At equality, avoid moving onto it from a login it would yield back to.
 //!
 //! The fallback hook judges the live login on its measured figures, as this
-//! pass does, so a forecast alone never spends credits. It may move only onto
-//! fallback plan room that would keep the work ([`fallback_keeps`]).
+//! pass does, so a forecast alone never spends credits. A forecast may move
+//! the work only onto fallback plan room that the plan rules of the cycle
+//! would take, and that would keep it ([`fallback_keeps`]).
 //!
 //! When the measured move is due and the live login has no room or cannot
 //! last, try plan room before the fallback hook, above the ceiling too and
@@ -87,8 +88,10 @@ use crate::commands::profile::name::ProfileName;
 use amplihack_utils::organisation_affinity::{Candidate, preference_permitted};
 
 /// The named fallback can spend even when there is no marked overflow
-/// tier. Use its judgement of live room, but only for a move already due
-/// on the measured reading or a limit event, never the outlook alone.
+/// tier, so plan room is tried before it. Only for a move already due on
+/// the measured reading or a limit event, off a live login with no room
+/// (`room`, where a login that cannot last counts as none), never on the
+/// outlook alone.
 pub(in crate::commands::profile::rotate) fn before_fallback(
     input: &OverflowInput<'_>,
     room: LiveRoom,
@@ -166,17 +169,22 @@ fn yields_back(snap: &Snap, input: &OverflowInput<'_>, fallback: &Measured) -> b
 }
 
 /// Whether the named fallback has plan room that would keep the work: the
-/// only move onto it that a forecast alone may make.
+/// only move onto it that a forecast alone may make. It is a plan target the
+/// decision found `eligible`, apart from its rank: no limit event names it,
+/// it can last to the next move, it has room and it would not hand the work
+/// straight back.
 pub(in crate::commands::profile::rotate) fn fallback_keeps(
     snap: &Snap,
     input: &OverflowInput<'_>,
+    eligible: &[bool],
 ) -> bool {
     let s = input.settings;
-    input
-        .candidates
-        .iter()
-        .find(|c| s.credit_fallback.is(&c.name))
-        .is_some_and(|c| (plan_room(s, c) || above_room(s, c)) && !yields_back(snap, input, c))
+    input.candidates.iter().zip(eligible).any(|(c, ok)| {
+        *ok && s.credit_fallback.is(&c.name)
+            && plan_target(input, c)
+            && (plan_room(s, c) || above_room(s, c))
+            && !yields_back(snap, input, c)
+    })
 }
 
 /// A live fallback on plan room yields at the ceiling itself, even when

@@ -3343,12 +3343,14 @@ target below it. [Weekly room above the ceiling](../reference/profile-command.md
 also counts before credits. The named credit fallback ranks last in that
 group, including on the way off overflow. A forecast alone never
 spends credits: while the live login has room as measured, the host does
-not leave it for the fallback's credits. When a move is due on the measured
-reading and the live login has no room or cannot last until the next move,
-the rotator checks the other plan logins first. Even if the live rate
-predicts a full week soon, a stored target gets the usual confirmation. Check the `reread:` line
-for the fresh figures and the `credit fallback` line for the login
-chosen instead.
+not leave it for the fallback's credits. It leaves such a login for the
+fallback's plan room only when the plan rules would take the fallback as a
+target, and logs `credit fallback <name> taken on its own plan room`. When a
+move is due on the measured reading and the live login has no room or cannot
+last until the next move, the rotator checks the other plan logins first.
+Even if the live rate predicts a full week soon, a stored target gets the
+usual confirmation. Check the `reread:` line for the fresh figures and the
+`credit fallback` line for the login chosen instead.
 
 Not every plan login is measured. One with a session on it, or leased,
 hosting, parked or with no account, is skipped; one whose probe failed gave

@@ -48,7 +48,9 @@ pub(super) struct Passes<'a> {
     /// Whether a login is no target of its own account, for the due models given.
     pub out: &'a dyn Fn(&Measured, &[String]) -> bool,
     pub may_cross: bool,
-    /// A measured move is due and the named fallback counts the live login out.
+    /// A measured move is due off a live login with no room, or one that
+    /// cannot last, and a fallback is named: try plan room before it
+    /// (`above_ceiling::before_fallback`).
     pub before_fallback: bool,
     /// Issue #3885: the logins with no way back (`live_model_week::way_back`),
     /// and whether the live login is itself room, which alone keeps them out.

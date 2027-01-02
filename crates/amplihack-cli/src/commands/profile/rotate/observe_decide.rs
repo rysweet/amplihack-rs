@@ -15,7 +15,7 @@ use super::super::log::msg;
 use super::super::overflow::{OverflowInput, Tag, near};
 use super::super::settings::credit_fallback_hook as fallback;
 use super::super::{credit_pointer::pointable, key_check, sign_in_end};
-use super::{Measurement, Snap, affinity, live_model_week as week};
+use super::{Measurement, Snap, affinity, affinity::above_ceiling, live_model_week as week};
 use crate::commands::profile::ProfileError;
 use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::overflow::PLATFORM_TIER;
@@ -192,7 +192,7 @@ pub(in crate::commands::profile::rotate) fn decide_with(
         |c: &Measured| !is_overflow(&c.name) && ctx.live_series.runs_out(live_name, c, s, t);
     let live_short = live_m.as_ref().is_some_and(short);
     let before_fallback =
-        affinity::above_ceiling::before_fallback(&input, uncounted_room.unless_short(live_short));
+        above_ceiling::before_fallback(&input, uncounted_room.unless_short(live_short));
     let short_target = |c: &Measured| short(c) && !(before_fallback && near::weekly_room(s, c));
     let no_target = |c: &Measured, due: &[String]| {
         let spent =
@@ -238,7 +238,7 @@ pub(in crate::commands::profile::rotate) fn decide_with(
         live: live_name,
         live_marked: on_overflow || live_over,
         live_room: uncounted_room,
-        forecast_move: live_short && affinity::above_ceiling::fallback_keeps(snap, &input),
+        forecast_move: live_short && above_ceiling::fallback_keeps(snap, &input, &eligible),
         live_evidence: passes::live_evidence(ctx, live_name, uncounted_room, limits, &probe, t),
         live_spend_limit: probe.spend_limit,
         live_ended: snap.ended_owner.is_some(),
@@ -286,8 +286,7 @@ pub(in crate::commands::profile::rotate) fn decide_with(
         .or_else(|| declined.map(|m| msg::model_declined(live_name, &m)))
         .or_else(|| sign_in_end::no_target(snap, s, t, &decision));
     // D15: a relief move onto a login past a threshold is a plan-room swap.
-    let decision =
-        affinity::above_ceiling::relief(s, decision, &measured, verdict.above_ceiling.as_ref());
+    let decision = above_ceiling::relief(s, decision, &measured, verdict.above_ceiling.as_ref());
     // A damped move off credits is a stay on them.
     let tag = match (&decision, verdict.tag) {
         (Decision::Stay, Some(Tag::Out)) => Some(Tag::On),
