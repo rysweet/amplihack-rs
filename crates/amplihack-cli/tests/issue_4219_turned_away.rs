@@ -8,8 +8,8 @@
 #![cfg(unix)]
 
 use crate::issue_1618_fixture::{
-    Fixture, LIMIT_TEXT, SPEND_TEXT, WEEKLY_TEXT, claude_stdout, describe, executable,
-    private_file, text, wait_lines,
+    Fixture, LIMIT_TEXT, REJECTED_429, SPEND_TEXT, SUBSCRIPTION_429, WEEKLY_TEXT, claude_stdout,
+    describe, executable, private_file, text, wait_lines,
 };
 use crate::issue_1618_wait_profiles::{switch_on, with_profiles};
 use std::process::Output;
@@ -201,6 +201,87 @@ fn a_rate_limit_is_turned_away_only_with_the_wait_off() {
     let f = Fixture::new();
     let out = step(&f, RATE_429, "1", "1");
     assert_own_status(&f, &out, 1);
+}
+
+fn check_client_429(line: &str) {
+    let f = Fixture::new();
+    let mut c = f.step();
+    c.env("AMPLIHACK_USAGE_LIMIT_WAIT", "0")
+        .env("LIMIT_MESSAGE", "")
+        .env("STDOUT_TEXT", format!("{line}\n\n"));
+    assert_turned_away(&f, &f.run(&mut c), "reason=rate_limit");
+
+    let f = Fixture::new();
+    let diagnostic = format!("warning\n{line}\nclosing");
+    assert_turned_away(&f, &step(&f, &diagnostic, "0", "1"), "reason=rate_limit");
+
+    let f = Fixture::new();
+    let out = step(&f, line, "1", "1");
+    assert_own_status(&f, &out, 1);
+    assert!(wait_lines(&out).is_empty(), "{}", describe(&out));
+}
+
+#[test]
+fn client_429_request_rejected() {
+    check_client_429(REJECTED_429);
+}
+
+#[test]
+fn client_429_subscription() {
+    check_client_429(SUBSCRIPTION_429);
+}
+
+fn auto_switch_step(f: &Fixture, message: &str, answer: &str) -> Output {
+    switch_on(f);
+    let mut c = f.step();
+    c.env("AMPLIHACK_USAGE_LIMIT_WAIT", "0")
+        .env("AMPLIHACK_CLAUDE_PROFILE", "X")
+        .env("CLAUDE_CONFIG_DIR", f.profiles.join("X"))
+        .env("LIMIT_MESSAGE", message)
+        .env("STDOUT_TEXT", answer);
+    f.run(&mut c)
+}
+
+#[test]
+fn client_429_does_not_mark_the_login_full() {
+    let f = with_profiles();
+    let out = auto_switch_step(&f, SUBSCRIPTION_429, "");
+    assert!(
+        !f.profiles.join(".auto-switch.d/usage.json").exists(),
+        "{}",
+        describe(&out)
+    );
+}
+
+#[test]
+fn client_429_does_not_move_the_step_to_another_login() {
+    let f = with_profiles();
+    let out = auto_switch_step(&f, SUBSCRIPTION_429, "");
+    assert_eq!(f.call("0", 1)["PROFILE"], "X");
+    assert_turned_away(&f, &out, "reason=rate_limit");
+}
+
+#[test]
+fn client_429_in_the_middle_of_an_answer_keeps_the_original_failure() {
+    for line in [REJECTED_429, SUBSCRIPTION_429] {
+        for answer in [
+            format!("{line}\nThe task is unfinished."),
+            format!("The log said {line}"),
+        ] {
+            let f = with_profiles();
+            let out = auto_switch_step(&f, "", &answer);
+            assert_own_status(&f, &out, 1);
+        }
+    }
+}
+
+#[test]
+fn client_429_beside_a_real_usage_limit_still_moves_the_step() {
+    let f = with_profiles();
+    let out = auto_switch_step(&f, LIMIT_TEXT, SUBSCRIPTION_429);
+    assert!(out.status.success(), "{}", describe(&out));
+    assert_eq!(f.call("0", 2)["PROFILE"], "Y");
+    assert!(f.profiles.join(".auto-switch.d/usage.json").is_file());
 }
 
 #[test]

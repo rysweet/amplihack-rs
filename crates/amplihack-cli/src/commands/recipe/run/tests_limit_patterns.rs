@@ -502,3 +502,44 @@ fn the_marker_a_429_line_is_classified_by_is_the_one_that_starts_it() {
         );
     }
 }
+
+#[test]
+fn client_429_does_not_make_a_recipe_retry_or_hide_an_independent_limit() {
+    let line =
+        "API Error: Server is temporarily limiting requests (not your usage limit) · Rate limited";
+    for text in [
+        "API Error: Request rejected (429) · Rate limited".to_string(),
+        line.to_string(),
+        format!("[step] {line}\nThe log said {line}"),
+    ] {
+        assert_eq!(
+            classify_failure_text(&text),
+            (FailureClass::Indeterminate, None),
+            "{text}"
+        );
+    }
+    for text in [
+        format!("Claude AI usage limit reached|1792337400\n{line}"),
+        format!("{line}\nYou've hit your usage limit."),
+        format!("{line} · usage limit reached"),
+        "Other text (not your usage limit)".to_string(),
+    ] {
+        assert_eq!(
+            classify_failure_text(&text),
+            (FailureClass::UsageLimit, Some("usage limit")),
+            "{text}"
+        );
+    }
+}
+
+#[test]
+fn client_429_requires_the_clients_prefix_and_separator() {
+    for line in [
+        "API Error: Request rejected (403) · Access denied",
+        "API Error: Request rejected (4290) · Other status",
+        "API Error: Request rejected (429) was quoted here",
+        "API Error: Server is temporarily limiting requests (not your usage limit) in this example",
+    ] {
+        assert!(!rate_limit(line.as_bytes(), b""), "{line}");
+    }
+}
