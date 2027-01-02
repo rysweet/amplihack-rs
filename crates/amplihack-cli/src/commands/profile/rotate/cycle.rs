@@ -205,7 +205,7 @@ fn cycle_steps(ctx: &mut Ctx, mode: Mode) -> Result<CycleOutcome, ProfileError> 
         Verdict::Reconsidered { m, fresh, line } => {
             out.emit(t, &line);
             first = *fresh;
-            *super::spend_blocks::credit_entry::hold(ctx, &first, m)
+            *m
         }
         Verdict::Skip(why) => return record::skipped(ctx, &mut out, &why, m.measured_at, t),
     };
