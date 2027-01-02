@@ -731,9 +731,12 @@ Equivalent config key: `recipe.snippet_bytes` in `~/.amplihack/config`.
 **Read by:** `amplihack recipe run`
 
 Total attempts — the first try plus retries — made when a recipe run fails with
-an **unambiguously transient transport fault** (HTTP 529/503/502/500/429, a
-reset connection, a socket timeout). Nothing else is retried: a failing test, a
-missing binary, or a policy refusal is terminal on the first attempt.
+an **unambiguously transient transport fault** (HTTP 529/503/502/500, a reset
+connection, a socket timeout). A 429 counts only in the wordings that the
+[classification](./transient-failure-retry.md#classification) lists, and neither
+of the two current Claude Code 429 messages is retried on its own. Nothing else
+is retried: a failing test, a missing binary, or a policy refusal is terminal on
+the first attempt.
 
 Values above `10` are clamped to `10`; `1` disables the retry entirely. Unset,
 empty, `0`, and unparsable values fall back to the default.
