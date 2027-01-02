@@ -183,6 +183,17 @@ pub(crate) enum LimitKind {
 }
 
 impl LimitKind {
+    /// The one word a log line's `limit=` or `kind=` field names this kind
+    /// with.
+    pub(crate) fn token(self) -> &'static str {
+        match self {
+            LimitKind::Session => "session",
+            LimitKind::Weekly => "weekly",
+            LimitKind::Spend => "spend",
+            LimitKind::Credits => "credits",
+        }
+    }
+
     /// The words a log line names this kind with: fixed text, one per
     /// variant. `Spend`'s wording is what 1.2.193 wrote, so the spend ALERT
     /// line is unchanged byte for byte.
@@ -1003,9 +1014,10 @@ pub(crate) fn reset_hint(text: &str) -> Option<String> {
 /// #2857): a whole line of stderr, or the last non-empty line of the stdout
 /// tail.
 ///
-/// This answers one question, asked at one place: the retry a limit wait
+/// The launcher's supervisor asks it in two places: the retry a limit wait
 /// earned came back rejected at once, so the signal that ended that wait was
-/// wrong. Nothing else in the runner reads it. A 429 stays what the
+/// wrong; and a recipe step with the wait off failed, which is then reported
+/// as turned away. The runner's own classifier does not read it. A 429 stays what the
 /// classifier calls it, a transient transport fault that clears in seconds,
 /// and the wait's own reader of limit messages still ignores it.
 ///

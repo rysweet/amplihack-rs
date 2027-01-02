@@ -110,6 +110,7 @@ pub(crate) fn line(e: &Event) -> String {
 /// is one. A log that cannot be appended to changes nothing.
 pub(crate) fn emit(e: &Event) {
     let line = line(e);
+    crate::commands::profile::attempt::end_client_line();
     eprintln!("{line}");
     let _ = crate::commands::profile::limit_wait::append_recipe_log(
         crate::commands::profile::limit_wait::RECIPE_LOG_ENV,

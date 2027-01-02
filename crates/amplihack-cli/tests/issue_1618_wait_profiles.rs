@@ -10,7 +10,7 @@
 //!   because the retry runs under the inherited profile. A candidate's
 //!   weekly or spend limit does not cancel that wait.
 //! - D7: with the wait disabled, auto-switch's last failure is passed up
-//!   with one `skipped reason=disabled` line.
+//!   with one `skipped reason=disabled` line, as a turned-away launch.
 //! - With no inherited profile but a `.default` pointer, the wait watches
 //!   the pointed-to profile's login, the one the launch uses.
 //! - A prompt piped on stdin is copied as it arrives, so auto-switch reruns
@@ -207,9 +207,19 @@ fn d7_disabled_with_a_profile_writes_one_skipped_line_and_passes_the_failure_up(
         .env("LIMIT_PROFILE", "")
         .env("AMPLIHACK_USAGE_LIMIT_WAIT", "0");
     let out = f.run(&mut c);
-    assert_eq!(out.status.code(), Some(1), "{}", describe(&out));
+    assert_eq!(out.status.code(), Some(83), "{}", describe(&out));
     assert_eq!(f.count("0"), 2, "X then Y, no wait");
     assert_eq!(wait_lines(&out), vec!["skipped reason=disabled"]);
+    assert_eq!(
+        text(&out.stderr)
+            .lines()
+            .filter(|l| l.starts_with("amplihack.launch.turned_away "))
+            .collect::<Vec<_>>(),
+        vec![
+            "amplihack.launch.turned_away reason=usage_limit kind=session \
+             reset=2026-10-18T15:30:00Z"
+        ]
+    );
     assert!(text(&out.stderr).contains("session limit"));
 }
 

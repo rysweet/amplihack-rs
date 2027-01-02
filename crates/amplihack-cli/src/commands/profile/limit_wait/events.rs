@@ -171,13 +171,7 @@ where
 /// The `limit=` value of a `start` line (issue #3754): a closed set, and
 /// `unknown` when nothing names the window.
 fn limit_token(limit: Option<LimitKind>) -> &'static str {
-    match limit {
-        Some(LimitKind::Session) => "session",
-        Some(LimitKind::Weekly) => "weekly",
-        Some(LimitKind::Spend) => "spend",
-        Some(LimitKind::Credits) => "credits",
-        None => UNKNOWN,
-    }
+    limit.map_or(UNKNOWN, LimitKind::token)
 }
 
 /// A `start` line's body, with `who` naming the harness or the account.

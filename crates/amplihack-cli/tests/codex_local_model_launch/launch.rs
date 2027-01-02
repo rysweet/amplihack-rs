@@ -651,3 +651,28 @@ fn a_local_launch_does_no_plugin_work() {
         "no plugin calls: {calls}"
     );
 }
+
+/// A local model changes nothing: `amplihack codex` passes a limited Codex's
+/// status through and writes no turned-away line.
+#[test]
+fn a_local_step_that_meets_a_limit_keeps_the_client_status() {
+    let f = Fixture::new();
+    crate::support::exec_stub::write_executable(
+        &f.tools().join("codex"),
+        "#!/bin/sh\ncase \"$1\" in --version) echo 'codex-cli 0.166.0'; exit 0;; esac\n\
+         cat > /dev/null\necho \"You've hit your usage limit.\" >&2\nexit 1\n",
+        0o700,
+    );
+    let launch = f.local(NAME, &["exec", "-"]);
+    assert_eq!(launch.out.status.code(), Some(1), "{}", launch.stderr());
+    assert!(
+        launch.stderr().contains("usage limit"),
+        "{}",
+        launch.stderr()
+    );
+    assert!(
+        !launch.stderr().contains("amplihack.launch.turned_away"),
+        "{}",
+        launch.stderr()
+    );
+}

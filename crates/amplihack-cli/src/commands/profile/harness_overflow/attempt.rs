@@ -130,6 +130,9 @@ pub(crate) fn overflow_attempt(
         Some("usage_limit")
     } else if output.login_rejected() {
         Some("login_rejected")
+    } else if attempt.turned_away() {
+        // Its own launcher found no program to run: no turn began.
+        Some("program_unavailable")
     } else {
         None
     };

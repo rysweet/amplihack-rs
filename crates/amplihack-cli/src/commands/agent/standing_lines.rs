@@ -32,7 +32,7 @@ pub(super) fn exit_reason(result: &anyhow::Result<()>) -> String {
     let Err(e) = result else {
         return "exit-status-0".to_string();
     };
-    let Some(code) = crate::command_error::exit_code(e) else {
+    let Some(code) = crate::command_error::child_exit_code(e) else {
         return "launch-failed".to_string();
     };
     match code {

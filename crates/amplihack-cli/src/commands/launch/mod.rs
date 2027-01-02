@@ -160,6 +160,7 @@ use power_steering::maybe_prompt_re_enable_power_steering_with;
 
 use crate::binary_finder::BinaryInfo;
 use crate::bootstrap;
+use crate::commands::turned_away;
 use crate::docker::{DockerDetector, DockerManager};
 use crate::env_builder::EnvBuilder;
 use crate::launcher::ManagedChild;
@@ -641,7 +642,7 @@ fn run_launch_core(
     let codex_binary = if tool == "codex" && prevalidated_binary.is_none() {
         Some(
             bootstrap::ensure_tool_available(tool, override_origin)
-                .with_context(|| missing_binary_context(tool))?,
+                .map_err(|error| program_unavailable(tool, error))?,
         )
     } else {
         None
@@ -697,7 +698,7 @@ fn run_launch_core(
                     ) {
                         return Err(gate);
                     }
-                    return Err(error.context(missing_binary_context(tool)));
+                    return Err(program_unavailable(tool, error));
                 }
             },
         },
@@ -1084,6 +1085,8 @@ fn run_launch_core(
         };
         // Issues #3641 and #3643: the last change to the child's environment.
         step_settings.apply(&mut cmd);
+        // What a supervisor said to this launcher is not the client's.
+        turned_away::scrub(&mut cmd);
 
         // Spawn child in its own process group.
         //
@@ -1128,7 +1131,7 @@ fn run_launch_core(
                 // The tool and its package, not claude's: this path runs for
                 // copilot and codex too.
                 let package = crate::bootstrap::npm_package_for_install(tool).unwrap_or(tool);
-                anyhow::bail!(
+                let error = anyhow::anyhow!(
                     "{}",
                     crate::launcher::enrich_spawn_error(
                         raw_os_error,
@@ -1138,6 +1141,14 @@ fn run_launch_core(
                             .rejection_report(tool, package),
                     )
                 );
+                let missing = err
+                    .downcast_ref::<std::io::Error>()
+                    .is_some_and(|e| e.kind() == std::io::ErrorKind::NotFound);
+                return Err(if missing {
+                    turned_away::launch_error(turned_away::Reason::ProgramUnavailable, error)
+                } else {
+                    error
+                });
             }
         };
 
@@ -1559,12 +1570,17 @@ fn preflight_proxy_binary(
         amplihack_utils::litellm_proxy::CliTarget::RustyClawd => ("RustyClawd", "rustyclawd"),
     };
     let rejection_report = resolution.rejection_report(tool, package);
-    let resolved = resolution.target.ok_or_else(|| {
-        anyhow::anyhow!(
-            "{display_name} capability could not be verified before external LiteLLM launch:\n{}",
-            rejection_report
-        )
-    })?;
+    // No runnable target at all: the turn never began. A target that is
+    // there and fails the checks below is an ordinary refusal.
+    let Some(resolved) = resolution.target else {
+        return Err(turned_away::launch_error(
+            turned_away::Reason::ProgramUnavailable,
+            anyhow::anyhow!(
+                "{display_name} capability could not be verified before external LiteLLM launch:\n{}",
+                rejection_report
+            ),
+        ));
+    };
     let binary = BinaryInfo {
         name: tool.to_string(),
         path: resolved.path,
@@ -1585,12 +1601,15 @@ fn revalidate_proxy_binary(
 ) -> Result<()> {
     let resolution = amplihack_utils::launch_target::resolve_uncached(tool, override_origin);
     let rejection_report = resolution.rejection_report(tool, tool);
-    let resolved = resolution.target.ok_or_else(|| {
-        anyhow::anyhow!(
-            "routed executable changed after preflight and no longer passes verification:\n{}",
-            rejection_report
-        )
-    })?;
+    let Some(resolved) = resolution.target else {
+        return Err(turned_away::launch_error(
+            turned_away::Reason::ProgramUnavailable,
+            anyhow::anyhow!(
+                "routed executable changed after preflight and no longer passes verification:\n{}",
+                rejection_report
+            ),
+        ));
+    };
     let actual = BinaryInfo {
         name: tool.to_string(),
         path: resolved.path,
@@ -1857,6 +1876,15 @@ fn describe_child_signal(signal: i32) -> String {
         );
     }
     message
+}
+
+/// The launch error for a `tool` of which no runnable program was resolved:
+/// the turn never began, so the launch was turned away.
+fn program_unavailable(tool: &str, error: anyhow::Error) -> anyhow::Error {
+    turned_away::launch_error(
+        turned_away::Reason::ProgramUnavailable,
+        error.context(missing_binary_context(tool)),
+    )
 }
 
 /// Error context for "the tool could not be found", with the one explanation

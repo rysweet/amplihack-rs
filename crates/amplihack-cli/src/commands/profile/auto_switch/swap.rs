@@ -456,9 +456,11 @@ pub(crate) fn sweep_rerun(dir: &Path) {
 pub fn rerun_owner(name: &std::ffi::OsStr) -> Option<u32> {
     let name = name.to_str()?;
     // Issue #1621: an overflow attempt's final message, `<pid>-<n>.final`.
-    let pid = match name
-        .strip_suffix(".out")
-        .or_else(|| name.strip_suffix(".final"))
+    // `<pid>-<n>.refused` is an attempt's confirmation that its launcher
+    // turned it away.
+    let pid = match [".out", ".final", ".refused"]
+        .iter()
+        .find_map(|suffix| name.strip_suffix(suffix))
     {
         Some(stem) => {
             let (pid, n) = stem.split_once('-')?;

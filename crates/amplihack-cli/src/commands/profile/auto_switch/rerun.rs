@@ -24,7 +24,7 @@ use super::state::{Ledger, State};
 use super::takeover::{capacity_candidate, profile_check};
 use super::usage::{Reading, ReadingSource, Window};
 use crate::commands::profile::attempt::{
-    Attempt, Limited, Program, Signals, note_key_error, run_attempt_with_recovery,
+    Attempt, Limited, Program, Signals, end_client_line, note_key_error, run_attempt_with_recovery,
 };
 use crate::commands::profile::harness_overflow::attempt::{
     Ctx, Finished, Overflowed, overflow_attempt,
@@ -40,7 +40,9 @@ use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::rotate;
 use crate::commands::profile::store::ProfileStore;
 use crate::commands::profile::usage_cmd;
+use crate::commands::recipe::run::FailureClass;
 use crate::commands::recipe::run::limit_patterns::Harness;
+use crate::commands::turned_away;
 use anyhow::{Context, Result};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -445,10 +447,10 @@ pub(crate) struct Switch<'a> {
 }
 
 /// Runs a launch that inherited a profile under supervision. `None` when
-/// neither auto-switch nor the wait applies; otherwise as [`run`].
+/// auto-switch is off and this is not a recipe step; otherwise as [`run`].
 ///
 /// `overflow` reads the step's overflow context (issue #1621), and is called
-/// only for a step that is supervised.
+/// only for a supervised step that may wait or has auto-switch on.
 pub(crate) fn supervise(
     store: &ProfileStore,
     inherited: ProfileName,
@@ -456,10 +458,11 @@ pub(crate) fn supervise(
     overflow: impl FnOnce() -> Option<harness_overflow::Step>,
 ) -> Result<Option<i32>> {
     let eff = config::effective(store.root());
-    if !eff.on && !waiter.enabled() {
+    if !eff.on && !waiter.applies() {
         return Ok(None);
     }
-    let waiter = waiter.with_overflow(overflow());
+    let overflow = (eff.on || waiter.enabled()).then(overflow).flatten();
+    let waiter = waiter.with_overflow(overflow);
     // Auto-switch off creates nothing under the profile root (#1618).
     let switch = if eff.on {
         Some(Switch {
@@ -655,6 +658,9 @@ fn attempts(
     // ends overflow for this step, which then goes on as it would have
     // without it and tries no other harness.
     let mut overflow_spent = false;
+    // A signal ended an attempt's client. The turn did work, so the step does
+    // not end as turned away, whatever a later attempt meets.
+    let mut stopped = false;
     let ctx = Ctx {
         exe: &exe,
         rerun_dir: &rerun_dir,
@@ -722,7 +728,11 @@ fn attempts(
         waiter.note_attempt_login(profile.as_ref());
         let attempt = match run_attempt_with_recovery(
             &exe,
-            Program::Step { args: &args, env },
+            Program::Step {
+                args: &args,
+                env,
+                silent: overflow_spent || stopped,
+            },
             &rerun_dir,
             &mut stdin,
             n,
@@ -738,6 +748,7 @@ fn attempts(
             }
             Err(e) => return Err(e),
         };
+        stopped |= attempt.stopped_by_signal();
         // Issues #1700, #3997: a key error on an API-key profile is handed
         // to the next rotate cycle as a one-time event.
         note_key_error(
@@ -776,6 +787,9 @@ fn attempts(
                 && output.login_rejected()
                 && signals.received().is_none()
                 && !stdin.prompt_cut_short();
+            if rejected {
+                end_client_line();
+            }
             if rejected
                 && let Some(step) = overflow.as_deref_mut()
                 && let Some(target) = step.target()
@@ -798,10 +812,51 @@ fn attempts(
                         *ran = Ran::Overflow(target.harness, reason);
                         return finish_overflow(done, &mut stdin);
                     }
-                    Overflowed::Spent | Overflowed::NotRun => {}
+                    Overflowed::Spent => overflow_spent = true,
+                    Overflowed::NotRun => {}
                 }
             }
-            return finish(attempt, None, &mut stdin);
+            // A launch that was turned away says so by its status: a
+            // rejected login, or a 429 on a recipe step that may not wait.
+            // Never for a step the launcher has already moved to another
+            // harness, that was told to stop or given part of its prompt,
+            // where a signal stopped a client, or whose work failed.
+            stdin.settle();
+            if stdin.prompt_cut_short() {
+                end_client_line();
+            }
+            // A rejected login is itself an environmental failure, so only a
+            // 429 gives way to that verdict.
+            let class = output.failure_class();
+            let turned_away = if overflow_spent
+                || signals.received().is_some()
+                || stdin.prompt_cut_short()
+                || stopped
+                || class == Some(FailureClass::Work)
+            {
+                None
+            } else if output.login_rejected() {
+                Some(turned_away::Reason::SignInRejected)
+            } else if waiter.applies()
+                && !waiter.enabled()
+                && output.rate_limited()
+                && class != Some(FailureClass::Environmental)
+            {
+                Some(turned_away::Reason::RateLimit)
+            } else {
+                None
+            };
+            let code = turned_away
+                .map(|why| {
+                    end_client_line();
+                    turned_away::report(&why);
+                    turned_away::TURNED_AWAY_EXIT
+                })
+                // A later attempt of a step that does not end as turned away,
+                // whose own launcher refused it, fails as any failed launch
+                // does.
+                .or_else(|| ((overflow_spent || stopped) && attempt.turned_away()).then_some(1));
+            return finish(attempt, code, &mut stdin);
         }
         // Issue #2816: the copier knows at once when the prompt could not be
         // read to its end, but `for_attempt` only asks when a rerun is
@@ -814,6 +869,7 @@ fn attempts(
         // every byte the copier read is kept.
         if !cut_short && stdin.prompt_cut_short() {
             cut_short = true;
+            end_client_line();
             waiter.block(NoWait::PromptCutShort, PROMPT_CUT_SHORT);
         }
         // Issue #2334: the limit is reported to the
@@ -848,6 +904,8 @@ fn attempts(
             model_login = None;
             model_written = false;
         }
+        // From here the supervisor writes lines of its own.
+        end_client_line();
         // Issue #2857: a usage limit decides the wait, as it always has. The
         // 429 arm above ran only when there is no limit message at all, so a
         // retry that printed both is planned by the message here and the 429
@@ -1099,6 +1157,20 @@ fn attempts(
             // to the retry as it arrives.
             match waiter.after_limit(wait, n, &signals, &probe, &mut || stdin.replay(), resumed) {
                 AfterLimit::Finish(code) => return finish(attempt, code, &mut stdin),
+                AfterLimit::TurnedAway => {
+                    // A marker with no limit message is not a limit, and
+                    // keeps the attempt's status.
+                    stdin.settle();
+                    let code = limited
+                        .as_ref()
+                        .and_then(|lim| lim.block)
+                        .filter(|_| !overflow_spent && !stopped && !stdin.prompt_cut_short())
+                        .map(|(kind, reset)| {
+                            turned_away::report(&turned_away::Reason::UsageLimit { kind, reset });
+                            turned_away::TURNED_AWAY_EXIT
+                        });
+                    return finish(attempt, code, &mut stdin);
+                }
                 AfterLimit::Retry => {
                     attempt.discard();
                     profile = retry_profile(switch.as_ref(), &waiter);
@@ -1205,6 +1277,7 @@ fn cut_short_result(out: Option<i32>, stdin: &RerunStdin) -> Option<i32> {
     if !stdin.prompt_cut_short() {
         return out;
     }
+    end_client_line();
     eprintln!(
         "amplihack: this step's prompt was cut short on its way to the attempt, so the \
          attempt was not given the whole task and its result is not this step's result"
