@@ -256,6 +256,24 @@ fn codex_notices_start_a_line_only_when_written_to_stderr() {
     assert!(out.stderr.ends_with(b"last byte"), "{out:?}");
 }
 
+/// The next launch writes to stderr before its client does, and the notice
+/// of the move is in the recipe log.
+#[test]
+fn the_next_launch_after_a_move_starts_its_own_line() {
+    let step = Step::new(LIMIT, &meta());
+    step.script(
+        "first",
+        &format!("printf 'work\\n%s' '{LIMIT}' >&2; exit 7"),
+    );
+    let out = step.run_in(&step.account("first"));
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(step.runs().len(), 2, "{out:?}");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    let (_, after) = stderr.split_once(LIMIT).expect("the client's line");
+    assert!(after.len() > 1 && after.starts_with('\n'), "{out:?}");
+    assert!(!out.stderr.contains(&0), "{out:?}");
+}
+
 #[test]
 fn a_step_stays_where_it_is_with_no_room_elsewhere_or_a_home_outside_the_root() {
     let full = Step::new(LIMIT, &meta());
