@@ -8,6 +8,24 @@ release tag `vX` points at.
 
 ---
 
+## [1.2.470] - 2027-01-02
+
+### When a supervised step runs again
+
+The usage-limit reference explains how a work failure or a signal affects
+login switches, harness overflow, waits and exit status 83. The routing
+rules are unchanged.
+
+Fixes [#4230](https://github.com/rysweet/amplihack-rs/issues/4230).
+
+### The next launch after a Codex account move starts its own line
+
+#### Fixed
+
+- In a recipe run, where the notice of the move goes to the recipe log, the
+  next launch's first line on standard error no longer joins the client's
+  unfinished last line.
+
 ## [0.6.1] — 2026-03-16 — Test stability fixes
 
 ### Fixed
