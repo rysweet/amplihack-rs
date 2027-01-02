@@ -5,7 +5,7 @@
 
 use super::fmt::{esc, kind_word, thousands};
 use super::scan::{projects_root, valid_name};
-use super::store::{Dest, Entry, LockError, LookupError};
+use super::store::{Dest, Entry, LinkFault, LockError, LookupError};
 use flate2::read::GzDecoder;
 use std::fmt;
 use std::fs;
@@ -44,6 +44,8 @@ impl RestoreReport {
 pub enum RestoreError {
     BadId(String),
     Setup(PathBuf, io::ErrorKind),
+    /// DEST is a link that cannot be followed.
+    Link(PathBuf, LinkFault),
     NotPrivate(PathBuf),
     LockHeld(PathBuf),
     NotFound(String, PathBuf),
@@ -62,6 +64,7 @@ impl fmt::Display for RestoreError {
         match self {
             Self::BadId(id) => write!(f, "refused session {}: bad session id", esc(id)),
             Self::Setup(p, k) => write!(f, "cannot prepare {} ({})", esc(p), kind_word(*k)),
+            Self::Link(d, fault) => write!(f, "cannot prepare {} ({fault})", esc(d)),
             Self::NotPrivate(p) => write!(
                 f,
                 "destination {} is not private (must be your own directory, not writable by group or others)",
@@ -102,7 +105,12 @@ pub fn run(
     match dest.check_private() {
         Ok(true) => {}
         Ok(false) => return Err(RestoreError::NotPrivate(dest.root.clone())),
-        Err(e) => return Err(RestoreError::Setup(dest.root.clone(), e.kind())),
+        Err(e) => {
+            return Err(match dest.link_fault() {
+                Some(fault) => RestoreError::Link(dest.root.clone(), fault),
+                None => RestoreError::Setup(dest.root.clone(), e.kind()),
+            });
+        }
     }
     let _lock = dest.lock().map_err(|e| match e {
         LockError::Held(p) => RestoreError::LockHeld(p),

@@ -13,7 +13,7 @@ use super::config::Opts;
 use super::fmt::{esc, gib, kind_word, remove_failed, thousands};
 use super::live::{self, LiveSet, Probe, Why};
 use super::scan::{self, Session};
-use super::store::{Dest, Entry, LockError, contains_or_overlaps};
+use super::store::{Dest, Entry, LinkFault, LockError, contains_or_overlaps};
 use flate2::Compression;
 use flate2::read::GzDecoder;
 use flate2::write::GzEncoder;
@@ -46,8 +46,8 @@ pub enum ArchiveError {
     DestOverlapsProjects(PathBuf, PathBuf),
     NotPrivate(PathBuf),
     Setup(PathBuf, io::ErrorKind),
-    /// DEST is a link, and its target (the second path) is missing.
-    MissingTarget(PathBuf, PathBuf),
+    /// DEST is a link that cannot be followed.
+    Link(PathBuf, LinkFault),
     LiveUnreadable(PathBuf, Why),
 }
 
@@ -73,12 +73,7 @@ impl fmt::Display for ArchiveError {
                 esc(p)
             ),
             Self::Setup(p, k) => write!(f, "cannot prepare {} ({})", esc(p), kind_word(*k)),
-            Self::MissingTarget(d, t) => write!(
-                f,
-                "cannot prepare {} (a link whose target is missing: {})",
-                esc(d),
-                esc(t)
-            ),
+            Self::Link(d, fault) => write!(f, "cannot prepare {} ({fault})", esc(d)),
             Self::LiveUnreadable(p, why) => write!(
                 f,
                 "cannot read live sessions in {} ({}); nothing archived",
@@ -206,8 +201,9 @@ fn run_with(
     }
     let dest = Dest::new(opts.dest.clone());
     let _lock = if opts.apply {
-        dest.ensure().map_err(|e| match dest.missing_target() {
-            Some(target) => ArchiveError::MissingTarget(dest.root.clone(), target),
+        // `ensure` reports a link it cannot follow as `already exists`.
+        dest.ensure().map_err(|e| match dest.link_fault() {
+            Some(fault) => ArchiveError::Link(dest.root.clone(), fault),
             None => ArchiveError::Setup(dest.root.clone(), e.kind()),
         })?;
         if !dest

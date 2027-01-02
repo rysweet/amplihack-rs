@@ -269,7 +269,8 @@ amplihack sessions restore 4f1c2a7e-9b3d-4c55-8e21-6a0f3d9b7c10
 1. Checks that the id follows the [id rules](#what-a-session-is), that DEST
    is [private](#destination-layout), and takes the [lock](#lock). Restore
    never creates DEST. A missing DEST prints `cannot prepare <DEST> (not found)`
-   and exits 1.
+   and exits 1. For a DEST that is a link which cannot be followed, see
+   [Destination layout](#destination-layout).
 2. Finds the session in `<DEST>/MANIFEST.jsonl`. When the id appears on more
    than one line, the last line wins. An unknown id, or a missing manifest,
    prints `session <id> not found in <DEST>/MANIFEST.jsonl` and exits 1.
@@ -397,12 +398,18 @@ that check passes, it reports zero sessions and exits 0 without preparing
 DEST.
 
 DEST may be a symbolic link to a directory elsewhere. When the projects root
-exists, `archive --apply` creates a missing DEST with mode `0700`. If DEST is a
-link whose target is missing, for example on a drive that is not mounted,
-nothing is created through the link: `archive --apply` prints
-`cannot prepare <DEST> (a link whose target is missing: <target>)`, keeps the
-originals and exits 1. `restore` never creates DEST. Archives are not
-encrypted; their privacy rests on these modes.
+exists, `archive --apply` creates a missing DEST with mode `0700`. `restore`
+never creates DEST. Archives are not encrypted; their privacy rests on these
+modes.
+
+When DEST is a link that cannot be followed, `archive --apply` and `restore`
+create nothing through it, print why and exit 1. The originals are kept.
+
+| The link's target | Line |
+|-------------------|------|
+| Is missing, for example on a drive that is not mounted. | `cannot prepare <DEST> (a link whose target is missing: <target>)` |
+| Runs through a plain file. | `cannot prepare <DEST> (not a directory)` |
+| Is in a directory that you cannot enter. | `cannot prepare <DEST> (permission denied)` |
 
 Only DEST itself is checked, not its parent directories. Do not put DEST in
 a world-writable directory that lacks the sticky bit, where another user
@@ -605,7 +612,8 @@ in the link.
 | `cannot read live sessions in <path> (<kind>); nothing archived` | The [live check](#live-sessions) failed closed. |
 | `cannot read live sessions in <path> (<reason>); nothing archived` | An agent registry exists but could not be loaded; see [Live sessions](#live-sessions). |
 | `cannot prepare <path> (<kind>)` | DEST, its lock or its manifest could not be created or opened. |
-| `cannot prepare <DEST> (a link whose target is missing: <target>)` | `archive --apply`: DEST is a symbolic link to `<target>`, which does not resolve. Nothing created; originals kept. See [Destination layout](#destination-layout). |
+| `cannot prepare <DEST> (a link whose target is missing: <target>)` | `archive --apply` and `restore`: DEST is a symbolic link to `<target>`, which does not resolve. Nothing created; originals kept. See [Destination layout](#destination-layout). |
+| `cannot prepare <DEST> (not a directory)` | `archive --apply` and `restore`: DEST is a symbolic link whose target runs through a plain file. Nothing created; originals kept. |
 | `cannot remove <path> (<kind>)` | A crash leftover could not be removed. The run goes on. |
 | `cannot read the current directory for a relative destination` | `--dest` is relative and the current directory is gone. Nothing read. |
 | `another sessions archive run is in progress (lock: <path>)` | The [lock](#lock) is held. Nothing changed. |
