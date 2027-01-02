@@ -138,3 +138,55 @@ fn above_the_ceiling_a_login_live_elsewhere_ranks_after_one_with_less_room() {
     let a = second(true, rd(10.0, 20.0, None));
     assert!(a.live_is("aa"), "{}", log_of(&a.e));
 }
+
+/// All plans are above the week ceiling. The original target's entry call
+/// accepts it just as another rotator publishes it. The watch has also read
+/// the spare, but its usage reading alone need not settle model entry.
+fn late_record_after_limit(spare_has_week: bool, expected: &str) {
+    use crate::commands::profile::rotate::settings::HostModels;
+    use crate::commands::profile::rotate::spend_blocks::SESSION_LIMIT;
+    use crate::commands::profile::usage_cmd::CallReply;
+    use amplihack_utils::limit_model::LimitModel;
+
+    let a = fleet(&["aa"], &[]);
+    let dir = shared();
+    a.limit("work", SESSION_LIMIT, clock() + 3600);
+    set("work", rd(78.0, 97.0, None));
+    set("aa", rd(10.0, 97.0, None));
+    let mut spare = rd(40.0, 97.0, None);
+    if spare_has_week {
+        spare.windows.week_models.push(UsageWindow {
+            label: "Opus".into(),
+            used_percentage: 10.0,
+            resets_text: None,
+            resets_at: None,
+            observed_at: None,
+        });
+    }
+    set("spare", spare);
+
+    let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
+    let (_env, mut c) = ctx_env(&a, Some(dir.path()));
+    c.settings.models = HostModels::of(&[LimitModel::Opus]);
+    c.entry_check = Some(|ctx, who, _, _, _| {
+        assert_eq!(ctx.limited.get(&name("work")), Some(&SESSION_LIMIT));
+        assert_eq!(who.as_str(), "aa", "no entry call on the replacement");
+        let dir = ctx.settings.shared_live.dir().unwrap();
+        shared_live::write(dir, "other.json", Some("aa"), clock()).unwrap();
+        CallReply::Accepted
+    });
+    let outcome = run_cycle(&mut c, Mode::Watch).unwrap();
+    assert!(dir.path().join("other.json").is_file(), "{}", a.log());
+    assert_eq!(outcome, CycleOutcome::Swapped, "{}", a.log());
+    assert!(a.live_is(expected), "expected {expected}, {}", a.log());
+}
+
+#[test]
+fn late_record_after_limit_keeps_the_enterable_target_when_the_spare_needs_a_call() {
+    late_record_after_limit(false, "aa");
+}
+
+#[test]
+fn late_record_after_limit_takes_the_spare_when_its_reading_covers_the_model() {
+    late_record_after_limit(true, "spare");
+}
