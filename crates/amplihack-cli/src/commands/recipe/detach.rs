@@ -824,6 +824,44 @@ mod tests {
         );
         assert_eq!(session_name("{repo}", "r", "a b:c'$(x)", "t"), "a-b-c---x-");
         assert_eq!(session_name("{recipe}", "", "", ""), "amp");
+
+        // Over the bound, the text before `{ts}` is cut and the launch time
+        // stays: it is what tells one day's runs apart.
+        let long = "example-long-repository-folder-name-for-a-detached-run";
+        let name = |pattern, repo: &str, ts| session_name(pattern, "smart-orchestrator", repo, ts);
+        let at_ten = name("amp-{recipe}-{repo}-{ts}", long, "20261201-101214");
+        assert_eq!(
+            at_ten,
+            "amp-smart-orchestrator-example-long-repository-folder-name-for-a-20261201-101214"
+        );
+        assert_ne!(
+            at_ten,
+            name("amp-{recipe}-{repo}-{ts}", long, "20261201-105959")
+        );
+        // What follows `{ts}` is kept while it fits.
+        assert_eq!(
+            name("{repo}-{ts}-{recipe}", long, "20261201-101214"),
+            "example-long-repository-folder-name-for-a-det-20261201-101214-smart-orchestrator"
+        );
+        // When it does not fit by itself, nothing before `{ts}` is left.
+        let a = "a".repeat(100);
+        assert_eq!(
+            name("amp-{ts}-{repo}", &a, "20261201-101214"),
+            format!("20261201-101214-{}", "a".repeat(64))
+        );
+        // Without `{ts}` the name loses its end.
+        assert_eq!(
+            name("{recipe}-{repo}", &a, "20261201-101214"),
+            format!("smart-orchestrator-{}", "a".repeat(61))
+        );
+        // The bound counts the characters that result, and the cut leaves no
+        // run of separators behind.
+        let x = "x".repeat(58);
+        let accented = format!("{x}\u{e9}\u{e9}\u{e9}tail");
+        assert_eq!(
+            name("amp-{repo}-{ts}", &accented, "20261201-101214"),
+            format!("amp-{x}-20261201-101214")
+        );
     }
 
     /// Issue #2818: a session name is bounded in two places -- the pattern
