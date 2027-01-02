@@ -326,8 +326,8 @@ fn prose_naming_a_model_limit_is_not_a_limit_message() {
 // position only, the one `limit_message` reads a usage-limit message at: a
 // whole line on stderr, or the last non-empty line of the stdout tail. It is
 // a separate table, not a marker added to the usage-limit list:
-// `TRANSIENT_MARKERS` already holds these phrases so the recipe runner calls a
-// 429 a transient transport fault that clears in seconds, and widening the
+// `TRANSIENT_MARKERS` already holds the older phrases so the recipe runner calls
+// them a transient transport fault that clears in seconds, and widening the
 // usage-limit markers would make every transient 429 in the runner, and in
 // auto-drive's terminal decisions, a usage limit that waits for hours.
 //
@@ -407,8 +407,8 @@ fn rate_limit_survives_invalid_utf8_and_huge_input() {
     let _ = rate_limit(&junk, &junk);
 }
 
-/// Where this matters most. A 429 is still the transient transport fault the
-/// recipe runner's classifier calls it, and the usage-limit wait's own reader
+/// Where this matters most. The older 429 envelopes are still the transient
+/// transport fault the recipe runner's classifier calls them, and the usage-limit wait's own reader
 /// of messages still ignores it: nothing but the one position in the
 /// supervisor reads a 429 as a limit.
 #[test]
@@ -440,9 +440,10 @@ fn a_429_is_still_transient_and_never_a_usage_limit_message() {
 // --- Issue #2857: the 429 phrases are one list ---------------------------------------
 //
 // `CLAUDE_RATE_LIMIT` is where the phrases are defined. The recipe runner's
-// transient markers are composed from it, so the position-anchored reader that
-// part 1 uses and the classifier that calls a 429 a transient transport fault
-// cannot drift apart, and no comment has to ask an editor to change both.
+// transient markers are composed from it, so for these older envelopes the
+// position-anchored reader that part 1 uses and the classifier that calls them a
+// transient transport fault cannot drift apart. The two current Claude Code
+// messages (issue #4233) are read by position only.
 //
 // What the list must never become is a usage-limit marker. A 429 clears in
 // seconds; a usage limit waits hours. Widening the table's visibility for the

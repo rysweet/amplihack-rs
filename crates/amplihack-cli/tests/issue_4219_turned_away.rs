@@ -243,21 +243,20 @@ fn auto_switch_step(f: &Fixture, message: &str, answer: &str) -> Output {
 }
 
 #[test]
-fn client_429_does_not_mark_the_login_full() {
+fn client_429_neither_marks_the_login_full_nor_moves_the_step() {
     let f = with_profiles();
     let out = auto_switch_step(&f, SUBSCRIPTION_429, "");
     assert!(
         !f.profiles.join(".auto-switch.d/usage.json").exists(),
-        "{}",
+        "the login was marked full: {}",
         describe(&out)
     );
-}
-
-#[test]
-fn client_429_does_not_move_the_step_to_another_login() {
-    let f = with_profiles();
-    let out = auto_switch_step(&f, SUBSCRIPTION_429, "");
-    assert_eq!(f.call("0", 1)["PROFILE"], "X");
+    assert_eq!(
+        f.call("0", 1)["PROFILE"],
+        "X",
+        "the step moved to another login: {}",
+        describe(&out)
+    );
     assert_turned_away(&f, &out, "reason=rate_limit");
 }
 

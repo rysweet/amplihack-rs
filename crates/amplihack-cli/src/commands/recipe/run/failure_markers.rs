@@ -27,12 +27,13 @@ pub(super) const STRUCTURAL_REFUSAL_MARKER: &str = "blocked_terminal orchestrati
 /// unknown-model answer is a *stable* server answer, not an overloaded one, and
 /// retrying it just burns budget. Those are classified `Environmental` below.
 ///
-/// Issue #2857: the 429 envelopes are not listed here. They are defined once,
-/// in [`limit_patterns::CLAUDE_RATE_LIMIT`], which the usage-limit wait reads
+/// Issue #2857: the older 429 envelopes are not listed here. They are defined
+/// once, in [`limit_patterns::CLAUDE_RATE_LIMIT`], which the usage-limit wait reads
 /// at one position for one decision (whether the retry a limit wait earned was
-/// rejected at once), and this table is composed from that definition. A 429 is
-/// still a transient transport fault here, and in auto-drive's terminal
-/// decisions; only the second copy of the phrases is gone.
+/// rejected at once), and this table is composed from that definition. Those
+/// envelopes are still transient transport faults here, and in auto-drive's
+/// terminal decisions. The two current Claude Code 429 messages (issue #4233)
+/// are deliberately outside that list, so neither is retried on its own.
 ///
 /// `classify_failure_text` reports the marker that appears earliest in the
 /// evidence, taking the longest at a tie, so which part a phrase comes from
