@@ -536,23 +536,42 @@ pub(crate) const MAX_CLAIM_SUFFIX_CHARS: usize = 5;
 pub(crate) const MAX_DETACHED_SESSION_CHARS: usize = MAX_PATTERN_CHARS + MAX_CLAIM_SUFFIX_CHARS;
 
 /// Expand a validated pattern, then keep only characters tmux accepts in a
-/// session name and nothing needs quoting for.
+/// session name and nothing needs quoting for. A name over
+/// [`MAX_PATTERN_CHARS`] loses the end of the text before `{ts}`, so that it
+/// keeps the launch time, which tells one day's runs apart. It then loses its
+/// own end if it is still too long, as a pattern without `{ts}` does.
 pub(crate) fn session_name(pattern: &str, recipe: &str, repo: &str, ts: &str) -> String {
-    let expanded = pattern
-        .replace("{recipe}", recipe)
-        .replace("{repo}", repo)
-        .replace("{ts}", ts);
-    let name: String = expanded
-        .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
-                c
-            } else {
-                '-'
-            }
-        })
-        .take(MAX_PATTERN_CHARS)
-        .collect();
+    let expand = |part: &str| -> String {
+        part.replace("{recipe}", recipe)
+            .replace("{repo}", repo)
+            .replace("{ts}", ts)
+            .chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                    c
+                } else {
+                    '-'
+                }
+            })
+            .collect()
+    };
+    let mut name = expand(pattern);
+    // Every character is ASCII from here on, so bytes count characters.
+    if name.len() > MAX_PATTERN_CHARS
+        && let Some(at) = pattern.find("{ts}")
+    {
+        let head = expand(&pattern[..at]);
+        let rest = &name[head.len()..];
+        let separator = head.chars().last().filter(|c| matches!(c, '-' | '_'));
+        // Never past the end of `head`, as the whole name is over the bound.
+        let room = MAX_PATTERN_CHARS.saturating_sub(rest.len() + usize::from(separator.is_some()));
+        let kept = head[..room].trim_end_matches(['-', '_']);
+        name = match separator.filter(|_| !kept.is_empty()) {
+            Some(separator) => format!("{kept}{separator}{rest}"),
+            None => format!("{kept}{rest}"),
+        };
+    }
+    name.truncate(MAX_PATTERN_CHARS);
     if name.is_empty() {
         "amp".to_string()
     } else {
