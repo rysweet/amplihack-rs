@@ -279,8 +279,10 @@ amplihack sessions restore 4f1c2a7e-9b3d-4c55-8e21-6a0f3d9b7c10
    must be relative, contain no `..`, start with the project, and end in
    `.tar.gz`. Anything else prints `refused session <id>: bad manifest line`
    and exits 1.
-4. Opens the archive once, without following symlinks. A missing archive
-   prints `archive <DEST>/<archive> not found` and exits 1.
+4. Opens the archive once. A symlink at the archive file itself is refused
+   with `refused <DEST>/<archive>: symlink`; one at DEST or at the project
+   directory in it is followed. A missing archive prints
+   `archive <DEST>/<archive> not found` and exits 1.
 5. Reads every member before writing anything. Each member must be a regular
    file or a directory, with a path of `<id>.jsonl` or `<id>/…` and no
    absolute, `..` or other special component, including after PAX long-name
@@ -380,16 +382,19 @@ amplihack config set sessions.daily_archive false
 Each project under DEST has the same name as its directory under
 `~/.claude/projects`.
 
-Before it changes anything, `archive --apply` and `restore` check DEST:
+The commands check DEST as follows:
 
-| Check | Error |
-|-------|-------|
-| DEST is not the projects root, inside it, or a directory that contains it. The dry run checks this too. | `destination <DEST> overlaps <root>; nothing changed` |
-| DEST is a directory owned by you and not writable by group or others. A DEST you named that is a symlink is checked at its target. | `destination <DEST> is not private (must be your own directory, not writable by group or others)` |
-| Each `<DEST>/<project>/` is a real directory owned by you. | The session fails with `archive directory not private`. |
+| Check | Made by | Error |
+|-------|---------|-------|
+| DEST is not the projects root, inside it, or a directory that contains it. | `archive`, with or without `--apply` | `destination <DEST> overlaps <root>; nothing changed` |
+| DEST is a directory owned by you and not writable by group or others. A DEST you named that is a symlink is checked at its target. | `archive --apply`, when the projects root exists, and `restore` | `destination <DEST> is not private (must be your own directory, not writable by group or others)` |
+| `<DEST>/<project>/` is a real directory owned by you. | `archive --apply`, for each project it archives a session of | The session fails with `archive directory not private`. |
 
-DEST is created with mode `0700` when missing. Archives are not encrypted;
-their privacy rests on these modes.
+DEST may be a symbolic link to a directory elsewhere. When the projects root
+exists, `archive --apply` creates a missing DEST with mode `0700`. Without a
+projects root it reports zero sessions and neither creates nor checks DEST.
+`restore` never creates DEST. Archives are not encrypted; their privacy rests
+on these modes.
 
 Only DEST itself is checked, not its parent directories. Do not put DEST in
 a world-writable directory that lacks the sticky bit, where another user
@@ -420,6 +425,11 @@ To see how large DEST is:
 ```
 du -sh ~/.amplihack/session-archive
 ```
+
+If DEST is a symbolic link, give this command, and the `find` command below,
+the directory it points to, which `readlink -f ~/.amplihack/session-archive`
+prints. Given the link, `du` measures only the link and `find` does not look
+inside it.
 
 To keep new archives on another disk, set `sessions.archive_dest`:
 
@@ -604,7 +614,7 @@ Every message below goes to stderr. The tests check these strings exactly.
 | `refused <DEST>/<archive>: not a readable archive` | `restore`: the file is not a gzip tar, or is truncated or corrupt. Nothing written. |
 | `cannot write <path> (<kind>)` | `restore`: a directory or file could not be created or written. A file restore created but could not finish is removed; files already complete are kept. |
 | `refused <DEST>/<archive>: more data than the manifest records` | `restore`: extraction stopped. The file being written is removed; files already complete are kept. |
-| `refused <path>: symlink` | `restore`: the target project directory is a symlink. Nothing written. |
+| `refused <path>: symlink` | `restore`: `<path>` is a symlink. It is either the archive file, `<DEST>/<archive>`, or the target project directory, `~/.claude/projects/<project>`. Nothing written. |
 | `conflict: <path> already exists; kept` | `restore` did not overwrite `<path>`. |
 
 The summary lines `archived …`, `would archive …` and `restored N files to

@@ -1,7 +1,7 @@
 //! `amplihack sessions restore <id>`: extracts one archived session back
-//! into `~/.claude/projects/<project>/`. The archive is opened once without
-//! following symlinks and read twice: the first pass checks every member
-//! and writes nothing; the second writes, never replacing anything.
+//! into `~/.claude/projects/<project>/`. The archive is opened once, refusing
+//! a symlink at the archive file, and read twice: the first pass checks every
+//! member and writes nothing; the second writes, never replacing anything.
 
 use super::fmt::{esc, kind_word, thousands};
 use super::scan::{projects_root, valid_name};

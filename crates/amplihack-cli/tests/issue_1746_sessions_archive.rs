@@ -621,3 +621,27 @@ fn the_test_guard_stops_a_home_or_dest_outside_the_temp_dir_whatever_the_flags()
     );
     assert!(!other.exists(), "a guarded run created an outside DEST");
 }
+
+#[test]
+fn a_linked_dest_takes_a_new_project_on_the_first_run() {
+    let fx = Fx::new();
+    fx.session("aaaa", 10, &[]);
+    let target = fx.base.join("elsewhere");
+    fs::create_dir(&target).unwrap();
+    chmod(&target, 0o700);
+    symlink(&target, &fx.dest).unwrap();
+
+    let out = fx.apply();
+    ok(&out);
+    assert!(
+        text(&out.stderr).is_empty(),
+        "stderr: {}",
+        text(&out.stderr)
+    );
+    assert!(!fx.project_dir().join("aaaa.jsonl").exists());
+    assert!(target.join(PROJECT).join("aaaa.tar.gz").is_file());
+    let lines = fx.manifest_lines();
+    assert_eq!(lines.len(), 1);
+    assert_eq!(lines[0]["archive"], format!("{PROJECT}/aaaa.tar.gz"));
+    assert!(fs::symlink_metadata(&fx.dest).unwrap().is_symlink());
+}

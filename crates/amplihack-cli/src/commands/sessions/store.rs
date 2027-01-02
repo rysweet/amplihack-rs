@@ -123,7 +123,8 @@ impl Dest {
         let dir = self.root.join(project);
         match fs::DirBuilder::new().mode(0o700).create(&dir) {
             Ok(()) => {
-                fsync_dir(&self.root)?;
+                // DEST may be a link, and `fsync_dir` opens none.
+                fsync_dir(&self.root.canonicalize()?)?;
                 return Ok(dir);
             }
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
