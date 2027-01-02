@@ -67,6 +67,9 @@ fn main() {
     if let Err(e) = amplihack_cli::self_heal::resolve_startup_client(&cli.command)
         .and_then(|()| amplihack_cli::self_heal::ensure_assets_for_command(&args, &cli.command))
     {
+        if let Some(code) = command_error::exit_code(&e) {
+            std::process::exit(code);
+        }
         eprintln!("amplihack: self-heal failed: {e:#}");
         std::process::exit(1);
     }

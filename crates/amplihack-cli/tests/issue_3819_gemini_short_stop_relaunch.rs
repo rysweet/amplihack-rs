@@ -166,7 +166,7 @@ fn an_operators_zero_turns_every_retry_off() {
     assert_eq!(recorded(&rec, "argv.").len(), 1, "{shown}");
 }
 
-fn capacity_shortage() -> String {
+pub(crate) fn capacity_shortage() -> String {
     report(
         "TerminalQuotaError",
         "No capacity available for model gemini-2.5-pro: MODEL_CAPACITY_EXHAUSTED",

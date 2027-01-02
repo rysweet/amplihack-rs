@@ -5,9 +5,10 @@
 use anyhow::Result;
 
 /// Runs a nested `-p` launch under the usage-limit supervisor when
-/// auto-switch is on for an inherited profile, or when the usage-limit wait
-/// applies. Returns the exit code to use, or `None` to launch normally. With
-/// neither, this reads the environment and at most the settings files.
+/// auto-switch is on for an inherited profile, or when the launch is a recipe
+/// step, with the usage-limit wait on or off. Returns the exit code to use,
+/// or `None` to launch normally. With neither, this reads the environment and
+/// at most the settings files.
 pub fn maybe_supervise(
     flag: Option<&str>,
     docker: bool,
@@ -72,7 +73,9 @@ mod unix {
         };
         let inherited = std::env::var_os(PROFILE_ENV).filter(|v| !v.is_empty());
         let Some(inherited) = inherited else {
-            let Some(settings) = wait.filter(|s| s.enabled) else {
+            // A recipe step is supervised with the wait off too: only the
+            // supervisor reads the limit that turns it away.
+            let Some(settings) = wait else {
                 return Ok(None);
             };
             // 6. Docker and auto modes cannot be supervised.
@@ -82,7 +85,11 @@ mod unix {
             }
             // The error can quote the profile root: only a fixed reason.
             let store = ProfileStore::from_env()
-                .map_err(|_| eprintln!("amplihack: usage-limit wait: profile store unavailable"))
+                .map_err(|_| {
+                    if settings.enabled {
+                        eprintln!("amplihack: usage-limit wait: profile store unavailable");
+                    }
+                })
                 .ok();
             let home = std::env::var_os("HOME").filter(|h| !h.is_empty());
             let default = store
@@ -94,7 +101,7 @@ mod unix {
                 default.as_ref(),
                 parsed,
                 claude_args,
-                overflow(),
+                settings.enabled.then(overflow).flatten(),
             );
         };
         let Some(inherited) = inherited.to_str().map(str::to_string) else {

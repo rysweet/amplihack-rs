@@ -70,8 +70,10 @@ and exit 1.
 ### What a session is
 
 The projects root is `~/.claude/projects`, resolved once. `CLAUDE_CONFIG_DIR`
-does not change it, and there is no option to. A missing root means zero
-sessions and exit 0.
+does not change it, and there is no option to. `archive` first checks whether
+DEST [overlaps the projects root](#destination-layout). If the check passes
+and the root is missing, `archive` reports zero sessions and exits 0 without
+preparing DEST.
 
 | Path | Treated as |
 |------|------------|
@@ -279,8 +281,10 @@ amplihack sessions restore 4f1c2a7e-9b3d-4c55-8e21-6a0f3d9b7c10
    must be relative, contain no `..`, start with the project, and end in
    `.tar.gz`. Anything else prints `refused session <id>: bad manifest line`
    and exits 1.
-4. Opens the archive once, without following symlinks. A missing archive
-   prints `archive <DEST>/<archive> not found` and exits 1.
+4. Opens the archive once. A symlink at the archive file itself is refused
+   with `refused <DEST>/<archive>: symlink`; one at DEST or at the project
+   directory in it is followed. A missing archive prints
+   `archive <DEST>/<archive> not found` and exits 1.
 5. Reads every member before writing anything. Each member must be a regular
    file or a directory, with a path of `<id>.jsonl` or `<id>/…` and no
    absolute, `..` or other special component, including after PAX long-name
@@ -380,16 +384,25 @@ amplihack config set sessions.daily_archive false
 Each project under DEST has the same name as its directory under
 `~/.claude/projects`.
 
-Before it changes anything, `archive --apply` and `restore` check DEST:
+The commands check DEST as follows:
 
-| Check | Error |
-|-------|-------|
-| DEST is not the projects root, inside it, or a directory that contains it. The dry run checks this too. | `destination <DEST> overlaps <root>; nothing changed` |
-| DEST is a directory owned by you and not writable by group or others. A DEST you named that is a symlink is checked at its target. | `destination <DEST> is not private (must be your own directory, not writable by group or others)` |
-| Each `<DEST>/<project>/` is a real directory owned by you. | The session fails with `archive directory not private`. |
+| Check | Made by | Error |
+|-------|---------|-------|
+| DEST is not the projects root, inside it, or a directory that contains it. | `archive`, with or without `--apply` | `destination <DEST> overlaps <root>; nothing changed` |
+| DEST is a directory owned by you and not writable by group or others. A DEST you named that is a symlink is checked at its target. | `archive --apply`, when the projects root exists, and `restore` | `destination <DEST> is not private (must be your own directory, not writable by group or others)` |
+| `<DEST>/<project>/` is a real directory owned by you. | `archive --apply`, for each project it archives a session of | The session fails with `archive directory not private`. |
 
-DEST is created with mode `0700` when missing. Archives are not encrypted;
-their privacy rests on these modes.
+When the projects root is missing, `archive` still checks for overlap. If
+that check passes, it reports zero sessions and exits 0 without preparing
+DEST.
+
+DEST may be a symbolic link to a directory elsewhere. When the projects root
+exists, `archive --apply` creates a missing DEST with mode `0700`. If DEST is a
+link whose target is missing, for example on a drive that is not mounted,
+nothing is created through the link: `archive --apply` prints
+`cannot prepare <DEST> (a link whose target is missing: <target>)`, keeps the
+originals and exits 1. `restore` never creates DEST. Archives are not
+encrypted; their privacy rests on these modes.
 
 Only DEST itself is checked, not its parent directories. Do not put DEST in
 a world-writable directory that lacks the sticky bit, where another user
@@ -420,6 +433,11 @@ To see how large DEST is:
 ```
 du -sh ~/.amplihack/session-archive
 ```
+
+If DEST is a symbolic link, give this command, and the `find` command below,
+the directory it points to, which `readlink -f ~/.amplihack/session-archive`
+prints. Given the link, `du` measures only the link and `find` does not look
+inside it.
 
 To keep new archives on another disk, set `sessions.archive_dest`:
 
@@ -557,13 +575,14 @@ that directory for the daily run and for `restore` as well, set
 
 ## Messages
 
-Every path and name in a message has its control characters escaped. Error
-detail is reduced to one of `permission denied`, `not found`,
-`already exists`, `disk full` or `I/O error`, shown as `<kind>` below. The
-one exception is a registry that exists but cannot be loaded: then the
-reason is the agent registry's own fixed message, shown as `<reason>`.
+The messages in the table go to stderr. Control characters in paths and
+names are escaped.
 
-Every message below goes to stderr. The tests check these strings exactly.
+Where `<kind>` appears, it stands for `permission denied`, `not found`,
+`already exists`, `disk full` or `I/O error`. If the agent registry exists
+but cannot be loaded, `<reason>` gives the registry's own fixed message.
+If DEST is a link whose target is missing, `<target>` gives the path stored
+in the link.
 
 | Message | Meaning |
 |---------|---------|
@@ -586,6 +605,7 @@ Every message below goes to stderr. The tests check these strings exactly.
 | `cannot read live sessions in <path> (<kind>); nothing archived` | The [live check](#live-sessions) failed closed. |
 | `cannot read live sessions in <path> (<reason>); nothing archived` | An agent registry exists but could not be loaded; see [Live sessions](#live-sessions). |
 | `cannot prepare <path> (<kind>)` | DEST, its lock or its manifest could not be created or opened. |
+| `cannot prepare <DEST> (a link whose target is missing: <target>)` | `archive --apply`: DEST is a symbolic link to `<target>`, which does not resolve. Nothing created; originals kept. See [Destination layout](#destination-layout). |
 | `cannot remove <path> (<kind>)` | A crash leftover could not be removed. The run goes on. |
 | `cannot read the current directory for a relative destination` | `--dest` is relative and the current directory is gone. Nothing read. |
 | `another sessions archive run is in progress (lock: <path>)` | The [lock](#lock) is held. Nothing changed. |
@@ -604,7 +624,7 @@ Every message below goes to stderr. The tests check these strings exactly.
 | `refused <DEST>/<archive>: not a readable archive` | `restore`: the file is not a gzip tar, or is truncated or corrupt. Nothing written. |
 | `cannot write <path> (<kind>)` | `restore`: a directory or file could not be created or written. A file restore created but could not finish is removed; files already complete are kept. |
 | `refused <DEST>/<archive>: more data than the manifest records` | `restore`: extraction stopped. The file being written is removed; files already complete are kept. |
-| `refused <path>: symlink` | `restore`: the target project directory is a symlink. Nothing written. |
+| `refused <path>: symlink` | `restore`: `<path>` is a symlink. It is either the archive file, `<DEST>/<archive>`, or the target project directory, `~/.claude/projects/<project>`. Nothing written. |
 | `conflict: <path> already exists; kept` | `restore` did not overwrite `<path>`. |
 
 The summary lines `archived …`, `would archive …` and `restored N files to

@@ -188,6 +188,9 @@ pub(crate) enum AfterLimit {
     /// Run the step once more: under the inherited profile after a reset
     /// wait; the supervisor chooses the login after a capacity wait.
     Retry,
+    /// Print the attempt's output: the step met its limit and the wait is
+    /// turned off, so the supervisor may report the launch as turned away.
+    TurnedAway,
     /// Run the step again from the start on the overflow harness the
     /// supervisor offered, in place of a capacity wait for `why` that would
     /// have ended by `until` (the wait's clock) at the latest (issue #1621).
@@ -564,6 +567,12 @@ impl Waiter {
         self.settings.is_some_and(|s| s.enabled)
     }
 
+    /// Whether the wait's settings were read: the step is a recipe step,
+    /// whether or not it may wait.
+    pub(crate) fn applies(&self) -> bool {
+        self.settings.is_some()
+    }
+
     /// Reads the login the next attempt will run on, immediately before it
     /// is launched (issue #2731). On a shared-login host the rotator reacts
     /// to the same exhausted reading that fails the attempt, so the swap
@@ -878,7 +887,7 @@ impl Waiter {
         // passed up. `CI` does not turn it off (`settings`).
         if !settings.enabled {
             log(&Event::Skipped(Skip::Disabled));
-            return AfterLimit::Finish(None);
+            return AfterLimit::TurnedAway;
         }
         // The mark is the login the failed attempt ran on, read before it
         // was launched. It refuses nothing (#2911); it is what the
@@ -1312,7 +1321,8 @@ pub(crate) fn not_supervised(settings: Option<WaitSettings>) {
     }
 }
 
-/// Supervises a `-p` step with no inherited profile and the wait enabled:
+/// Supervises a recipe `-p` step with no inherited profile, with the wait on
+/// or off:
 /// no profile substitution, no ledger, scratch in `$HOME/.amplihack/rerun`.
 /// `default` is the profile the launch will apply from the `.default`
 /// pointer, if any; the wait then watches that profile's login. `tail` is

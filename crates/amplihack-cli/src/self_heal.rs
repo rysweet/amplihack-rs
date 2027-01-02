@@ -37,6 +37,7 @@
 //! would exit 1. The stamp stays as it was, so a later launch retries; the
 //! fetch itself backs off for 10 minutes after a failure (`fetch_backoff`).
 
+use crate::commands::turned_away;
 use std::ffi::OsString;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -175,7 +176,13 @@ pub fn resolve_startup_client(command: &crate::Commands) -> Result<()> {
         crate::bootstrap::ensure_tool_available(
             "codex",
             amplihack_utils::launch_target::OverrideOrigin::User,
-        )?;
+        )
+        .map_err(|error| {
+            // No runnable Codex: the launch was turned away.
+            eprintln!("amplihack: self-heal failed: {error:#}");
+            turned_away::report(&turned_away::Reason::ProgramUnavailable);
+            crate::command_error::exit_error(turned_away::TURNED_AWAY_EXIT)
+        })?;
     }
     Ok(())
 }

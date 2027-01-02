@@ -14,6 +14,7 @@ use super::fresh::{self, Reread};
 use super::identify::{Account, Skip};
 use super::observe::{Measurement, Snap, decide_with, snapshot};
 use super::prelude::shared_live;
+use super::spend_blocks::credit_entry;
 use crate::commands::profile::ProfileError;
 use crate::commands::profile::auto_switch::kit::{State, exists};
 use crate::commands::profile::name::ProfileName;
@@ -185,9 +186,8 @@ pub fn changed(first: &Snap, fresh: &Snap, decision: &Decision, journal: bool) -
 pub enum Verdict {
     /// Nothing the decision depends on changed.
     Proceed,
-    /// Reusing the probes selected another target or kept the current
-    /// login instead of upgrading. Use `m` and `fresh` for the rest of
-    /// the cycle and log `line` to explain the decision.
+    /// Reusing the probes selected another target or led to a stay.
+    /// Use `m` and `fresh` for the rest of the cycle and log `line`.
     Reconsidered {
         m: Box<Measurement>,
         fresh: Box<Snap>,
@@ -334,19 +334,6 @@ fn reconsider(
         m.measured_at,
         updated.as_ref().unwrap_or(&m.seen.extra),
     );
-    // An upgrade can stay on the current login. For every other move,
-    // keep the original target if no replacement qualifies, subject to freshness.
-    let shared_upgrade = unchanged && updated.is_some() && kind == Reason::Upgrade;
-    let retry = retry.map(|r| {
-        if unchanged && let Some(extra) = &updated {
-            let replacement = matches!(&r.decision, Decision::Swap { to, .. }
-                if extra.confirmed.contains(to) && !extra.live_elsewhere.contains(to));
-            if !replacement && !shared_upgrade {
-                return m.clone();
-            }
-        }
-        r
-    });
     // Issue #1870: no read under the lock; a stale retry target is unknown.
     let retry = retry.and_then(|r| fresh::gate(ctx, &fresh, r, Reread::Never));
     ctx.failed_live = counted;
@@ -355,24 +342,36 @@ fn reconsider(
         retry.failed, m.failed,
         "a revalidation retry must count failed live probes as the first decision did"
     );
-    let line = match &retry.decision {
-        Decision::Stay if shared_upgrade => {
+    if unchanged && retry.decision == m.decision {
+        return Ok(Verdict::Proceed);
+    }
+    let shared = unchanged && updated.is_some();
+    let eligible = matches!(&retry.decision, Decision::Swap { to, .. }
+        if still_eligible(first, &fresh, to));
+    let retry = credit_entry::hold(ctx, &fresh, Box::new(retry));
+    // A usage reading can confirm room without settling entry. Sharing
+    // alone must not cost a move to a still eligible, fresh target.
+    let extra = &retry.seen.extra;
+    let replacement = matches!(&retry.decision, Decision::Swap { to, .. }
+        if eligible && extra.confirmed.contains(to) && !extra.live_elsewhere.contains(to));
+    let line = match shared {
+        true if kind != Reason::Upgrade && !replacement => {
+            let original = fresh::gate(ctx, &fresh, m.clone(), Reread::Never)?;
+            return Ok(if original.decision == m.decision {
+                Verdict::Proceed
+            } else {
+                Verdict::Skip(why)
+            });
+        }
+        true if eligible => format!("revalidate: target {old} now live elsewhere; reconsidered"),
+        true if kind == Reason::Upgrade && retry.decision == Decision::Stay => {
             format!("revalidate: upgrade target {old} now live elsewhere; staying")
         }
-        Decision::Swap { .. } if unchanged && retry.decision == m.decision => {
-            return Ok(Verdict::Proceed);
-        }
-        Decision::Swap { to, .. } if still_eligible(first, &fresh, to) => {
-            if unchanged && updated.is_some() {
-                format!("revalidate: target {old} now live elsewhere; reconsidered")
-            } else {
-                reconsidered(old, reason)
-            }
-        }
+        false if eligible => reconsidered(old, reason),
         _ => return Ok(Verdict::Skip(why)),
     };
     Ok(Verdict::Reconsidered {
-        m: Box::new(retry),
+        m: retry,
         fresh: Box::new(fresh),
         line,
     })

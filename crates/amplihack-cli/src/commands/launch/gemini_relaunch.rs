@@ -68,6 +68,8 @@ pub(crate) struct Relaunch {
     /// The flag the first launch's signal handlers set. They stay installed,
     /// so the waits and the later launches read the same one.
     pub(super) shutdown: Option<Arc<AtomicBool>>,
+    /// A previous launch actually started Gemini in this step.
+    pub(super) started: bool,
     /// The short-lived stop the last launch ended on.
     pub(super) stopped: Option<Relaunchable>,
     /// What each launch is given as its stdin.

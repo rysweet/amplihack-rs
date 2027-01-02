@@ -307,7 +307,10 @@ overflow_harnesses = ["codex"]
 ```
 
 `AMPLIHACK_OVERFLOW_HARNESSES` outranks the key. `off` or `none` in the
-variable turns overflow off for one command while the key stays set.
+variable turns overflow off for one command while the key stays set. A step
+that overflow has moved never exits
+[`83`](./usage-limit-waits.md#a-launch-that-was-turned-away), so a caller with
+stand-ins of its own sets `off`.
 
 The key is user-only, for the reason `agent.binary` is: a cloned repository
 must not choose the CLI your agent steps run under. A project file's value is
@@ -478,8 +481,10 @@ because the delegation layer sets it for every delegated `claude -p`.
 Set the option to `false` to let a limit end a step,
 and that is intended: the limit result is passed up at once
 (`skipped reason=disabled`) and the run is recorded as resumable with the
-cause `usage_limit`. The environment variable also accepts `1` and `0`. The
-recipe runner sets the variable to `0` for a turn that a
+cause `usage_limit`. The environment variable also accepts `1` and `0`. Such
+a Claude step
+[exits `83` with a reason line](./usage-limit-waits.md#a-launch-that-was-turned-away).
+The recipe runner sets the variable to `0` for a turn that a
 [stand-in](../recipes/README.md#stand-ins-for-a-step-agent_binary-and-stand_ins)
 can follow, and the stand-in then takes the step. The option also decides
 whether `amplihack gemini`

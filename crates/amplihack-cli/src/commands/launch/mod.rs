@@ -160,6 +160,7 @@ use power_steering::maybe_prompt_re_enable_power_steering_with;
 
 use crate::binary_finder::BinaryInfo;
 use crate::bootstrap;
+use crate::commands::turned_away;
 use crate::docker::{DockerDetector, DockerManager};
 use crate::env_builder::EnvBuilder;
 use crate::launcher::ManagedChild;
@@ -638,11 +639,20 @@ fn run_launch_core(
     // or the tool has no npm package mapping.
     maybe_print_npm_update_notice(tool, skip_update_check, override_origin);
 
+    // A missing program turns away only a step that never ran. On a
+    // relaunch, preserve the ordinary resolution or spawn error instead.
+    let already_ran = relaunch.as_ref().is_some_and(|r| r.started);
+    let unavailable = |error| {
+        if already_ran {
+            error
+        } else {
+            turned_away::launch_error(turned_away::Reason::ProgramUnavailable, error)
+        }
+    };
+    let unresolved =
+        |error: anyhow::Error| unavailable(error.context(missing_binary_context(tool)));
     let codex_binary = if tool == "codex" && prevalidated_binary.is_none() {
-        Some(
-            bootstrap::ensure_tool_available(tool, override_origin)
-                .with_context(|| missing_binary_context(tool))?,
-        )
+        Some(bootstrap::ensure_tool_available(tool, override_origin).map_err(unresolved)?)
     } else {
         None
     };
@@ -697,7 +707,7 @@ fn run_launch_core(
                     ) {
                         return Err(gate);
                     }
-                    return Err(error.context(missing_binary_context(tool)));
+                    return Err(unresolved(error));
                 }
             },
         },
@@ -1084,6 +1094,8 @@ fn run_launch_core(
         };
         // Issues #3641 and #3643: the last change to the child's environment.
         step_settings.apply(&mut cmd);
+        // What a supervisor said to this launcher is not the client's.
+        turned_away::scrub(&mut cmd);
 
         // Spawn child in its own process group.
         //
@@ -1128,7 +1140,7 @@ fn run_launch_core(
                 // The tool and its package, not claude's: this path runs for
                 // copilot and codex too.
                 let package = crate::bootstrap::npm_package_for_install(tool).unwrap_or(tool);
-                anyhow::bail!(
+                let error = anyhow::anyhow!(
                     "{}",
                     crate::launcher::enrich_spawn_error(
                         raw_os_error,
@@ -1138,9 +1150,16 @@ fn run_launch_core(
                             .rejection_report(tool, package),
                     )
                 );
+                let missing = err
+                    .downcast_ref::<std::io::Error>()
+                    .is_some_and(|e| e.kind() == std::io::ErrorKind::NotFound);
+                return Err(if missing { unavailable(error) } else { error });
             }
         };
 
+        if let Some(state) = relaunch.as_deref_mut() {
+            state.started = true;
+        }
         if let Some(applied) = gemini_hooks.as_ref() {
             applied.started(child.id());
         }
@@ -1559,12 +1578,17 @@ fn preflight_proxy_binary(
         amplihack_utils::litellm_proxy::CliTarget::RustyClawd => ("RustyClawd", "rustyclawd"),
     };
     let rejection_report = resolution.rejection_report(tool, package);
-    let resolved = resolution.target.ok_or_else(|| {
-        anyhow::anyhow!(
-            "{display_name} capability could not be verified before external LiteLLM launch:\n{}",
-            rejection_report
-        )
-    })?;
+    // No runnable target at all: the turn never began. A target that is
+    // there and fails the checks below is an ordinary refusal.
+    let Some(resolved) = resolution.target else {
+        return Err(turned_away::launch_error(
+            turned_away::Reason::ProgramUnavailable,
+            anyhow::anyhow!(
+                "{display_name} capability could not be verified before external LiteLLM launch:\n{}",
+                rejection_report
+            ),
+        ));
+    };
     let binary = BinaryInfo {
         name: tool.to_string(),
         path: resolved.path,
@@ -1585,12 +1609,15 @@ fn revalidate_proxy_binary(
 ) -> Result<()> {
     let resolution = amplihack_utils::launch_target::resolve_uncached(tool, override_origin);
     let rejection_report = resolution.rejection_report(tool, tool);
-    let resolved = resolution.target.ok_or_else(|| {
-        anyhow::anyhow!(
-            "routed executable changed after preflight and no longer passes verification:\n{}",
-            rejection_report
-        )
-    })?;
+    let Some(resolved) = resolution.target else {
+        return Err(turned_away::launch_error(
+            turned_away::Reason::ProgramUnavailable,
+            anyhow::anyhow!(
+                "routed executable changed after preflight and no longer passes verification:\n{}",
+                rejection_report
+            ),
+        ));
+    };
     let actual = BinaryInfo {
         name: tool.to_string(),
         path: resolved.path,

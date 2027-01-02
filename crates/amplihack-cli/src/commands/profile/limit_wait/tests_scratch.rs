@@ -158,6 +158,7 @@ fn a_character_device_is_passed_through() {
 #[test]
 fn rerun_owner_parses_out_names_only() {
     assert_eq!(rerun_owner(OsStr::new("123-4.out")), Some(123));
+    assert_eq!(rerun_owner(OsStr::new("123-4.refused")), Some(123));
     assert_eq!(rerun_owner(OsStr::new("123-0.in")), Some(123), "#2815");
     for bad in [
         "123-0.txt",

@@ -27,7 +27,8 @@ use std::process::Command;
 /// `codex final <n>` to the `--output-last-message` file, prints a
 /// transcript line on stdout and exits 0. With `$CODEX_FINAL` set it exits 0
 /// without writing the final message: `skip` leaves the file as it found it,
-/// `remove` deletes it and `symlink` puts a symlink in its place.
+/// `remove` deletes it and `symlink` puts a symlink in its place. With
+/// `$CODEX_EXIT` set it fails with that status after reading its task.
 const STUB_CODEX: &str = r#"#!/bin/sh
 case "$1" in
   --version) echo 'codex-cli 0.166.0'; exit 0 ;;
@@ -49,6 +50,10 @@ for a in "$@"; do
   prev=$a
 done
 cat > "$RECORD_DIR/codex.stdin.$n"
+if [ -n "$CODEX_EXIT" ]; then
+  echo 'error: the task failed' >&2
+  exit "$CODEX_EXIT"
+fi
 if [ -n "$CODEX_LIMIT_MESSAGE" ]; then
   printf '%s\n' "$CODEX_LIMIT_MESSAGE" >&2
   exit 1
@@ -559,4 +564,154 @@ fn a_failed_step_whose_answer_mentions_a_login_does_not_overflow() {
     let lines = r.log_lines();
     assert!(!has(&lines, &[("event", "overflow")]), "{lines:?}");
     assert_eq!(r.records()[0]["harness"], "claude");
+}
+
+/// Once the launcher's own overflow has launched an attempt for a step, the
+/// step does not end as turned away, so no caller moves it a second time.
+/// With no attempt launched, it does.
+#[test]
+fn a_step_the_launcher_moved_is_not_reported_as_turned_away() {
+    const LINE: &str = "amplihack.launch.turned_away ";
+    let stderr = |out: &std::process::Output| String::from_utf8_lossy(&out.stderr).into_owned();
+
+    let r = Run::new();
+    let mut c = r.step("1");
+    c.env("LIMIT_MESSAGE", NOT_LOGGED_IN)
+        .env("AMPLIHACK_OVERFLOW_HARNESSES", "codex")
+        .env("CODEX_LIMIT_MESSAGE", CODEX_CREDITS);
+    let out = r.fx.run(&mut c);
+    assert_eq!(r.codex_count(), 1, "{}", describe(&out));
+    assert_eq!(out.status.code(), Some(1), "{}", describe(&out));
+    assert!(!stderr(&out).contains(LINE), "{}", describe(&out));
+
+    let r = Run::new();
+    fs::remove_file(r.fx.home.join(".codex").join("auth.json")).unwrap();
+    let mut c = r.step("1");
+    c.env("LIMIT_MESSAGE", NOT_LOGGED_IN)
+        .env("AMPLIHACK_OVERFLOW_HARNESSES", "codex");
+    let out = r.fx.run(&mut c);
+    assert_eq!(r.codex_count(), 0, "{}", describe(&out));
+    assert_eq!(out.status.code(), Some(83), "{}", describe(&out));
+    assert!(stderr(&out).contains(LINE), "{}", describe(&out));
+}
+
+/// An overflow attempt whose own launcher finds no runnable program writes no
+/// reason line of its own, and the step ends as the first program left it. On
+/// the saved path, where the step starts on the overflow harness, the step
+/// then goes on to the primary.
+#[test]
+fn an_overflow_launch_turned_away_is_not_reported_for_the_step() {
+    const LINE: &str = "amplihack.launch.turned_away ";
+    let stderr = |out: &std::process::Output| String::from_utf8_lossy(&out.stderr).into_owned();
+    // Present, so overflow picks it; unusable, so the launch of it fails.
+    let broken = |r: &Run| {
+        let path = r.fx.root.join("broken-codex");
+        executable(&path, "#!/bin/sh\nexit 1\n");
+        path
+    };
+
+    let r = Run::new();
+    let mut c = r.step("1");
+    c.env("LIMIT_MESSAGE", NOT_LOGGED_IN)
+        .env("AMPLIHACK_OVERFLOW_HARNESSES", "codex")
+        .env("AMPLIHACK_CODEX_BINARY_PATH", broken(&r));
+    let out = r.fx.run(&mut c);
+    assert_eq!(out.status.code(), Some(1), "{}", describe(&out));
+    assert!(!stderr(&out).contains(LINE), "{}", describe(&out));
+    assert!(has(
+        &r.log_lines(),
+        &[("event", "overflow_ended"), ("harness", "codex")]
+    ));
+
+    // The saved path.
+    let r = Run::new();
+    r.fx.write_config("[agent]\noverflow_harnesses = [\"codex\"]\n");
+    let out = r.fx.run(&mut r.step("1"));
+    assert!(out.status.success(), "{}", describe(&out));
+    let mut c = r.step("2");
+    c.env("LIMIT_CALLS", "0")
+        .env("AMPLIHACK_CODEX_BINARY_PATH", broken(&r));
+    let out = r.fx.run(&mut c);
+    assert!(out.status.success(), "{}", describe(&out));
+    assert_eq!(r.fx.count("2"), 1, "{}", describe(&out));
+    assert!(!stderr(&out).contains(LINE), "{}", describe(&out));
+    // Step 2 did try the overflow harness before it went to the primary.
+    assert!(has(
+        &r.log_lines(),
+        &[
+            ("event", "overflow_ended"),
+            ("harness", "codex"),
+            ("reason", "program_unavailable")
+        ]
+    ));
+}
+
+/// A client that exits 83 by itself started and may have worked: it is not a
+/// launcher's refusal. The status is kept, no reason line is written and the
+/// step is not run again.
+#[test]
+fn a_client_that_exits_83_itself_is_not_a_refusal() {
+    const LINE: &str = "amplihack.launch.turned_away ";
+    let stderr = |out: &std::process::Output| String::from_utf8_lossy(&out.stderr).into_owned();
+
+    // On the saved path the overflow client's result is the step's.
+    let r = Run::new();
+    r.fx.write_config("[agent]\noverflow_harnesses = [\"codex\"]\n");
+    let out = r.fx.run(&mut r.step("1"));
+    assert!(out.status.success(), "{}", describe(&out));
+    let mut c = r.step("2");
+    c.env("LIMIT_CALLS", "0").env("CODEX_EXIT", "83");
+    let out = r.fx.run(&mut c);
+    assert_eq!(out.status.code(), Some(83), "{}", describe(&out));
+    assert_eq!(r.codex_count(), 2, "{}", describe(&out));
+    assert_eq!(r.fx.count("2"), 0, "{}", describe(&out));
+    assert!(!stderr(&out).contains(LINE), "{}", describe(&out));
+
+    // The primary's own 83, after an overflow attempt that was spent.
+    let r = Run::new();
+    let mut c = r.step("1");
+    c.env("LIMIT_MESSAGE", NOT_LOGGED_IN)
+        .env("LIMIT_EXIT", "83")
+        .env("AMPLIHACK_OVERFLOW_HARNESSES", "codex")
+        .env("CODEX_LIMIT_MESSAGE", CODEX_CREDITS);
+    let out = r.fx.run(&mut c);
+    assert_eq!(r.codex_count(), 1, "{}", describe(&out));
+    assert_eq!(out.status.code(), Some(83), "{}", describe(&out));
+    assert!(!stderr(&out).contains(LINE), "{}", describe(&out));
+}
+
+/// An eligible step and target. With overflow off a limit with the wait off
+/// is turned away, and so is a rejected sign-in, which with the configured
+/// list would have moved the step.
+#[test]
+fn overflow_off_turns_a_limit_away_from_an_eligible_target() {
+    let r = Run::new();
+    r.fx.write_config("[agent]\noverflow_harnesses = [\"codex\"]\n");
+    let mut c = r.step("1");
+    c.env("AMPLIHACK_OVERFLOW_HARNESSES", "off")
+        .env("AMPLIHACK_USAGE_LIMIT_WAIT", "0");
+    let out = r.fx.run(&mut c);
+    assert_eq!(out.status.code(), Some(83), "{}", describe(&out));
+    assert_eq!(r.codex_count(), 0, "{}", describe(&out));
+    assert!(
+        String::from_utf8_lossy(&out.stderr)
+            .contains("amplihack.launch.turned_away reason=usage_limit kind=spend"),
+        "{}",
+        describe(&out)
+    );
+
+    let r = Run::new();
+    r.fx.write_config("[agent]\noverflow_harnesses = [\"codex\"]\n");
+    let mut c = r.step("1");
+    c.env("LIMIT_MESSAGE", NOT_LOGGED_IN)
+        .env("AMPLIHACK_OVERFLOW_HARNESSES", "off");
+    let out = r.fx.run(&mut c);
+    assert_eq!(out.status.code(), Some(83), "{}", describe(&out));
+    assert_eq!(r.codex_count(), 0, "{}", describe(&out));
+    assert!(
+        String::from_utf8_lossy(&out.stderr)
+            .contains("amplihack.launch.turned_away reason=sign_in_rejected"),
+        "{}",
+        describe(&out)
+    );
 }

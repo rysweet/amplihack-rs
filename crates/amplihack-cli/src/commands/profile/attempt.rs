@@ -15,6 +15,7 @@ use super::limit_wait::scratch::RerunStdin;
 use super::name::ProfileName;
 use crate::commands::recipe::run::limit_patterns::{self, LimitKind, LimitModel};
 use crate::commands::recipe::run::{FailureClass, classify_failure_text};
+use crate::commands::turned_away;
 use anyhow::{Context, Result};
 use std::fs;
 use std::io::{Read, Seek, SeekFrom, Write};
@@ -27,9 +28,23 @@ use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 
 const TAIL: usize = 64 * 1024;
 
+/// Whether the last attempt's client left its last stderr line unterminated.
+static LINE_OPEN: AtomicBool = AtomicBool::new(false);
+
+/// Ends that line, so a line the supervisor writes next starts a line of its
+/// own (issue #4219). Called only where the supervisor writes one: with
+/// nothing to write, the client's bytes are passed on as they are.
+pub(crate) fn end_client_line() {
+    if LINE_OPEN.swap(false, Ordering::Relaxed) {
+        eprintln!();
+    }
+}
+
 pub(crate) struct Attempt {
     code: i32,
     signalled: bool,
+    /// The attempt's own launcher confirmed that it turned the launch away.
+    refused: bool,
     stderr_head: Vec<u8>,
     stderr_tail: Vec<u8>,
     stdout: fs::File,
@@ -70,6 +85,12 @@ impl Attempt {
     /// Whether the attempt exited 0 on its own.
     pub(crate) fn succeeded(&self) -> bool {
         !self.signalled && self.code == 0
+    }
+
+    /// Whether the attempt's own launcher ended it as turned away. A client
+    /// that exits with that status by itself does not count.
+    pub(crate) fn turned_away(&self) -> bool {
+        self.refused && !self.signalled && self.code == turned_away::TURNED_AWAY_EXIT
     }
 
     /// The first and the last 64 KiB of the attempt's stderr.
@@ -266,7 +287,15 @@ pub(crate) fn run_attempt_with_recovery(
         .mode(0o600)
         .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC);
     let stdout = opts.open(&stdout_path)?;
+    let record = rerun_dir.join(format!("{}-{n}.refused", std::process::id()));
+    let _ = fs::remove_file(&record);
     let mut cmd = Command::new(exe);
+    turned_away::name_record(&mut cmd, &record);
+    // A later attempt can fail to find its program, but the step has
+    // already run. Overflow also handles refusals itself, even on attempt 1.
+    if n > 1 || matches!(program, Program::Overflow(_)) {
+        turned_away::silence(&mut cmd);
+    }
     if let Some(client) = recovery {
         cmd.env(
             recipe_runner_rs::recovery::ipc::ATTACHMENT_ENV,
@@ -354,15 +383,21 @@ pub(crate) fn run_attempt_with_recovery(
         eprintln!("amplihack: this step's stderr reader thread panicked");
         (Vec::new(), Vec::new())
     });
+    LINE_OPEN.store(
+        stderr_tail.last().is_some_and(|b| *b != b'\n'),
+        Ordering::Relaxed,
+    );
     use std::os::unix::process::ExitStatusExt;
     let (code, signalled) = match (status.code(), status.signal()) {
         (Some(c), _) => (c, false),
         (None, Some(sig)) => (128 + sig, true),
         (None, None) => (1, true),
     };
+    let refused = fs::remove_file(&record).is_ok();
     Ok(Attempt {
         code,
         signalled,
+        refused,
         stderr_head,
         stderr_tail,
         stdout,
@@ -415,6 +450,12 @@ pub(crate) struct Output {
 }
 
 impl Attempt {
+    /// Whether a signal ended this attempt or its client. A launcher whose
+    /// client died by a signal exits with `128` plus the signal.
+    pub(crate) fn stopped_by_signal(&self) -> bool {
+        self.signalled || self.code > 128
+    }
+
     /// This attempt's output for the limit readings, read through its own
     /// file handle rather than by reopening its path.
     pub(crate) fn output(&self) -> Output {
@@ -454,6 +495,14 @@ impl Output {
     /// that succeeded or was signalled never does.
     pub(crate) fn rate_limited(&self) -> bool {
         self.failed && limit_patterns::rate_limit(&self.stderr, &self.stdout)
+    }
+
+    /// The runner's classifier on a failed attempt's output; `None` for an
+    /// attempt that succeeded or was signalled. A work verdict stands whatever
+    /// refusal is printed beside it (issue #4219).
+    pub(crate) fn failure_class(&self) -> Option<FailureClass> {
+        self.failed
+            .then(|| classify_failure_text(&joined(&self.stderr, &self.stdout)).0)
     }
 
     /// Whether this output is the harness's own report that it rejected the
@@ -575,6 +624,8 @@ pub(crate) fn note_key_error(
     let now = fsx::now();
     let until = retry_after.and_then(|s| now.checked_add(s));
     let note = super::rotate::step_block::note_key_limit;
+    // It writes a line on every path.
+    end_client_line();
     note(store.root(), named.as_ref(), now, until, reason);
 }
 
@@ -605,6 +656,7 @@ pub fn limit_reset(
 fn key_error_text(attempt: &Attempt) -> String {
     key_error_source(&attempt.stderr_tail, || {
         tail(&attempt.stdout).unwrap_or_else(|e| {
+            end_client_line();
             eprintln!(
                 "amplihack: could not read this step's buffered output: {}",
                 e.kind()

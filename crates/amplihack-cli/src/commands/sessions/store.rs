@@ -97,6 +97,17 @@ impl Dest {
             .create(&self.root)
     }
 
+    /// The target of DEST when DEST is a link that leads nowhere.
+    pub fn missing_target(&self) -> Option<PathBuf> {
+        // With a trailing slash, `read_link` would follow the link.
+        let link: PathBuf = self.root.components().collect();
+        let target = fs::read_link(&link).ok()?;
+        match fs::metadata(&link) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Some(target),
+            _ => None,
+        }
+    }
+
     /// A directory owned by the effective user, with no group or other
     /// write bit. A symlinked DEST is checked at its target.
     pub fn check_private(&self) -> io::Result<bool> {
@@ -123,7 +134,8 @@ impl Dest {
         let dir = self.root.join(project);
         match fs::DirBuilder::new().mode(0o700).create(&dir) {
             Ok(()) => {
-                fsync_dir(&self.root)?;
+                // DEST may be a link, and `fsync_dir` opens none.
+                fsync_dir(&self.root.canonicalize()?)?;
                 return Ok(dir);
             }
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}

@@ -621,3 +621,65 @@ fn the_test_guard_stops_a_home_or_dest_outside_the_temp_dir_whatever_the_flags()
     );
     assert!(!other.exists(), "a guarded run created an outside DEST");
 }
+
+#[test]
+fn a_linked_dest_takes_a_new_project_on_the_first_run() {
+    let fx = Fx::new();
+    fx.session("aaaa", 10, &[]);
+    let target = fx.base.join("elsewhere");
+    fs::create_dir(&target).unwrap();
+    chmod(&target, 0o700);
+    symlink(&target, &fx.dest).unwrap();
+
+    let out = fx.apply();
+    ok(&out);
+    assert!(
+        text(&out.stderr).is_empty(),
+        "stderr: {}",
+        text(&out.stderr)
+    );
+    assert!(!fx.project_dir().join("aaaa.jsonl").exists());
+    assert!(target.join(PROJECT).join("aaaa.tar.gz").is_file());
+    let lines = fx.manifest_lines();
+    assert_eq!(lines.len(), 1);
+    assert_eq!(lines[0]["archive"], format!("{PROJECT}/aaaa.tar.gz"));
+    assert!(fs::symlink_metadata(&fx.dest).unwrap().is_symlink());
+}
+
+#[test]
+fn a_dest_link_with_a_missing_target_names_it_and_keeps_the_originals() {
+    let fx = Fx::new();
+    let session = fx.session("aaaa", 10, &[]);
+    let target = fx.base.join("not-mounted");
+    symlink(&target, &fx.dest).unwrap();
+    let slashed = format!("{}/", fx.dest.display());
+
+    // The test guard refuses a link that leads nowhere before DEST is
+    // prepared. HOME and DEST are still the fixture's (`assert_isolated`).
+    let apply = |dest: &str| {
+        let mut c = fx.cmd(&["sessions", "archive", "--apply", "--dest", dest]);
+        c.env_remove(crate::isolated_amplihack::HOME_GUARD_ENV);
+        fx.run_cmd(c)
+    };
+
+    for dest in [fx.dest.to_str().unwrap(), &slashed] {
+        let out = apply(dest);
+        let err = text(&out.stderr);
+        assert_eq!(exit_code(&out), 1, "{err}");
+        assert!(err.contains(fx.dest.to_str().unwrap()), "{err}");
+        assert!(err.contains(target.to_str().unwrap()), "{err}");
+        assert!(!err.contains("already exists"), "{err}");
+        assert!(session.is_file());
+        assert!(!target.exists(), "created through the link");
+        assert!(fs::symlink_metadata(&fx.dest).unwrap().is_symlink());
+    }
+
+    // A link whose target is there, but is no directory, is the other cause.
+    fs::write(&target, "").unwrap();
+    let out = apply(fx.dest.to_str().unwrap());
+    let err = text(&out.stderr);
+    assert_eq!(exit_code(&out), 1, "{err}");
+    assert!(err.contains("already exists"), "{err}");
+    assert!(!err.contains(target.to_str().unwrap()), "{err}");
+    assert!(session.is_file());
+}

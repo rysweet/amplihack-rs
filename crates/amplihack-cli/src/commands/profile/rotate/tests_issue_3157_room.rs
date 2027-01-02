@@ -4,7 +4,10 @@
 //! reader. Each test would fail without the change it names.
 
 use super::*;
+use crate::commands::profile::rotate::fresh::MAX_READING_AGE_SECS;
+use crate::commands::profile::rotate::settings::HostModels;
 use crate::commands::profile::usage_parse::UsageWindow;
+use amplihack_utils::limit_model::LimitModel;
 
 /// A login with session and week room but one model's week at 95%, above
 /// `--week-at` (90), so it has no room in the ranking's meaning.
@@ -137,4 +140,107 @@ fn above_the_ceiling_a_login_live_elsewhere_ranks_after_one_with_less_room() {
     assert!(a.live_is("aa"), "{}", log_of(&a.e));
     let a = second(true, rd(10.0, 20.0, None));
     assert!(a.live_is("aa"), "{}", log_of(&a.e));
+}
+
+fn with_opus_week(mut p: Probed) -> Probed {
+    p.windows.week_models.push(UsageWindow {
+        label: "Opus".into(),
+        used_percentage: 10.0,
+        resets_text: None,
+        resets_at: None,
+        observed_at: None,
+    });
+    p
+}
+
+/// All plans are above the week ceiling. The original target's entry call
+/// accepts it just as another rotator publishes it. The watch has also read
+/// the spare, but its usage reading alone need not settle model entry.
+fn late_record_after_limit<const ENTRY_SECS: i64>(spare_has_week: bool) -> (CycleOutcome, Fleet) {
+    use crate::commands::profile::rotate::spend_blocks::SESSION_LIMIT;
+    use crate::commands::profile::usage_cmd::CallReply;
+
+    let a = fleet(&["aa"], &[]);
+    let dir = shared();
+    a.limit("work", SESSION_LIMIT, clock() + 3600);
+    set("work", rd(78.0, 97.0, None));
+    set("aa", rd(10.0, 97.0, None));
+    let spare = rd(40.0, 97.0, None);
+    set(
+        "spare",
+        if spare_has_week {
+            with_opus_week(spare)
+        } else {
+            spare
+        },
+    );
+
+    let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
+    let (_env, mut c) = ctx_env(&a, Some(dir.path()));
+    c.settings.models = HostModels::of(&[LimitModel::Opus]);
+    c.entry_check = Some(|ctx, who, _, _, _| {
+        assert_eq!(ctx.limited.get(&name("work")), Some(&SESSION_LIMIT));
+        assert_eq!(who.as_str(), "aa", "no entry call on the replacement");
+        set_clock(clock() + ENTRY_SECS);
+        let dir = ctx.settings.shared_live.dir().unwrap();
+        shared_live::write(dir, "other.json", Some("aa"), clock()).unwrap();
+        CallReply::Accepted
+    });
+    let outcome = run_cycle(&mut c, Mode::Watch).unwrap();
+    assert!(dir.path().join("other.json").is_file(), "{}", a.log());
+    (outcome, a)
+}
+
+#[test]
+fn late_record_after_limit_keeps_the_enterable_target_when_the_spare_needs_a_call() {
+    let (outcome, a) = late_record_after_limit::<0>(false);
+    assert_eq!(outcome, CycleOutcome::Swapped, "{}", a.log());
+    assert!(a.live_is("aa"), "{}", a.log());
+}
+
+#[test]
+fn late_record_after_limit_takes_the_spare_when_its_reading_covers_the_model() {
+    let (outcome, a) = late_record_after_limit::<0>(true);
+    assert_eq!(outcome, CycleOutcome::Swapped, "{}", a.log());
+    assert!(a.live_is("spare"), "{}", a.log());
+}
+
+/// Both readings were confirmed by the walk. While the entry check on
+/// `aa` runs they expire, so the locked fallback cannot restore `aa`.
+#[test]
+fn late_record_after_limit_cannot_restore_a_stale_target() {
+    let (outcome, a) = late_record_after_limit::<{ MAX_READING_AGE_SECS + 1 }>(false);
+    assert_eq!(outcome, CycleOutcome::Skipped, "{}", a.log());
+    assert!(a.live_is("work"), "{}", a.log());
+}
+
+/// The walk reads `spare` directly and the gate confirms the cached
+/// favourite `aa`. Both qualify for an upgrade, but only `aa` has a week
+/// for Opus. Another rotator claims it during that confirming read.
+#[test]
+fn late_record_holds_an_upgrade_and_names_the_spare_missing_its_entry_call() {
+    let a = fleet(&["aa"], &[]);
+    let dir = shared();
+    set("work", upgradable());
+    set("aa", rd(10.0, 20.0, Some(clock())));
+    set("spare", rd(30.0, 20.0, None));
+    let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
+    let (_env, mut c) = ctx_env(&a, Some(dir.path()));
+    c.settings.models = HostModels::of(&[LimitModel::Opus]);
+    c.entry_check = Some(|_, who, _, _, _| panic!("unexpected entry call on {who}"));
+    c.reread = Some(|ctx, who, _| {
+        assert_eq!(who.as_str(), "aa");
+        let dir = ctx.settings.shared_live.dir().unwrap();
+        shared_live::write(dir, "other.json", Some("aa"), clock()).unwrap();
+        (with_opus_week(with_room()), None)
+    });
+    let outcome = run_cycle(&mut c, Mode::Watch).unwrap();
+    let log = a.log();
+    assert_eq!(outcome, CycleOutcome::Stayed, "{log}");
+    assert!(a.live_is("work"), "{log}");
+    assert!(
+        log.lines()
+            .any(|line| line.contains("spare") && line.contains("Opus") && line.contains("call")),
+        "{log}"
+    );
 }

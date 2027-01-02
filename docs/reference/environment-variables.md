@@ -1309,9 +1309,10 @@ deadline, and an organisation spend limit with no reset starts a
 [login-change wait](./profile-command.md#login-change-wait) with no deadline;
 each ends when a login has room or the login changes. `false` or `0` turns the
 wait off, and a Claude step's limit is then passed up at once as
-`skipped reason=disabled`; `amplihack gemini` does not start Gemini again after
-a usage limit, and says so in a line of its own. The recipe runner sets `0` for
-a turn of a step that a
+`skipped reason=disabled`, with exit status `83` and one
+[reason line](./usage-limit-waits.md#a-launch-that-was-turned-away);
+`amplihack gemini` does not start Gemini again after a usage limit, and says so
+in a line of its own. The recipe runner sets `0` for a turn of a step that a
 [stand-in](../recipes/README.md#stand-ins-for-a-step-agent_binary-and-stand_ins)
 can follow, over the run's value; there the limit ends the turn and the
 stand-in takes the step.
