@@ -3877,13 +3877,15 @@ to their own accounts. A recorded account can still claim the login even
 when its folder has no login file. Check the record before removing a
 profile. Do not copy login files between folders.
 
-Once rotation saves the refusal, it skips the group without repeating the
-alert while the named login files and account records stay unchanged.
-Later cycle lines, `amplihack profile rotate status` and
-`amplihack profile rotate --dry-run` show which login rotation skips and why.
-Changing any of those files makes the login eligible again without a waiting
-period. A routine token renewal rewrites a login file, so you can see the
-alert again for the same conflict.
+Once rotation saves the refusal, it skips the target and any copies without
+an account record, and does not repeat the alert, while the named login files
+and account records stay unchanged. A claiming profile with a matching record
+can still be chosen, even in the same cycle. Later cycle lines,
+`amplihack profile rotate status` and `amplihack profile rotate --dry-run`
+show which login rotation skips and why. Changing any of the named files makes
+the skipped logins eligible again without a waiting period. A routine token
+renewal rewrites a login file, so you can see the alert again for the same
+conflict.
 
 For example, if `work`'s login is live while a running session writes
 `personal` into `~/.claude.json`, a switch to `spare` still succeeds when
