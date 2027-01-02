@@ -380,6 +380,7 @@ fn a_move_under_the_lock_onto_a_login_without_its_model_call_stays() {
         let held = credit_entry::hold(ctx, &snap, Box::new(m));
         assert_eq!(held.decision, Decision::Stay, "no call under the lock");
         assert!(held.tag.is_none());
+        assert!(held.note.is_some(), "explain the missing model check");
         assert!(called(dir).is_empty(), "and none was made");
         // Allowed by a call this cycle, the move goes ahead.
         let (snap, mut m) = move_to_spare(ctx, f);

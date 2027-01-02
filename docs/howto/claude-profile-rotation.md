@@ -1873,10 +1873,18 @@ The watch can confirm several logins during its walk. One-shot
 `profile rotate` reads every candidate but usually confirms only its
 chosen target, so it rarely has an alternative at this check.
 
-The rotator makes no further usage request. If no alternative qualifies,
-it stays on the current login for an upgrade and keeps the original target
-for any other move. The check reserves nothing, so two rotators can still
-take the same login if neither has published its choice yet.
+The rotator makes no usage request or entry call under the lock. It can
+only take a replacement that needs no further credit or model entry call.
+If no replacement qualifies, the rotator keeps the original target as
+long as it still passes revalidation. That lets the
+rotator move off a login with a limit event in the same cycle, even when
+all the plan logins are above the week ceiling.
+
+An upgrade is the exception. Without a qualifying replacement, the rotator
+stays on the current login. If a missing call prevents entry, look for
+`revalidate: staying because login` in the log to see which login and
+which check. The shared directory reserves nothing, so two rotators can
+still take the same login.
 
 When the watch starts, it logs whether sharing is on and which folder it
 uses. `rotate status` prints the folder as `shared live dir:`.

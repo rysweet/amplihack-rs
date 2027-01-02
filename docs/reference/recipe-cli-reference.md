@@ -1792,6 +1792,7 @@ See [Environment Variables](./environment-variables.md) for full details.
 | `3` | `recipe guidance wait` only: no wake FIFO could be armed, and the command was not started. |
 | `1` | Command failed, validation failed, recipe execution failed, runner missing, arguments were malformed, or a [removed context key](#removed-context-keys) was passed |
 | `86` | `recipe run`, `recipe await`, `recipe resume`: the run paused on an event and left a pause record. `amplihack recipe resume` starts it again. See [Await-Answer](./await-answer.md#exit-86). |
+| `83` | Not a `recipe` command: `amplihack <program>` (such as `claude` or `codex`) was turned away. See [A launch that was turned away](./usage-limit-waits.md#a-launch-that-was-turned-away). |
 | `75` | Nested run stopped because its parent `amplihack recipe run` exited. See [Nested runs and orphan stops](#nested-runs-and-orphan-stops). |
 | `128+n` | Run stopped by signal `n`, for example `130` for `SIGINT` and `143` for `SIGTERM` |
 

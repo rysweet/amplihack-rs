@@ -1689,8 +1689,9 @@ problems, so they are not rerun either.
 Each profile is tried at most once per step. When none is left, the step
 waits for the limit to reset and runs once more, as described in
 [Waiting for a usage-limit reset](#waiting-for-a-usage-limit-reset). With
-that wait turned off, the last attempt's output and exit code are passed
-back, and the recipe run stops with the usual usage-limit message. With the
+that wait turned off, the last attempt's output is passed back with
+[exit status `83`](../reference/usage-limit-waits.md#a-launch-that-was-turned-away),
+and the recipe run stops with the usual usage-limit message. With the
 switch off, the wait still applies; with both off, a usage limit ends the
 run.
 
@@ -2373,7 +2374,10 @@ step. The step timeout does not cut a wait. See
 
 A `429` counts only when it is the harness's own error line, on standard error
 or as the last line of the output. The same words inside the model's answer do
-not start a wait, and everywhere else a `429` is a short-lived fault that the
+not start a wait. With the wait off, a recipe step that fails on a `429` report
+ends with
+[exit status `83`](../reference/usage-limit-waits.md#a-launch-that-was-turned-away).
+Everywhere else a `429` is a short-lived fault that the
 [recipe runner](../reference/transient-failure-retry.md) retries. The
 [reference](../reference/profile-command.md#a-limit-after-a-wait) has the exact
 phrases and the plan for each kind of limit.
@@ -2697,8 +2701,10 @@ export AMPLIHACK_USAGE_LIMIT_WAIT=0
 ```
 
 With the wait off, a limit ends a Claude step at once with
-`skipped reason=disabled`, and the run is recorded as resumable with the cause
-`usage_limit`. A step with a stand-in left passes to it instead.
+`skipped reason=disabled` and
+[exit status `83`](../reference/usage-limit-waits.md#a-launch-that-was-turned-away),
+and the run is recorded as resumable with the cause `usage_limit`. A step with a
+stand-in left passes to it instead.
 
 There is no setting for how long a wait lasts. A wait for a stated reset ends
 at the reset plus two minutes, however far away; a weekly limit is waited for
@@ -2716,9 +2722,9 @@ and the variable in
 
 ### Limits of the wait
 
-- **Standard output is held back.** While the wait is on, a recipe step's
-  standard output is printed when the step ends, even for steps that never
-  hit a limit. Error output still streams.
+- **Standard output is held back.** A recipe step's standard output is
+  printed when the step ends, with the wait on or off, even for steps that
+  never hit a limit. Error output still streams.
 - **Piped input is replayed from a copy kept in memory.** A recipe agent
   step is given its prompt on stdin, so the supervisor keeps a copy of that
   prompt in memory as it arrives and gives every attempt the same bytes. A

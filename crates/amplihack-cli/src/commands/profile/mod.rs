@@ -172,6 +172,8 @@ mod tests_verify_cmd;
 mod tests_wait_for_refreshes;
 
 use anyhow::{Context, Result};
+#[cfg(unix)]
+pub(crate) use attempt::end_client_line;
 /// For `amplihack sessions` (issue #1746): the live check and profile root.
 #[cfg(unix)]
 pub(crate) use auto_switch::claude_config_dirs;

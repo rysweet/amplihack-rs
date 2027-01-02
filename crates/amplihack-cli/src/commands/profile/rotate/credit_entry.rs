@@ -58,9 +58,9 @@
 //! When to move, and which login is next, are decided as before. A login
 //! whose call was already accepted this cycle is not called again. No call
 //! is made by a read-only cycle (`--dry-run`), without a check installed,
-//! or for a move to a plan login. No call is made under the lock: when the
-//! revalidation under the lock moves the target to a credit login that
-//! was not accepted in this cycle, the cycle stays ([`hold`]).
+//! or for a move to a plan login. Under the lock, [`hold`] rules out a
+//! replacement without its accepted call. Shared revalidation can still
+//! keep the original target for a move other than an upgrade.
 //!
 //! Which logins are credit logins is read from the snapshot the decision
 //! used (`Snap::decision_overflow`), by the decision's own test: an entry
@@ -97,7 +97,7 @@
 //! `model_entry` has it, that answer does not stop the move, and this check
 //! is then made by its own call, with no model named, on the next pass: the
 //! login is checked by both, and only in that case gets two calls. The
-//! check under the lock stays for either need ([`hold`]).
+//! check under the lock rules out entry for either need ([`hold`]).
 
 use super::super::cycle::Ctx;
 use super::super::decide::{Decision, Reason};
@@ -268,13 +268,22 @@ pub(in crate::commands::profile::rotate) fn hold(
     snap: &Snap,
     mut m: Box<Measurement>,
 ) -> Box<Measurement> {
-    let credit =
-        ctx.call_check.is_some() && !ctx.read_only && unchecked_move(ctx, snap, &m).is_some();
-    // Issue #3818: no call under the lock either for a model entry.
-    if credit || model_entry::needed(ctx, snap, &m).is_some() {
-        m.decision = Decision::Stay;
-        m.tag = None;
-    }
+    let note = if ctx.call_check.is_some()
+        && !ctx.read_only
+        && let Some(to) = unchecked_move(ctx, snap, &m)
+    {
+        format!("revalidate: staying because login {to} had no accepted call this cycle")
+    } else if let Some((to, model)) = model_entry::needed(ctx, snap, &m) {
+        format!(
+            "revalidate: staying because login {to} had no {} entry call this cycle",
+            model.noun()
+        )
+    } else {
+        return m;
+    };
+    m.note = Some(note);
+    m.decision = Decision::Stay;
+    m.tag = None;
     m
 }
 

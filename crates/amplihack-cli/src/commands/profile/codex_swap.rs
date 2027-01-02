@@ -77,6 +77,11 @@ pub(crate) fn run_step(args: &[String]) -> Result<Option<i32>> {
             }
             Err(e) => return Err(e),
         };
+        // A client ran on the previous account, even if a signal ended it.
+        // A missing program cannot have rejected the conversation.
+        if n > 1 && attempt.turned_away() {
+            return finish(attempt, Some(1), &mut stdin);
+        }
         if stdin.prompt_cut_short() {
             return finish(attempt, None, &mut stdin);
         }

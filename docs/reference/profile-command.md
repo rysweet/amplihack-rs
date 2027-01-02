@@ -6645,8 +6645,10 @@ never later than five hours from now. A note naming both profiles goes to
 stderr, and the step runs again under the next eligible profile. Each
 remaining profile is tried at most once per step. When none is left, the
 [usage-limit wait](#usage-limit-wait) runs if it is enabled. Otherwise the
-last attempt's output and exit code are passed back unchanged, and the
-recipe runner reports the usage limit and ends the run.
+last attempt's output is passed back unchanged, with its exit code, or, in a
+recipe step with the wait off, with
+[exit status `83`](./usage-limit-waits.md#a-launch-that-was-turned-away), and
+the recipe runner reports the usage limit and ends the run.
 
 Reruns happen at the step-launch layer: inside the nested
 `amplihack claude -p` that each agent step runs. The recipe runner's retry
@@ -7185,7 +7187,7 @@ lines on failure. Output holds profile names, times and fixed text only.
 | `--sign-in-end-margin DURATION` | `AMPLIHACK_ROTATE_SIGN_IN_END_MARGIN` | `2h` | `0` to `30d`: a whole number with `s`, `m`, `h` or `d`, or a bare number of seconds; `0` turns it off; see [Rotate sign-in end](#rotate-sign-in-end) |
 | `--sign-in-end-alert-days N` | `AMPLIHACK_ROTATE_SIGN_IN_END_ALERT_DAYS` | `3` | `0`-`365` (days); `0` turns off only the ALERT it sets, and the lifetime preference then ranks a later known sign-in end first at any distance; see [Rotate sign-in end](#rotate-sign-in-end) |
 | `--models MODEL[,MODEL]` | `AMPLIHACK_ROTATE_MODELS` | none | `Fable`, `Opus` or `Sonnet`, comma-separated, in any case. List every model the sessions use. Only their weeks and the all-models week count. With no list, every week counts. The live login's week for them is read whenever it could matter, targets are ranked on it, and a target is read for it before it is taken; see [The week of the model in use](#the-week-of-the-model-in-use). A move onto a login whose reading has no week for a named model waits on one call naming it, and a record of a limit on a model the setting does not name does not keep a login out. An unknown label produces an error identifying the supplied label and exits 1. See [A model this host uses](#a-model-this-host-uses) |
-| `--shared-live-dir DIR` | `AMPLIHACK_ROTATE_SHARED_LIVE_DIR` | off | an absolute directory that several rotators share. Each rotator writes its live login there in a file of its own as soon as the rotate lock is released after each cycle, and once when the watch starts. It reads the other files before measuring usage. For a swap it checks again after the [live reading freshness](#freshest-live-reading) step and before confirmation, updating the decision if the set changed. A final check under the rotate lock prefers a free alternative confirmed in this cycle if the target has just become live elsewhere (see [Rotate revalidation](#rotate-revalidation)). Stays and alerts stand. `--dry-run` reads the folder only before measuring usage, so its report can differ from a later swap. When the watch starts it writes one line, `shared live: on, folder <dir>` or `shared live: off`. A login live in another rotator ranks after every other candidate of its kind, in its organisation group, with room, and is never left out: it is taken only when no other candidate of the same kind, in the same organisation group, has room ([Ranking](#ranking), [Weekly room above the ceiling](#weekly-room-above-the-ceiling)). A missing directory, an unreadable file or malformed content counts as not live elsewhere, with one `skip:` line naming the folder or file and the reason, written once per change and not again while it stands, in `--dry-run` too. An entry whose type cannot be read has a line of its own. An empty flag, or a relative path in the flag or the variable, is an error naming the flag or variable, and `start` exits 1. An empty variable counts as unset and is no error. An autostart launch takes only the variable: with a relative path there, the launch goes on and exits as usual, no rotator is started, and the error is written to `rotate.err` only, as an `autostart: failed:` line. Such a host has no rotation, and nothing on the terminal says so. Unset, nothing is read or written; see [Share each rotator's live login](../howto/claude-profile-rotation.md#share-each-rotators-live-login) |
+| `--shared-live-dir DIR` | `AMPLIHACK_ROTATE_SHARED_LIVE_DIR` | off | an absolute directory that several rotators share. Each rotator writes its live login there in a file of its own as soon as the rotate lock is released after each cycle, and once when the watch starts. It reads the other files before measuring usage. For a swap it checks again after the [live reading freshness](#freshest-live-reading) step and before confirmation, updating the decision if the set changed. A final check under the rotate lock prefers a free alternative confirmed in this cycle that needs no further entry call if the target has just become live elsewhere (see [Rotate revalidation](#rotate-revalidation)). Stays and alerts stand. `--dry-run` reads the folder only before measuring usage, so its report can differ from a later swap. When the watch starts it writes one line, `shared live: on, folder <dir>` or `shared live: off`. A login live in another rotator ranks after every other candidate of its kind, in its organisation group, with room, and is never left out: it is taken only when no other candidate of the same kind, in the same organisation group, has room ([Ranking](#ranking), [Weekly room above the ceiling](#weekly-room-above-the-ceiling)). A missing directory, an unreadable file or malformed content counts as not live elsewhere, with one `skip:` line naming the folder or file and the reason, written once per change and not again while it stands, in `--dry-run` too. An entry whose type cannot be read has a line of its own. An empty flag, or a relative path in the flag or the variable, is an error naming the flag or variable, and `start` exits 1. An empty variable counts as unset and is no error. An autostart launch takes only the variable: with a relative path there, the launch goes on and exits as usual, no rotator is started, and the error is written to `rotate.err` only, as an `autostart: failed:` line. Such a host has no rotation, and nothing on the terminal says so. Unset, nothing is read or written; see [Share each rotator's live login](../howto/claude-profile-rotation.md#share-each-rotators-live-login) |
 | `--credit-fallback PROFILE` | `AMPLIHACK_ROTATE_CREDIT_FALLBACK` | none | a profile name; the profile the host takes, even with its usage reading full, when no plan login has room. The login is ranked like any other login while its plan has room, and comes last only for credits. An empty variable counts as unset. A value that is not a valid profile name, or a name that is not a profile in the store, produces an error identifying the flag or variable and exits 1. See [Rotate credit fallback](#rotate-credit-fallback) |
 | `--approve-account-moves on\|off` | `AMPLIHACK_ROTATE_APPROVE_ACCOUNT_MOVES` | `on` | `1` or `on`, `0` or `off`: whether amplihack adds Claude Code's account-move approvals for every pair of known accounts, plan or credit and in any organization, to `~/.claude.json` and each profile's `.claude.json`, at each rotator move, after each cycle, and after `profile login`, `profile add` and a `profile switch` that moves a login. An empty variable counts as unset. Any other value counts as off, with one warning identifying the flag or variable. See [Account moves held for Claude Code](#account-moves-held-for-claude-code) |
 | `--interval SECS` | `AMPLIHACK_ROTATE_INTERVAL` | `600` | `1`-`86400` (seconds); `start` and `watch` only |
@@ -7427,12 +7429,18 @@ cannot confirm it. The watch can confirm several logins during its walk.
 One-shot `profile rotate` reads every candidate but usually confirms only
 its chosen target, so it rarely has an alternative at this check.
 
-For an upgrade, the rotator stays on the current
-login unless another confirmed login meets the upgrade margin and the
-other upgrade rules. For any other move, it keeps the original target
-if no alternative qualifies and the target still passes revalidation.
-The check makes no new usage read and reserves no login, so overlapping
-cycles can still choose the same login before either publishes its record.
+A confirmed reading establishes room. The replacement must also meet
+any [credit](#entering-a-credit-login) and [model entry](#a-model-this-host-uses)
+requirements without a new call. For an upgrade, the rotator stays on
+the current login unless the replacement also meets the upgrade margin
+and other upgrade rules.
+
+For any other move, if the replacement needs a call or otherwise fails
+to qualify, the rotator keeps the original target if it still passes
+revalidation. This includes a move after a limit event when every plan
+login is above the week ceiling. The rotator can share the original
+target in that cycle. It makes no usage read or entry call under the
+lock and reserves no login.
 
 When the snapshot is unchanged but the swap target's reading is no longer
 fresh under the lock, for example because it has aged past the age limit
@@ -7441,9 +7449,10 @@ readings, with no read, as in steps 1 to 3 below. If that gives the same
 swap, the cycle proceeds. If it gives a swap to a different target that is
 a candidate in the fresh state with its step 3 account, the cycle logs
 `revalidate: target <old> no longer eligible (stale reading); reconsidered`
-and swaps to the new target. Any other result, including a stay or an
-ALERT, ends the cycle with the bare `skip: state changed during measurement`,
-with no labels, since nothing in the snapshot changed.
+and checks whether it can enter the new target as in step 4 below.
+If the decision itself gives no swap, the cycle ends with the bare
+`skip: state changed during measurement`, with no labels, since nothing
+in the snapshot changed.
 
 Exclusion is checked for the target only. Exclusion of the live
 profile is decided earlier, when the cycle reads the `exclude` list under
@@ -7493,9 +7502,10 @@ steps:
    `link not possible`, `gone`, `account changed` for a
    `target identity` change, or `stale reading` for the unchanged-state
    case, without the `target eligibility: ` text used
-   in the skip line. It then swaps to the new target and records the cycle
-   from the fresh state and the new decision. Any other result, including
-   a stay or an ALERT, ends the cycle with
+   in the skip line. It swaps to the new target if it can enter it without
+   another call. Otherwise it stays and logs the target and the missing
+   call. It records the cycle from the fresh state and the final decision.
+   If the decision itself gives no eligible swap, the cycle ends with
    `skip: state changed during measurement (target eligibility: <reason>)`
    or `skip: state changed during measurement (target identity)`.
 
@@ -11967,8 +11977,8 @@ When a cycle decides to move to a credit login, by any rule, it makes the
 same call on that login before it takes the ledger lock. When and where to
 move are decided by those rules; the call only confirms the target.
 
-- An accepted call: the cycle moves to the login. A login whose call was
-  already accepted in the same cycle is not called again.
+- An accepted call allows the move, subject to [revalidation](#rotate-revalidation).
+  The cycle does not repeat an accepted call on that login.
 - Any other answer: the cycle does not move to that login. The decision counts
   it as a login without room for the rest of the cycle and decides again on
   the same readings. Nothing is stored, so the next cycle that would move to
@@ -12007,13 +12017,15 @@ over as for a move, and a pointer the rotator holds on it is cleared.
 
 No call is made for a move to a plan login, by a cycle that does not reach
 a move, or by a [`--dry-run`](#one-shot-and-dry-run)
-cycle, which reports the move it would make. Each cycle that reaches a move to
-a credit login makes one short call on each credit login it considers. When
-the check under the lock changes the target to a credit login with no
-accepted call in the same cycle, the cycle stays, and the next cycle decides
-again. Which logins are credit logins is read from the cycle's own snapshot
-of the `overflow=` order, the one the decision used, so a settings file that
-becomes unreadable while the cycle measures cannot let a move skip its call.
+cycle, which reports the move it would make. The rotator checks each credit
+target before it takes the lock. If revalidation proposes a credit login
+with no accepted call in the same cycle, the rotator cannot enter it. It
+keeps the original target when the [shared record check](#rotate-revalidation)
+allows that. Otherwise it stays and logs the missing call.
+
+The rotator identifies credit logins from the same snapshot of the
+`overflow=` order it used for the decision. If the settings file becomes
+unreadable while the cycle measures, the call is still required.
 
 On a host whose `--models` setting names a model the credit login's reading
 has no week for, the one call names that model, as described in
@@ -12138,9 +12150,10 @@ under its lock. A stop
 requested while the call runs drops its answer: no line, no record and no
 new decision. No call is made by a [`--dry-run`](#one-shot-and-dry-run)
 cycle, by a cycle that does not reach a move, or after a stop is requested.
-When the check under the lock moves the target onto a login that needs the
-call and had none in the cycle, the cycle stays, and the next cycle decides
-again. A host with no setting makes no such call.
+When the check under the lock proposes a login that still needs a model
+entry call, the rotator cannot enter it. It keeps the original target when
+the [shared record check](#rotate-revalidation) allows that. Otherwise it
+stays and logs the login and model. A host with no setting makes no such call.
 
 Each call is `claude -p` with a one-word prompt, one turn and no tools. It
 still loads the login's CLAUDE.md files, MCP servers and hooks, so it costs
@@ -14946,9 +14959,11 @@ run and prints their `reread:` lines; see
 | `unreadable process <pid> (<exe>) "<command>": <verdict>` | A process of yours whose environment the liveness scan could not read, and what it counted for: `counted as a session on <a>, <b>`, `not counted (not a Claude executable)` or `not counted (profile cannot be told)`. Written once per process; see [Unreadable process lines](#unreadable-process-lines). |
 | `unreadable processes: <N> more not listed` | More than 32 unreadable processes were noted in one cycle; every one was still judged. |
 | `skip: state changed during measurement (<labels>)` | Step 6 found a change that affects the decision; see [Rotate revalidation](#rotate-revalidation). `<labels>` lists one or more of `journal`, `live`, `pin`, `overflow`, `target eligibility: <reason>` and `target identity`, separated by `, `. The labels are fixed text and [skip reasons](#rotate-candidates) only. A reader that matches the prefix `skip: state changed during measurement` matches these lines. The bare form, with no labels, is also written when nothing in the snapshot changed but the target's reading went stale under the lock and no fresh target remains. |
-| `revalidate: target <name> now live elsewhere; reconsidered` | The final shared record check found the target live elsewhere. The rotator chose another login confirmed in this cycle. |
+| `revalidate: target <name> now live elsewhere; reconsidered` | The final shared record check found the target live elsewhere and selected a confirmed replacement. For an upgrade, a missing entry call can still cause a stay. For other moves, the rotator keeps a valid original target instead of selecting a replacement that needs a call. |
+| `revalidate: staying because login <name> had no accepted call this cycle` | The replacement needs an accepted call for credit or API-key entry. The rotator cannot make it under the lock. |
+| `revalidate: staying because login <name> had no <model> entry call this cycle` | The replacement needs a call naming `<model>`. The rotator cannot make it under the lock. |
 | `revalidate: upgrade target <name> now live elsewhere; staying` | The current login still has room and no other confirmed login qualifies for the upgrade. |
-| `revalidate: target <name> no longer eligible (<reason>); reconsidered` | The swap target became ineligible, or its account changed, while the cycle measured, and the cycle decided again under the lock. `<reason>` is the target's bare [skip reason](#rotate-candidates), such as `link not possible`, `gone`, or `account changed`, or `stale reading` when the snapshot is unchanged and the target's reading went stale under the lock; it never begins with `target eligibility: `. The next line is the new `swap` line, or `ALERT: swap refused: <reason>` when a [pre-swap check](#rotate-swap) refuses the new target. |
+| `revalidate: target <name> no longer eligible (<reason>); reconsidered` | The swap target became ineligible, or its account changed, while the cycle measured, and the cycle decided again under the lock. `<reason>` is the target's bare [skip reason](#rotate-candidates), such as `link not possible`, `gone`, or `account changed`, or `stale reading` when the snapshot is unchanged and the target's reading went stale under the lock; it never begins with `target eligibility: `. Look for the new `swap` line, a `revalidate: staying because login` line for a missing entry call, or `ALERT: swap refused: <reason>` when a [pre-swap check](#rotate-swap) refuses the new target. |
 | `revalidate: ~/.claude.json held no account; read again` | Diagnostic wording for the bounded retry of trusted credential identity. Session JSON supplies no identity evidence. |
 | `skip: the external rotator is running` / `skip: <error>` | `watch` only: the cycle failed with that error and the rotator carries on. |
 | `skip: prototype ledger ignored (<reason>)` | See [Rotate live profile](#rotate-live-profile). Written only when the reason changes. |
@@ -17383,12 +17398,12 @@ interval: it ends the wait and never starts a resume.
 
 ## Usage-limit wait
 
-> A limit never ends a step: every limit starts a wait that retries. The [usage-limit waits reference](./usage-limit-waits.md) owns the
+> With the wait on, a limit never ends a step: every limit starts a wait that retries. The [usage-limit waits reference](./usage-limit-waits.md) owns the
 > tables for limit kinds, the limit record and the `waiting_for_capacity`
 > line.
 
 When a recipe agent step fails on a usage limit and no auto-switch rerun is
-left, the step's supervisor waits and then runs the step once more. It is on
+left, and the wait is on, the step's supervisor waits and then runs the step once more. It is on
 by default and does not need auto-switch or profiles. Task-oriented guidance
 is in the [how-to](../howto/claude-profiles.md#waiting-for-a-usage-limit-reset).
 
@@ -17443,13 +17458,25 @@ A launch is supervised for the wait when all of these hold:
 4. `AMPLIHACK_NONINTERACTIVE` is exactly `1` (`amplihack recipe run` sets
    it for every step). The [settings](#usage-limit-wait-settings) are read
    only after this check;
-5. the wait is enabled; and
+5. without an inherited profile, or with auto-switch off, nothing more is
+   asked: a recipe step is supervised with the wait on or off, so that a
+   limit can be reported as
+   [turned away](./usage-limit-waits.md#a-launch-that-was-turned-away); and
 6. the mode is not `--docker` or `--auto`. With an inherited profile those
    modes are refused earlier, so this matters only without one.
 
-When checks 1 to 5 pass but the step cannot be supervised (check 6, or a
+With the wait off a supervised step waits for nothing. A step with an inherited
+profile and auto-switch on can still run again:
+[auto-switch](#usage-limit-reruns) reruns it under another profile, and
+[harness overflow](./usage-limit-waits.md#harness-overflow), where its list is
+set, runs it on another harness after a rejected login, or starts it there when
+an earlier step of the run left Claude. Without either it runs once. A step
+with an inherited profile and auto-switch on is supervised whether or not
+check 4 holds.
+
+When checks 1 to 4 pass but the step cannot be supervised (check 6, or a
 scratch directory failure), the launch writes `skipped reason=not_supervised`
-once and runs unsupervised. That launch inherits fd 0 whole: no
+once, if the wait is on, and runs unsupervised. That launch inherits fd 0 whole: no
 prompt copier has read anything, because one reads only once a first attempt
 is running; see [Stdin handling](#stdin-handling).
 
@@ -17661,9 +17688,12 @@ After an attempt hits a usage limit, in this order:
    if the prompt could not be read to its end;
 4. the wait turned off by `recipe.usage_limit_wait = false` or
    `AMPLIHACK_USAGE_LIMIT_WAIT=0`: `skipped reason=disabled`, and the result
-   is passed up. This is the one configured ending, and it is intended;
-   `CI` does not turn the wait off. The recipe runner sets the variable for a
-   turn that a stand-in can follow, and then the stand-in takes the step;
+   is passed up, with
+   [exit status `83`](./usage-limit-waits.md#a-launch-that-was-turned-away)
+   when the output carries a limit message. This is the one configured ending,
+   and it is intended; `CI` does not turn the wait off. The recipe runner sets
+   the variable for a turn that a stand-in can follow, and then the stand-in
+   takes the step;
 5. the output carries no limit message in a harness's shape
    (`skipped reason=no_limit_message`), or the prompt is piped and could not
    be read to its end (`failed reason=prompt_cut_short`), so the step fails
@@ -17786,7 +17816,10 @@ with one of them. Surrounding whitespace is trimmed first, as it is for a
 usage-limit message, and case is ignored. A phrase that ends in a digit must
 not be followed by another, so `API Error: 4290` is not a 429 report. The same
 words mid-line, or in an earlier line of model output, do not count; they are
-the model's own prose. This reading applies only at this position.
+the model's own prose. This reading applies only at this position. It is used
+on the retry that a signalled wait earned, and on a recipe step with the wait
+off, which a 429 report ends as
+[turned away](./usage-limit-waits.md#a-launch-that-was-turned-away).
 Everywhere else a 429 is still the short-lived transport fault the
 [failure classifier](./transient-failure-retry.md#classification) calls it,
 and here too it starts a wait and nothing else: no profile is recorded as
@@ -19005,7 +19038,8 @@ the user or project `config.toml`, or with the variable, which outranks the
 files. The variable takes `true`, `false`, `1` or `0`; an invalid value is
 reported by the config loader, by the variable's name only, and ignored.
 `false` or `0` turns the wait off, and a limit is passed up at once as
-`skipped reason=disabled`.
+`skipped reason=disabled`, with
+[exit status `83`](./usage-limit-waits.md#a-launch-that-was-turned-away).
 
 It is the only setting. A wait has no length: a wait for a stated reset ends
 at that reset plus 120 s, or sooner on room or a login change, and a capacity

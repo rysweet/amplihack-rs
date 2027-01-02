@@ -44,6 +44,10 @@ impl Step {
     /// after it wrote a conversation that opens with `meta`; `second` has 40%
     /// used and `roomy` 10%.
     fn new(limit: &str, meta: &str) -> Self {
+        Self::with_ending(limit, meta, "exit 1")
+    }
+
+    fn with_ending(limit: &str, meta: &str, end: &str) -> Self {
         let home = tempfile::tempdir().unwrap();
         let tools = tools_dir(home.path(), STAND_IN);
         let step = Self { home, tools };
@@ -60,7 +64,7 @@ impl Step {
                  printf '%s\\nearlier work\\n' '{meta}' > \"$CODEX_HOME/{}\"\n\
                  echo 'test result: FAILED. 3 passed; 1 failed' >&2\n\
                  echo 'cat: notes.md: No such file or directory' >&2\n\
-                 printf '%s\\ntokens used\\n1,234\\n' '{limit}' >&2\nexit 1",
+                 printf '%s\\ntokens used\\n1,234\\n' '{limit}' >&2\n{end}",
                 conversation()
             ),
         );
@@ -88,6 +92,10 @@ impl Step {
 
     /// Runs the step as the recipe runner starts it, with `codex_home`.
     fn run_in(&self, codex_home: &PathBuf) -> Output {
+        run(self.command(codex_home), PROMPT.as_bytes())
+    }
+
+    fn command(&self, codex_home: &PathBuf) -> Command {
         let home = self.home.path();
         let tail = ["exec", "--output-last-message", "final", "-"];
         let mut c = command(home, &self.tools, &tail);
@@ -95,7 +103,7 @@ impl Step {
             .env("AMPLIHACK_RECIPE_RUN_ID", "run-2005")
             .env("AMPLIHACK_RECIPE_LOG", home.join("recipe.log"))
             .current_dir(home);
-        run(c, PROMPT.as_bytes())
+        c
     }
 
     fn accounts<'a>(&self, c: &'a mut Command, codex_home: &PathBuf) -> &'a mut Command {
@@ -169,6 +177,83 @@ fn a_conversation_that_cannot_go_on_starts_again_under_the_chosen_account() {
     );
     assert_eq!(refused.read("roomy.stdin"), PROMPT);
     assert!(out.status.success(), "{out:?}");
+}
+
+/// Keep the capacity probe available when the client removes itself. The
+/// conversation reaching the new account proves the supervisor moved it.
+fn missing_after_move(end: &str) {
+    let step = Step::with_ending(LIMIT, &meta(), &format!("rm \"$0\" || exit 9; {end}"));
+    let stub = step.tools.join("codex");
+    let probe = step.tools.join("probe");
+    fs::hard_link(&stub, &probe).unwrap();
+    let mut c = step.command(&step.account("first"));
+    c.env("CODEX_BIN", probe);
+    let out = run(c, PROMPT.as_bytes());
+    assert!(!stub.exists(), "{out:?}");
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains(stub.to_str().unwrap()),
+        "{out:?}"
+    );
+    assert!(
+        step.account("roomy").join(conversation()).exists(),
+        "{out:?}"
+    );
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(
+        !String::from_utf8_lossy(&out.stderr).contains("amplihack.launch.turned_away"),
+        "{out:?}"
+    );
+}
+
+#[test]
+fn missing_codex_after_a_signal_is_a_launch_failure() {
+    missing_after_move("kill -TERM $$");
+}
+
+#[test]
+fn missing_codex_after_an_ordinary_limit_is_a_launch_failure() {
+    missing_after_move("exit 7");
+}
+
+#[test]
+fn a_resumed_client_can_exit_83_itself() {
+    let step = Step::new(LIMIT, &meta());
+    step.script("roomy", &format!("echo 'session id: {ID}' >&2; exit 83"));
+    let out = step.run_in(&step.account("first"));
+    assert_eq!(out.status.code(), Some(83), "{out:?}");
+    assert!(
+        !String::from_utf8_lossy(&out.stderr).contains("amplihack.launch.turned_away"),
+        "{out:?}"
+    );
+}
+
+#[test]
+fn codex_notices_start_a_line_only_when_written_to_stderr() {
+    let step = Step::new(LIMIT, &meta());
+    step.used("second", 100);
+    step.used("roomy", 100);
+    step.script(
+        "first",
+        &format!("printf 'work\\n%s' '{LIMIT}' >&2; exit 7"),
+    );
+    let mut c = step.command(&step.account("first"));
+    c.env_remove("AMPLIHACK_RECIPE_LOG");
+    let out = run(c, PROMPT.as_bytes());
+    assert_eq!(out.status.code(), Some(7), "{out:?}");
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains(&format!("{LIMIT}\namplihack: ")),
+        "{out:?}"
+    );
+
+    let out = step.run_in(&step.account("first"));
+    assert!(out.stderr.ends_with(LIMIT.as_bytes()), "{out:?}");
+    assert!(!step.read("recipe.log").is_empty());
+
+    step.script("first", "printf 'last byte' >&2; exit 7");
+    let mut c = step.command(&step.account("first"));
+    c.env_remove("AMPLIHACK_RECIPE_LOG");
+    let out = run(c, PROMPT.as_bytes());
+    assert!(out.stderr.ends_with(b"last byte"), "{out:?}");
 }
 
 #[test]

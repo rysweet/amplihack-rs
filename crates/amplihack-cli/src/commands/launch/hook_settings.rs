@@ -656,9 +656,13 @@ pub(crate) fn append_launch_notice(line: &str) {
     if std::env::var_os(RECIPE_LOG_RELAY_ENV).is_some() {
         match append_recipe_log(RECIPE_LOG_RELAY_ENV, line) {
             Ok(()) => return,
-            Err(error) => eprintln!("amplihack: could not relay launch notice ({error})"),
+            Err(error) => {
+                crate::commands::profile::end_client_line();
+                eprintln!("amplihack: could not relay launch notice ({error})");
+            }
         }
     }
+    crate::commands::profile::end_client_line();
     eprintln!("{line}");
 }
 
