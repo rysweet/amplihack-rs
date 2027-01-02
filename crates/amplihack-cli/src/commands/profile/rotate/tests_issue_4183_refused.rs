@@ -265,20 +265,52 @@ fn a_refusal_after_the_walk_deadline_leaves_the_rest_unread() {
     });
 }
 
+fn duplicate_spare(f: &Fleet) {
+    use crate::commands::profile::rotate::tests_swap::{login, private};
+    private(
+        &f.e.root.join("aspen/.claude.json"),
+        r#"{"oauthAccount":{"accountUuid":"u-spare","emailAddress":"spare@example.com"}}"#,
+    );
+    login(&f.e.slot("aspen"));
+}
+
+#[test]
+fn a_repeat_refusal_does_not_repeat_the_alert() {
+    use crate::commands::profile::rotate::cycle::attempt::{self, Attempt};
+    use crate::commands::profile::rotate::log::{RotateLog, Sink};
+
+    let f = fleet(&["aspen"], &[]);
+    private_run(&f, |t| {
+        let c = watch(&f);
+        duplicate_spare(&f);
+        set("work", rd(t, 100.0, 20.0));
+        set("aspen", rd(t, 50.0, 30.0));
+        set("spare", rd(t, 50.0, 30.0));
+        let state = State::new(&f.e.root).unwrap();
+        let mut ledger = c.rs.load_ledger().unwrap().unwrap();
+        let log = RotateLog::open(&c.rs.log, &c.rs.log1).unwrap();
+        let mut out = Sink::new(Some(log), false, true);
+        // Replay the same choice directly. A normal second cycle would
+        // omit both profiles before reaching swap authorization.
+        let choice = measure(&c, &snapshot(&c, &state).unwrap()).unwrap();
+        for _ in 0..2 {
+            let mut snap = snapshot(&c, &state).unwrap();
+            let result = attempt::run(&c, &state, &mut snap, &choice, &mut out, &mut ledger, t);
+            assert!(matches!(result.unwrap(), Attempt::Claimed));
+            assert_eq!(alerts(&f.log()).len(), 1, "{}", f.log());
+        }
+    });
+}
+
 #[test]
 fn claimed_target_resumes_a_watch_that_stopped_at_the_first_plan() {
     use crate::commands::profile::rotate::settings::CreditFallback;
-    use crate::commands::profile::rotate::tests_swap::{login, private};
     for credits in [false, true] {
         let f = fleet(&["aspen", "birch"], &[]);
         private_run(&f, |t| {
             let mut c = watch(&f);
             c.settings = reporter_deployed();
-            private(
-                &f.e.root.join("aspen/.claude.json"),
-                r#"{"oauthAccount":{"accountUuid":"u-spare","emailAddress":"spare@example.com"}}"#,
-            );
-            login(&f.e.slot("aspen"));
+            duplicate_spare(&f);
             set("work", rd(t, 100.0, 20.0));
             set("aspen", rd(t, 50.0, 30.0));
             set("spare", rd(t, 50.0, 30.0));

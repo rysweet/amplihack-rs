@@ -31,19 +31,51 @@ fn duplicate(f: &Fx) -> u64 {
     login(&dir.join(CREDS))
 }
 
-#[test]
-fn the_next_cycle_passes_over_both_until_one_login_is_removed() {
-    let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
-    let (f, mut c) = start(None);
-    let _env = private_env(&f, &c);
-    let other = duplicate(&f);
-    let spare = ino_at(&f.root.join(SPARE).join(CREDS)).unwrap();
+fn doubled_plan(f: &Fx) -> u64 {
     readings(&[
         (WORK, spent()),
         (SPARE, room(5.0, 10.0)),
         (OTHER, room(10.0, 20.0)),
         (RESERVE, spent()),
     ]);
+    duplicate(f)
+}
+
+// Match whole names so that "another profile" cannot stand in for "other".
+fn names_both(text: &str) -> bool {
+    [SPARE, OTHER].iter().all(|name| {
+        text.split(|c: char| !c.is_ascii_alphanumeric())
+            .any(|word| word == *name)
+    })
+}
+
+fn shows_skip(line: &str) -> bool {
+    line.contains("cycle live=")
+        && line.split(';').any(|entry| {
+            entry.trim_start().starts_with("skipped ")
+                && entry.contains("claim")
+                && names_both(entry)
+        })
+}
+
+fn check_claim_alert(log: &[String]) {
+    let alerts: Vec<_> = log
+        .iter()
+        .filter(|line| line.starts_with("ALERT:") && line.contains("claim"))
+        .collect();
+    assert!(
+        matches!(alerts.as_slice(), [one] if names_both(one)),
+        "{log:?}"
+    );
+}
+
+#[test]
+fn the_next_cycle_passes_over_both_until_one_login_is_removed() {
+    let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
+    let (f, mut c) = start(None);
+    let _env = private_env(&f, &c);
+    let other = doubled_plan(&f);
+    let spare = ino_at(&f.root.join(SPARE).join(CREDS)).unwrap();
     run_cycle(&mut c, Mode::Watch).unwrap();
     assert!(matches!(decided().0, Decision::Swap { to, .. } if to == n(SPARE)));
     assert_eq!(f.home_login(), Some(f.live));
@@ -54,12 +86,20 @@ fn the_next_cycle_passes_over_both_until_one_login_is_removed() {
     login(&f.root.join(RESERVE).join(CREDS));
     let status = || claimed::current(&f.store, &f.rs);
     assert!(!status().is_empty());
+    let first = f.logged();
+    check_claim_alert(&first);
     let mut restarted = f.ctx(|_| Ok("fake"));
     restarted.settings = c.settings;
     restarted.measure = c.measure;
     restarted.reread = c.reread;
     run_cycle(&mut restarted, Mode::Watch).unwrap();
-    assert_eq!(decided().0, Decision::Alert, "{:?}", f.logged());
+    let log = f.logged();
+    assert_eq!(decided().0, Decision::Alert, "{log:?}");
+    check_claim_alert(&log);
+    assert!(
+        log[first.len()..].iter().any(|line| shows_skip(line)),
+        "{log:?}"
+    );
     assert_eq!(live_after(&f).as_deref(), Some(WORK));
     std::fs::remove_file(f.root.join(OTHER).join(CREDS)).unwrap();
     assert!(status().is_empty());
@@ -111,17 +151,36 @@ fn preview_and_watch_respect_a_new_target_record() {
     use super::super::tests_issue_3856_swap::spare_account;
     use crate::commands::profile::auto_switch::kit::State;
     use crate::commands::profile::expected;
+    use crate::commands::profile::root_config::RootSource;
+
+    // Capture the real preview and status stdout without redirecting other tests.
+    const CHILD: &str = "AMPLIHACK_TEST_4238_OUTPUT";
+    if std::env::var_os(CHILD).is_none() {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "tests_issue_4238_cycle::preview_and_watch_respect_a_new_target_record",
+                "--nocapture",
+            ])
+            .env(CHILD, "1")
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        let preview = stdout.lines().find(|line| line.contains("cycle live="));
+        assert!(preview.is_some_and(shows_skip), "{stdout}");
+        assert!(
+            stdout.lines().any(|line| line.starts_with("skipped: ")
+                && line.contains("claim")
+                && names_both(line)),
+            "{stdout}"
+        );
+        return;
+    }
 
     let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
     let (f, mut c) = start(None);
     let _env = private_env(&f, &c);
-    duplicate(&f);
-    readings(&[
-        (WORK, spent()),
-        (SPARE, room(5.0, 10.0)),
-        (OTHER, room(10.0, 20.0)),
-        (RESERVE, spent()),
-    ]);
+    doubled_plan(&f);
     let ledger = std::fs::read(&f.rs.ledger).unwrap();
     assert_eq!(
         run_cycle(&mut c, Mode::DryRun).unwrap(),
@@ -133,6 +192,7 @@ fn preview_and_watch_respect_a_new_target_record() {
     run_cycle(&mut c, Mode::Watch).unwrap();
     assert_eq!(f.home_login(), Some(f.live));
     assert!(!claimed::current(&f.store, &f.rs).is_empty());
+    super::super::control::status(&f.store, Some(&c.home), RootSource::Env);
     expected::record(&State::new(&f.root).unwrap(), &n(SPARE), &spare_account()).unwrap();
     assert!(claimed::current(&f.store, &f.rs).is_empty());
     assert_eq!(
@@ -174,4 +234,25 @@ fn a_record_alone_claims_the_target_until_that_record_is_removed() {
         CycleOutcome::Swapped
     );
     assert_eq!(live_after(&f).as_deref(), Some(SPARE));
+}
+
+#[test]
+fn a_failed_save_warns_and_leaves_the_claimed_logins_in_place() {
+    let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
+    let (f, mut c) = start(None);
+    let _env = private_env(&f, &c);
+    let other = doubled_plan(&f);
+    let spare = ino_at(&f.root.join(SPARE).join(CREDS)).unwrap();
+    // Block just this file, even when the tests run as root.
+    std::fs::create_dir(f.rs.dir.join("claimed-targets.json")).unwrap();
+    run_cycle(&mut c, Mode::Watch).unwrap();
+    let log = f.logged();
+    assert!(
+        log.iter()
+            .any(|line| line.starts_with("warning:") && line.contains("claimed targets")),
+        "{log:?}"
+    );
+    assert_eq!(f.home_login(), Some(f.live));
+    assert_eq!(ino_at(&f.root.join(OTHER).join(CREDS)), Some(other));
+    assert_eq!(ino_at(&f.root.join(SPARE).join(CREDS)), Some(spare));
 }
